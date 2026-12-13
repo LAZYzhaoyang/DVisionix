@@ -77,12 +77,17 @@ class _ConstantModel(torch.nn.Module):
     这样「单进程 vs 双进程」的差异只可能来自聚合逻辑本身，而不是训练带来的权重漂移。
     """
 
+    #: 声明模型能力供 Trainer.fit 的三级契约校验通过（check_task_model）。
+    task_type = "classification"
+
     def __init__(self, num_classes: int = NUM_CLASSES):
         super().__init__()
         self.num_classes = num_classes
         self.dummy = torch.nn.Parameter(torch.zeros(()))
 
-    def forward(self, x):
+    def forward(self, x, labels=None):
+        # labels 仅用于兼容 ClassificationTask.training_step 的 margin-head 前向约定；
+        # 常量模型忽略它。
         logits = torch.zeros(x.shape[0], self.num_classes, device=x.device)
         logits[:, 0] = 1.0 + self.dummy
         return logits
@@ -101,11 +106,15 @@ def _free_port() -> int:
 
 
 def _validate_single_process() -> dict:
-    """单进程基线：不初始化进程组，直接对全部 8 个样本做一次 validate。"""
+    """单进程基线：不初始化进程组，直接对全部 8 个样本做一次 validate。
+
+    显式 ``device="cpu"``：本机有 GPU，若走 auto 会让基线落在 CUDA 上，
+    与 CPU gloo 分片的浮点结果产生无意义的差异（本用例只比较聚合口径）。
+    """
     dataset = _FixedDataset()
     loader = torch.utils.data.DataLoader(dataset, batch_size=BATCH_SIZE)
     task = ClassificationTask(num_classes=NUM_CLASSES)
-    trainer = Trainer(task, loader, loader, max_epochs=1, log_interval=999)
+    trainer = Trainer(task, loader, loader, max_epochs=1, device="cpu", log_interval=999)
     with torch.no_grad():
         return trainer.validate(_ConstantModel())
 
@@ -155,6 +164,100 @@ def _worker(rank: int, world_size: int, port: int, queue) -> None:
             dist.destroy_process_group()
 
 
+def _worker_scalar_loss(rank: int, world_size: int, port: int, queue) -> None:
+    """glue 子进程（BUG-002）：各 rank 用本地分片验证，回传 loss。
+
+    数据集 8 个样本、每 rank 4 个（batch_size=4 → 每 rank 1 个 batch），
+    两个 rank 的标签组成不同，因此**本地分片 loss 不等于全局 loss**。
+    """
+    try:
+        os.environ["MASTER_ADDR"] = "127.0.0.1"
+        os.environ["MASTER_PORT"] = str(port)
+        os.environ["RANK"] = str(rank)
+        os.environ["WORLD_SIZE"] = str(world_size)
+        dist.init_process_group(backend="gloo", rank=rank, world_size=world_size)
+
+        dataset = _FixedDataset()
+        sampler = torch.utils.data.distributed.DistributedSampler(
+            dataset, num_replicas=world_size, rank=rank, shuffle=False, drop_last=True
+        )
+        loader = torch.utils.data.DataLoader(dataset, batch_size=BATCH_SIZE, sampler=sampler)
+
+        task = ClassificationTask(num_classes=NUM_CLASSES)
+        trainer = Trainer(
+            task, loader, loader, max_epochs=1, device="cpu", strategy="ddp", log_interval=999
+        )
+        assert trainer.is_distributed and trainer.world_size == world_size
+
+        with torch.no_grad():
+            metrics = trainer.validate(_ConstantModel())
+
+        queue.put({"ok": True, "rank": rank, "metrics": dict(metrics)})
+        dist.barrier()
+    except Exception as exc:  # pragma: no cover - 仅在子进程失败时触发
+        import traceback
+
+        queue.put(
+            {"ok": False, "error": f"{type(exc).__name__}: {exc}", "tb": traceback.format_exc()}
+        )
+    finally:
+        if dist.is_initialized():
+            dist.destroy_process_group()
+
+
+def _worker_fit_history(rank: int, world_size: int, port: int, queue) -> None:
+    """glue 子进程（BUG-002，fit 路径）：训练 1 epoch 后回传 history 里的 `val_loss`。
+
+    与 ``_worker_scalar_loss`` 的数据/分片相同，但走 ``fit`` 的
+    ``_run_epoch("val")`` → ``epoch_logs`` → ``history`` 链路，验证写进
+    history.csv 的 `val_loss` 也是全局值。
+    """
+    try:
+        os.environ["MASTER_ADDR"] = "127.0.0.1"
+        os.environ["MASTER_PORT"] = str(port)
+        os.environ["RANK"] = str(rank)
+        os.environ["WORLD_SIZE"] = str(world_size)
+        dist.init_process_group(backend="gloo", rank=rank, world_size=world_size)
+
+        dataset = _FixedDataset()
+        sampler = torch.utils.data.distributed.DistributedSampler(
+            dataset, num_replicas=world_size, rank=rank, shuffle=False, drop_last=True
+        )
+        loader = torch.utils.data.DataLoader(dataset, batch_size=BATCH_SIZE, sampler=sampler)
+
+        task = ClassificationTask(num_classes=NUM_CLASSES)
+        trainer = Trainer(
+            task,
+            loader,
+            loader,
+            max_epochs=1,
+            device="cpu",
+            strategy="ddp",
+            seed=0,
+            log_interval=999,
+        )
+        trainer.fit(_ConstantModel())
+
+        assert trainer.history, "fit 没有产出 history"
+        queue.put(
+            {
+                "ok": True,
+                "rank": rank,
+                "val_loss": float(trainer.history[0]["val_loss"]),
+            }
+        )
+        dist.barrier()
+    except Exception as exc:  # pragma: no cover - 仅在子进程失败时触发
+        import traceback
+
+        queue.put(
+            {"ok": False, "error": f"{type(exc).__name__}: {exc}", "tb": traceback.format_exc()}
+        )
+    finally:
+        if dist.is_initialized():
+            dist.destroy_process_group()
+
+
 @pytest.fixture(scope="module")
 def gloo_ready():
     """确保本环境能真正跑起 CPU gloo 子进程，否则给出明确原因后跳过。"""
@@ -180,6 +283,34 @@ def _run_two_processes() -> dict:
     result = queue.get()
     assert result["ok"], f"子进程失败：{result.get('error')}\n{result.get('tb', '')}"
     return result
+
+
+def _run_two_processes_with(worker) -> dict:
+    """启动两个 gloo 进程，取回**每个** rank 的结果（按 rank 索引）。
+
+    用于比较 rank0 / rank1 的标量是否一致（BUG-002 验收要求两者相同）。
+    """
+    ctx = mp.get_context("spawn")
+    queue = ctx.Queue()
+    port = _free_port()
+    try:
+        mp.spawn(worker, args=(WORLD_SIZE, port, queue), nprocs=WORLD_SIZE, join=True)
+    except Exception as exc:
+        if queue.empty():
+            raise AssertionError(
+                f"双进程启动失败且未回传任何结果：{type(exc).__name__}: {exc}"
+            ) from exc
+        raise
+    results = {}
+    for _ in range(WORLD_SIZE):
+        try:
+            result = queue.get(timeout=120)
+        except Exception as exc:  # pragma: no cover - 死锁/未回传
+            raise AssertionError(f"子进程未回传结果（疑似死锁）：{exc}") from exc
+        assert result["ok"], f"rank 失败：{result.get('error')}\n{result.get('tb', '')}"
+        results[result["rank"]] = result
+    assert set(results) == set(range(WORLD_SIZE)), f"缺少 rank 结果：{sorted(results)}"
+    return results
 
 
 def test_distributed_validate_matches_single_process(gloo_ready):
@@ -233,3 +364,66 @@ def test_distributed_metric_uses_all_ranks_not_rank0_only(gloo_ready):
         rank0_only, abs=1e-6
     ), f"全局指标 {accuracy} 与 rank0 分片指标 {rank0_only} 相同，说明 all_gather 未生效"
     assert accuracy == pytest.approx(global_expected, abs=1e-6)
+
+
+def _per_sample_losses() -> torch.Tensor:
+    """常量模型下逐样本的交叉熵（用于构造「分片 vs 全局」的区分度基线）。"""
+    labels = torch.arange(NUM_SAMPLES) % NUM_CLASSES
+    with torch.no_grad():
+        logits = _ConstantModel()(torch.zeros(NUM_SAMPLES, 3, 8, 8))
+    return torch.nn.functional.cross_entropy(logits, labels, reduction="none")
+
+
+def test_distributed_validation_loss_is_global(gloo_ready):
+    """BUG-002：DDP 的 ``val_loss`` 必须是全局值，且各 rank 一致。
+
+    数据集标签为 [0,1,2,0,1,2,0,1]，两个 rank 的分片（前/后 4 个）标签组成不同，
+    常量模型对类别 0/1/2 的交叉熵不同 → 本地分片 loss 必然不等于全局 loss。
+    修复前 rank0 只会得到自己分片的 loss；修复后所有 rank 都应得到与单进程
+    （全量 8 样本按样本数加权）一致的值（``DR-TRAIN-13``，``BUG-002``）。
+    """
+    if not dist.is_available():
+        pytest.skip("torch.distributed 不可用")
+
+    single = _validate_single_process()
+    assert "loss" in single, f"单进程 validate 未返回 loss: {sorted(single)}"
+
+    result = _run_two_processes_with(_worker_scalar_loss)
+    losses = {rank: float(result[rank]["metrics"]["loss"]) for rank in result}
+    assert set(losses) == {0, 1}
+
+    # 各 rank 必须拿到同一个全局值（scheduler/早停的 monitor 输入才一致）
+    assert losses[0] == pytest.approx(
+        losses[1], abs=1e-6
+    ), f"rank0/rank1 的 val_loss 不一致：{losses}"
+    # 必须与单进程全量口径一致
+    assert losses[0] == pytest.approx(
+        single["loss"], abs=1e-6
+    ), f"2-rank 全局 val_loss {losses[0]} 与单进程 {single['loss']} 不一致"
+
+    # 反向证明用例有区分度：rank0 分片 loss 与全局值必须不同，否则测试无法发现回归
+    per_sample = _per_sample_losses()
+    rank0_only = float(per_sample[:BATCH_SIZE].mean())
+    global_mean = float(per_sample.mean())
+    assert rank0_only != pytest.approx(global_mean, abs=1e-3), "测试数据未构成区分度"
+    assert losses[0] != pytest.approx(
+        rank0_only, abs=1e-6
+    ), f"val_loss {losses[0]} 仍等于 rank0 分片值 {rank0_only}，说明标量未 all-reduce"
+
+
+def test_fit_history_val_loss_is_global(gloo_ready):
+    """BUG-002（fit 路径）：写进 history 的 `val_loss` 必须各 rank 一致。
+
+    训练 1 epoch 后模型权重已被 DDP 同步（各 rank 参数相同），但验证集仍是
+    每 rank 一个分片。修复前 ``epoch_logs["val_loss"]`` 是 rank 本地分片均值，
+    rank0 写出的 history.csv / best / 早停都基于分片值；修复后应为全局值。
+    """
+    if not dist.is_available():
+        pytest.skip("torch.distributed 不可用")
+
+    result = _run_two_processes_with(_worker_fit_history)
+    losses = {rank: float(result[rank]["val_loss"]) for rank in result}
+    assert set(losses) == {0, 1}
+    assert losses[0] == pytest.approx(
+        losses[1], abs=1e-6
+    ), f"fit 产出的 history val_loss 各 rank 不一致：{losses}"

@@ -287,6 +287,42 @@ def _gather_preds_targets(
     return _move_objects(merged[0], device), _move_objects(merged[1], device)
 
 
+def _gather_scalar_stats(
+    metric_sums: Dict[str, float],
+    metric_counts: Dict[str, int],
+    world_size: int,
+) -> Tuple[Dict[str, float], Dict[str, int]]:
+    """``all_gather`` 各 rank 的标量日志加权和 / 样本数，返回**全局**累计值。
+
+    验证循环里每个 rank 只跑验证集的本地分片，``step_result`` 的标量（``loss``、
+    子损失等）是按本地 batch 加权的局部均值。若直接用本地分片值更新 epoch 汇总，
+    rank0 的 ``val_loss`` / best / 早停 / plateau 都只基于分片数据，与单卡口径不可比
+    （`DR-TRAIN-13`，`BUG-002`）。
+
+    本函数把 ``{key: sum(value*batch_size)}`` 与 ``{key: sum(batch_size)}`` 一起聚合：
+    - 各 rank 样本数可能不同（最后一个 batch 更小），必须按样本数加权而非等权平均；
+    - 聚合后**每个** rank 都拿到同一份全局值，保证后续 scheduler（plateau 的
+      monitor）在所有 rank 上看到同一个输入（`BUG-003` 依赖此一致性）；
+    - 键集合不一致时（自定义任务按 rank 返回不同分项）取并集，缺失键按 0 贡献。
+
+    通信走 ``all_gather_object``（与 ``_gather_preds_targets`` 一致），因此 CPU gloo
+    与 CUDA NCCL 都可用，且不依赖张量所在设备。
+    """
+    import torch.distributed as dist
+
+    gathered: List[Any] = [None] * world_size
+    dist.all_gather_object(gathered, (dict(metric_sums), dict(metric_counts)))
+
+    global_sums: Dict[str, float] = {}
+    global_counts: Dict[str, int] = {}
+    for sums, counts in gathered:
+        for key, value in sums.items():
+            global_sums[key] = global_sums.get(key, 0.0) + float(value)
+        for key, value in counts.items():
+            global_counts[key] = global_counts.get(key, 0) + int(value)
+    return global_sums, global_counts
+
+
 class Trainer:
     """统一训练引擎。
 
@@ -759,6 +795,10 @@ class Trainer:
         并且独立 ``validate()`` 也会触发 ``on_validation_begin`` / ``on_validation_end``
         —— EMA 回调在这两个钩子里交换/恢复权重，v1.0.0 的 ``validate()`` 完全不走回调，
         所以它报的是**未交换 EMA 权重**的指标（ADR-0009 的 D8）。
+
+        DDP 下标量日志（``val_loss`` 等）在 epoch 末聚合为**全局**值后再算平均：
+        每个 rank 只看到本地分片，若不 all-gather，best / 早停 / plateau / 曲线
+        都会基于 rank0 分片（`DR-TRAIN-13`，`BUG-002`）。
         """
         self.model.eval()
         self.task.reset_metrics()
@@ -777,7 +817,14 @@ class Trainer:
                 self.callbacks.on_batch_end(self, batch_idx, step_logs, "val", batch)
         self.callbacks.on_validation_end(self)
 
-        avg = {k: metric_sums[k] / metric_counts[k] for k in metric_sums}
+        # 分布式：先把各 rank 的标量累计（加权和 + 样本数）聚合成全局值，再做除法。
+        # 所有 rank 都得到同一个全局均值 —— 这是 best/早停与 scheduler monitor
+        # （plateau 的输入）在各 rank 上语义一致的前提。
+        if self.is_distributed:
+            metric_sums, metric_counts = _gather_scalar_stats(
+                metric_sums, metric_counts, self.world_size
+            )
+        avg = {k: metric_sums[k] / metric_counts[k] for k in metric_sums if metric_counts.get(k)}
         # on_validation_epoch_end 同时负责 compute 与 reset：
         # 必须**只调用一次**，否则第二次会在已重置的累加器上算出全 0
         avg.update(self.task.on_validation_epoch_end())
