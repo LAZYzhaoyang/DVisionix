@@ -107,7 +107,7 @@ flowchart LR
 
 ### 2.4 组件分类清单（类别与代表项）
 
-完整清单由 P6 生成的 `docs/contracts/_inventory.md` 负责；此处只给类别与代表项，便于定位「该去哪个子包找/加」：
+完整清单由自动生成的 `docs/contracts/_inventory.md`（`tools/gen_docs_inventory.py`）负责；此处只给类别与代表项，便于定位「该去哪个子包找/加」：
 
 | 类别 | 代表项（非完整清单） | 所在子包 |
 |---|---|---|
@@ -186,7 +186,7 @@ flowchart LR
 修改本链路时的检查清单：
 
 1. 改 `layers.yaml` 例外 → 跑 `python tools/check_layering.py` 与 `pytest tests/test_architecture -q`，确认新例外 `hits>0`。
-2. 新增/改名注册组件 → 同步 `docs/contracts/_inventory.md`（P6 生成）、`docs/guides/11-model-zoo.md`、本页「组件分类清单」与 `docs/todo/`。
+2. 新增/改名注册组件 → 同步 `docs/contracts/_inventory.md`（自动生成）、`docs/guides/11-model-zoo.md`、本页「组件分类清单」与 `docs/todo/`。
 3. 改动模型/数据/训练契约 → 同步对应 `docs/contracts/` 与 `docs/domain/`，必要时补 ADR 与 `CHANGELOG`。
 4. 新增官方配置 → 自动进入 E2E 门禁；若暂时不可训练，用 `KNOWN_BROKEN` + `xfail(strict=True)` 登记，修复后必须移除。
 
@@ -218,6 +218,6 @@ flowchart LR
 - [`layers.yaml`](layers.yaml)：R1-R3 机器清单与例外（**不得手改以绕过规则**）
 - `ADR-0002`（配置驱动 + 注册表 + 惰性导入）、`ADR-0003`（分层规则与 AST 检查器）
 - `docs/contracts/02-registry.md`、`docs/contracts/04-models.md`、`docs/domain/model-dev-rules.md`
-- `docs/contracts/_inventory.md`（P6 生成：注册键/公开导出/CLI/异常/配置键全量清单）
+- `docs/contracts/_inventory.md`（自动生成：注册键/公开导出/CLI/异常/配置键全量清单）
 - [02-data-flow.md](02-data-flow.md)、[03-training-runtime.md](03-training-runtime.md)、[04-quality-gates.md](04-quality-gates.md)
 - `docs/todo/bugs.md`、`docs/todo/tech-debt.md`、`docs/todo/status.md`

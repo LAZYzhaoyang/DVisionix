@@ -109,7 +109,7 @@ flowchart LR
 | 模型任务能力 | `task.supported_tasks`/`task_type`（仅 classification/detection/segmentation 及 multi_task 能力），与 `task_type` 是**不同概念** | `DR-MODEL-11` |
 | `decode` | 模型实例方法：原始预测 + `image_hw` → `(boxes_list, scores_list, labels_list)`；阈值/NMS 在模型内完成 | `DR-MODEL-03` |
 | `input_style` | head 类属性：`single_scale`（默认，注入 `in_channels`）或 `multi_scale`（注入 `in_channels_list`），组合器据此决定传参 | `DR-MODEL-04`、`BUG-023` |
-| `needs_batch` | 模型属性：为 `True` 时训练 forward 额外收 `batch`（DINO 去噪需要 GT） | `DR-MODEL-05`、`BUG-005` |
+| `needs_batch` | 模型属性：为 `True` 时训练 forward 额外收 `batch`（DINO 去噪需要 GT；须从**未包装**模型读取） | `DR-MODEL-05`（`BUG-005` fixed@52a621b） |
 | rank0 | 分布式下 `rank==0` 的进程：唯一写 `history.csv`/`best_metrics.csv`/日志、唯一做早停决策，epoch 末广播停止 | `DR-TRAIN-01` |
 | worker | `DataLoader` 子进程；`num_workers`/`persistent_workers`/`prefetch_factor` 由配置透传 | `DR-TRAIN-07` |
 | 三级契约 | 任务↔模型能力、任务↔数据 `data_type`、首个 batch 必需字段；训练开始前/首 batch 各校验一次 | `ADR-0005`、`DR-TRAIN-14` |

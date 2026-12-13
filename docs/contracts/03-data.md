@@ -304,4 +304,4 @@
 > `BUG-009` 分割草稿缺背景）不再列为「已知边界」；新语义与迁移见 `ADR-0012` 与本文件
 > `C-DATA-13`。分割 `ignore_index` 空转与 `__background__` 计入 mIoU（`BUG-014`）仍是边界。
 
-inventory 一致性：本契约覆盖 `dvisionix/data/*` 的公开导出（`dvisionix.data.__all__`）、`dvisionix.data.spec.__all__`、`dvisionix.data.parsers.__all__`、`DATASETS` 的全部注册键（含预设别名，运行时 `Registry.keys()` 为准，数量见 [status.md](../todo/status.md)）与 `TRANSFORMS` 中属于 data 层的注册键。`_inventory.md`（P6 生成）必须逐项能在本文件找到；`DVXDataset` 不在 `DATASETS` 键中，属预期缺口而非漏写。
+inventory 一致性：本契约覆盖 `dvisionix/data/*` 的公开导出（`dvisionix.data.__all__`）、`dvisionix.data.spec.__all__`、`dvisionix.data.parsers.__all__`、`DATASETS` 的全部注册键（含预设别名，运行时 `Registry.keys()` 为准，数量见 [status.md](../todo/status.md)）与 `TRANSFORMS` 中属于 data 层的注册键。`_inventory.md`（自动生成）必须逐项能在本文件找到；`DVXDataset` 不在 `DATASETS` 键中，属预期缺口而非漏写。

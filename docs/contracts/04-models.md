@@ -334,7 +334,7 @@ DINO 训练态去噪契约（`BUG-005` fixed@52a621b，`DR-MODEL-05`）：
 ## 6. 与 inventory 的一致性
 
 - 本契约覆盖的注册表：`MODELS` / `BACKBONES` / `NECKS` / `HEADS` / `LOSSES`（数量以运行时
-  `Registry.keys()` 为准，见 `docs/todo/status.md`；`contracts/_inventory.md` P6 生成后逐项核对）。
+  `Registry.keys()` 为准，见 `docs/todo/status.md`；`contracts/_inventory.md`（自动生成）逐项核对）。
 - 公开导出：`dvisionix.models.__all__` 已知两处缺口（`RTDETRHead` 重复、
   `detectors.bbox2delta/delta2bbox` 未顶层导出），已登记待修（TD）。
 - 未覆盖条目：layers（`LAYERS` 注册表）由 inventory 列名，本文件只规定其装配与

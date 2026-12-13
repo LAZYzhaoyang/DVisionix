@@ -179,7 +179,7 @@ preprocess=None, topk=5, **kwargs)`；`topk<1` → `ConfigError`。后处理：
 - 降级：`meta.scale` 非法时按尺寸比兜底；`Results.visualize` 对未知任务类型返回原图副本；
   `class_names` 越界时显示 id。
 - 已知偏差：`BUG-043`（padding 反变换缺失）、`BUG-044`（MaskFormer full 经 CLI 崩溃）、
-  `BUG-047`（输出覆盖/阈值/schema）、`BUG-001`（DDP 包装模型 `decode`，推理侧不涉及 DDP）。
+  `BUG-047`（输出覆盖/阈值/schema）。（`BUG-001` 的 DDP 包装模型 `decode` 已在 v2.0.2 修复，见 `ADR-0012`；推理侧不涉及 DDP。）
 
 ## 5. 兼容性
 

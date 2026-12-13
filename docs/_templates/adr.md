@@ -1,11 +1,13 @@
 # ADR-NNNN: <决策标题>
 
 > 状态: proposed | accepted | superseded by ADR-xxxx
-> 日期: YYYY-MM-DD
-> 决策者: <人 / 角色>
+> 受众: maintainer
+> 更新触发: 决策被取代/回滚，或关联的 CHANGELOG/契约/TODO 变化时同步更新
 > 相关: <C-xxx / DR-xxx / CHANGELOG 条目 / 文档链接>
 
 ## 1. 上下文
+
+> 日期：YYYY-MM-DD ｜ 决策者：<人 / 角色>
 
 <当时的问题、约束、触发事件；为什么现在需要做决定；相关代码/数据现状>
 

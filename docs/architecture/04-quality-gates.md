@@ -126,7 +126,7 @@ flowchart LR
 - 静态检查工具版本被 `env` 锁定（ruff/black/mypy），而本地环境版本可能不同——「本地全绿」不等于「CI 全绿」。
 - `test` job 的「全量」命令未过滤 marker，因此已包含 `test_packaging.py`；随后又有单独打包步骤，**同一用例实际执行两遍**（成本债，不是正确性问题）。
 - 覆盖率门槛 `--cov-fail-under` **只写在 CI 命令行**，`pyproject.toml` 的 `[tool.coverage.report]` 没有 `fail_under`；本地跑覆盖率不会自动失败，以 CI 输出为准。
-- CI 当前**没有**文档检查 job；`tools/check_docs.py` 已交付但尚未接入 `quality`（P6 计划接入）。
+- CI 的 `quality` job 已运行 `tools/check_docs.py`（链接/索引/元信息/稳定 ID/局部导航/版本一致性）；`test` job 运行 `tools/gen_docs_inventory.py --check`（清单漂移）。
 
 ### 2.6 分层检查器
 
@@ -188,7 +188,7 @@ flowchart LR
 - **GPU / DDP / AMP 零 CI 覆盖**（`TD-023`）：CI 只安装 CPU 版 torch，`cuda` 用例全部 skip，`test_ddp_smoke.py` 需 2+ CUDA 卡（永不执行），AMP 的 CUDA 用例在 CPU-only CI 被 skip、只跑 CPU 精度无关用例，release 也无 GPU。v2.0.2 P0 批次已把 `BUG-001`/`BUG-002`/`BUG-003` 的回归放进 **CPU gloo 双进程**用例（`test_ddp_cpu.py`、`test_ddp_validation_decode.py`），使这些缺陷在 CI 可被捕获；但真实 NCCL 与 GPU 专属路径（如 `test_ema_cuda_resume.py`）仍只能人工验证。
 - **E2E 只覆盖合成数据与 `configs/{classification,detection,segmentation}`**：`configs/examples/` 的外部真实数据模板被排除；公开预设的 split/collate 修复已有 CPU 单测（`test_preset_splits.py`/`test_preset_collate.py`，`BUG-007/008` 回归），但 DVX 真实数据链路与预设的真实下载目录布局在 CI 中仍零覆盖（`BUG-048` 所在路径、`TD-029`/`TD-036`）。
 - **发布无测试门禁**（`TD-028`，见 [tech-debt.md](../todo/tech-debt.md)）：tag 直接发布、job 之间无 `needs`、无 tag-版本一致性校验、sdist 未校验内容；TestPyPI/PyPI environment 需人工预先登记。
-- **文档检查未接入**：`tools/check_docs.py` 已存在但 CI 无对应步骤，索引完整性/元信息头/ID 引用目前靠人工评审（P6 计划接入）。
+- **文档检查已接入 CI**（`quality` job 的 `check_docs.py` + `test` job 的 inventory 漂移检查）；提交前仍建议本地跑 `python tools/check_docs.py` 与 `python tools/gen_docs_inventory.py --check`。
 - **基线数字漂移风险**：`ci.yml` 注释、`pyproject.toml` 注释与根 `README.md` 都可能残留旧基线；唯一可信来源是 `docs/todo/status.md` 与 CI 产物，文档声称的历史数字不可复现时按 `BUG`/`TD` 处理。
 - **打包用例重复执行**：`test` job 全量已含 `test_packaging.py`，随后又单独执行一遍，属成本债。
 - **`skip` 不可见于绿色 CI**：CUDA/DDP/真实数据/可选依赖的 skip 让 CI 保持绿色，也掩盖了「这些路径从未在 CI 验证」的事实；新增 skip 必须写明原因并登记（`DR-TEST-08`）。

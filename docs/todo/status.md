@@ -28,7 +28,7 @@
 | 分层检查 | **197** 个文件；**4** 条登记例外共命中 **20** 次；**0** 违规 | `python tools/check_layering.py` |
 | 测试代码规模 | 96 个测试 `.py` 文件（其中 86 个 `test_*.py`）；1002 个 `def test_`；40 处 parametrize（静态展开 ≈ 1154 收集）；P0 批次新增 8 个测试文件 / 64 条回归用例（942→1002，parametrize 展开 +4） | 静态 grep 统计（P0 修复后复核） |
 | 文档规模（重构前） | 24 篇 md（顶层 16 + history 8）；8,366 行 | `wc -l` |
-| 文档规模（重构后） | `docs/` 下 77 篇 md / 12,676 行（含 archive 9、_plan 2、_templates 8）；**当前文档 58 篇**；目录局部导航 12 个（+根 AGENTS.md）；稳定 ID 312 个（DR 74/ADR 11/BUG 55/TD 36/LIM 20/C 条…） | `find docs -name '*.md' \| wc -l` / `python tools/check_docs.py --json` |
+| 文档规模（P0 文档同步后） | `docs/` 下 78 篇 md / 12,933 行（含 archive 11、_templates 7）；**当前文档 59 篇**；目录局部导航 12 个（+根 AGENTS.md）；稳定 ID 313 个（DR 74 / ADR 12 / BUG 55 / TD 36 / LIM 20 / C 116） | `find docs -name '*.md' \| wc -l` / `python tools/check_docs.py --json` |
 | 库规模 | 197 个 .py / 25,337 行；`tools/` 9 个脚本（8 业务 CLI + `check_docs.py`） | `find ... | wc -l` |
 | 注册表规模（**运行时实测**，import 6 个触发模块后） | 13 个 Registry：MODELS 36 / BACKBONES 26 / NECKS 6 / HEADS 83 / LAYERS 58 / DATASETS 23 / TRANSFORMS 40 / TASKS 8 / LOSSES 48 / METRICS 29 / EXPORTERS 2 / OPTIMIZERS 4 / SCHEDULERS 9；合计 **372 条注册 / 190 个唯一实现**（按对象 id 去重） | 项目环境 introspection（2026-12-13 复算） |
 | 注册表规模（旧 setup 日志，v1.1.1 时点，仅历史参考） | MODELS 34 / BACKBONES 26 / HEADS 83 / LOSSES 48 / DATASETS 23 / METRICS 29 / TASKS 7 | `/data/lzy/DVisionix/setup_env_install.log` |
@@ -48,7 +48,7 @@
 | mypy | 本次实测 **140 errors / 47 files**（mypy 2.4.0，信息性、非阻断；旧文档基线 121/39，版本不同） | `mypy`（2026-12-13） |
 | ruff / black | ✅ 本次实测全绿（ruff 0.17.0 / black 26.10.1；CI 固定 ruff 0.16.1 / black 26.5.1，版本双源待收口） | `ruff check` / `black --check`（2026-12-13） |
 
-> P0 批次已验证：`pytest tests -q` ✅（全量 1153/1，快测 1132/1）、`ruff/black` ✅、`check_layering` ✅、`check_docs` ✅；`gen_docs_inventory --check` ❌（P0 代码变更导致 `docs/contracts/_inventory.md` 漂移，待 Lead 确认后重生成）；mypy 140/47（信息性）；覆盖率待 CI。
+> P0 批次已验证：`pytest tests -q` ✅（全量 1153/1，快测 1132/1）、`ruff/black` ✅、`check_layering` ✅、`check_docs` ✅、`gen_docs_inventory --check` ✅（459 行 inventory 已随 P0 重生成）；mypy 140/47（信息性）；覆盖率待 CI。
 
 ## 4. 已知阻塞与高风险（详见 [bugs.md](bugs.md)）
 
@@ -66,7 +66,7 @@
 | ruff / black | ✅ 全绿（P0 批次后实测：ruff 0.17.0 / black 26.10.1） | 见第 3 节 |
 | pytest 全量（含 slow） | ✅ 1153 passed / 1 skipped（快测 1132 passed / 1 skipped / 21 deselected） | 项目环境实测（P0 修复批次后） |
 | 分层检查 | ✅ 197 文件 / 4 例外 20 命中 / 0 违规 | `tools/check_layering.py`（P0 批次后实测） |
-| 文档检查 | ✅ 0 错误 0 警告（58 篇当前文档 / 790 链接 / 312 ID / 12 局部导航） | `python tools/check_docs.py`（P0 文档同步后实测） |
+| 文档检查 | ✅ 0 错误 0 警告（59 篇当前文档 / 835 链接 / 313 ID / 12 局部导航） | `python tools/check_docs.py`（P0 文档同步后实测） |
 | 文档清单漂移 | ✅ `python tools/gen_docs_inventory.py --check` 通过（459 行清单已随 P0 重生成） | `python tools/gen_docs_inventory.py --check`（P0 文档同步后实测） |
 | 打包契约 | ✅ 含在全量 pytest 中通过（slow 门禁） | `pytest tests -q` |
 | 发布门禁 | 现状：打 tag 直接发布，无测试依赖、无版本一致性校验（待修，见 `TD-028`） | 代码事实 |

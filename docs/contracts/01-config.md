@@ -160,4 +160,4 @@
 
 - inventory 的「配置键」集合应以 `config/schema.py` 白名单 + `defaults/*.yaml` + 入口实际消费键为准；本契约 `C-CFG-06` 与模块级规则覆盖其语义。
 - 本模块公开导出以 `dvisionix/config/__init__.py::__all__`（`Config`、`parse_cli_options`）与 `dvisionix/__init__.py::_BUILDERS` / `_REGISTRY_ATTRS` 为准；`dvisionix.training.__all__` 含 `hash_config` / `dump_config` / `resolve_work_dir`。
-- **代码事实校正**：`Config` 没有 `from_dict` / `hash` 方法——dict 构造直接用 `Config(dict)`，哈希用 `training.workdir.hash_config`；P6 生成 inventory 后由 `check_docs.py` 校验本文件无漏项。
+- **代码事实校正**：`Config` 没有 `from_dict` / `hash` 方法——dict 构造直接用 `Config(dict)`，哈希用 `training.workdir.hash_config`；inventory 由 `tools/gen_docs_inventory.py` 生成，`check_docs.py`/CI 校验本文件无漏项。

@@ -3,9 +3,9 @@
 > 状态: 生效
 > 受众: user
 > 更新触发: 任一注册表新增/删除/改名组件、组件能力或已知缺陷变化、`input_style`/`needs_batch`/`out_channels` 契约变化时（改 `dvisionix/models/**`、`dvisionix/data/{datasets,transforms}`、`dvisionix/metrics/`、`dvisionix/training/**` 必须同步本页；全量清单由 `contracts/_inventory.md` 重新生成）
-> 相关: [contracts/04-models.md](../contracts/04-models.md)、[contracts/02-registry.md](../contracts/02-registry.md)、[architecture/01-module-map.md](../architecture/01-module-map.md)、[domain/model-dev-rules.md](../domain/model-dev-rules.md)、BUG-018、BUG-021、BUG-022、BUG-023、BUG-024、LIM-001、LIM-003、LIM-008、LIM-012、`contracts/_inventory.md`（P6 生成）、[todo/status.md](../todo/status.md)
+> 相关: [contracts/04-models.md](../contracts/04-models.md)、[contracts/02-registry.md](../contracts/02-registry.md)、[architecture/01-module-map.md](../architecture/01-module-map.md)、[domain/model-dev-rules.md](../domain/model-dev-rules.md)、BUG-018、BUG-021、BUG-022、BUG-023、BUG-024、LIM-001、LIM-003、LIM-008、LIM-012、`contracts/_inventory.md`（自动生成：`tools/gen_docs_inventory.py`）、[todo/status.md](../todo/status.md)
 
-本页是「有哪些组件、怎么选、哪些只是 lite/未验证」的选型地图。**全量注册键与公开导出清单**以 P6 生成的 `contracts/_inventory.md` 为准（数量等现状数字见 [todo/status.md](../todo/status.md)），本页只给类别与代表项，不复制计数。
+本页是「有哪些组件、怎么选、哪些只是 lite/未验证」的选型地图。**全量注册键与公开导出清单**以自动生成的 `contracts/_inventory.md` 为准（数量等现状数字见 [todo/status.md](../todo/status.md)），本页只给类别与代表项，不复制计数。
 
 ## 1. 你能做什么
 
@@ -217,6 +217,6 @@ loss: {type: "yolo_detection"}      # LOSSES
 
 - [contracts/04-models.md](../contracts/04-models.md)：`BaseModel`、`input_style`/`needs_batch`/backbone/neck/head 契约、检测器装配（C-MOD-04/08/09/10/12/15）
 - [contracts/02-registry.md](../contracts/02-registry.md)、[architecture/01-module-map.md](../architecture/01-module-map.md)：注册机制、分层与扩展点
-- `contracts/_inventory.md`（P6 生成的全量注册键清单，生成后可直接打开）、[todo/status.md](../todo/status.md)（组件规模等现状数字唯一来源）
+- `contracts/_inventory.md`（自动生成的全量注册键清单）、[todo/status.md](../todo/status.md)（组件规模等现状数字唯一来源）
 - [todo/bugs.md](../todo/bugs.md)、[todo/unimplemented.md](../todo/unimplemented.md)：组件缺陷与能力缺口的冻结编号清单
 - [10-task-classification-multitask.md](10-task-classification-multitask.md)、[08-task-detection.md](08-task-detection.md)、[09-task-segmentation.md](09-task-segmentation.md)、[12-inference.md](12-inference.md)、[13-export-deployment.md](13-export-deployment.md)
