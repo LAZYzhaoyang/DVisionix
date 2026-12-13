@@ -153,7 +153,12 @@ class FCOSDetectionLoss(BaseLoss):
     """FCOS 检测损失：Focal(cls) + GIoU/L1(reg) + BCE(center-ness)。
 
     Args:
-        strides / scales / center_sampling: 透传给 FCOSAssigner。
+        strides: 每层特征图相对输入的步长。
+        scales: 每层正样本的**边长**区间（``max(gw, gh)``，左闭右开），透传给
+            ``FCOSAssigner``；默认值与 FCOS 官方 ``scale_ranges``（stride
+            ``(8,16,32,64,128)``）的边长语义等价。
+        center_sampling / center_sample_radius: 中心采样开关与半径系数，透传
+            ``FCOSAssigner``。
     """
 
     def __init__(

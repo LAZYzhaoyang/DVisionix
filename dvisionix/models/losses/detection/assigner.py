@@ -85,6 +85,17 @@ class FCOSAssigner:
     """FCOS 目标分配器（中心采样 + 尺度约束 + 至少一个正样本回退）。
 
     标签语义：-1 忽略，0 背景，1..num_classes 为类别（class c -> c+1）。
+
+    ``scales`` 是**边长**区间（不是面积）：第 lvl 层只接收
+    ``scales[lvl] <= max(gw, gh) < scales[lvl + 1]`` 的 GT（左闭右开）。这与 FCOS 官方
+    ``scale_ranges`` 的边长语义等价：默认 ``(0, 64, 128, 256, 512, 1e10)`` 对应官方
+    strides ``(8, 16, 32, 64, 128)`` 的 ``[0, 64], [64, 128], [128, 256], [256, 512],
+    [512, INF)`` 区间；``configs/detection/fcos_synthetic.yaml`` 的
+    ``(0, 32, 64, 128, 256, 1e9)`` 对应 strides ``(4, 8, 16, 32)`` 的官方区间。
+
+    ``min_pos > 0`` 时提供**全局**回退：仅当某个 GT 在**所有层**都没有正样本时，在全部层
+    的**框内**且**未被其它 GT 占用**的 anchor 中选距离 GT 中心最近的一个作为正样本
+    （回退的 log 距离只对 inside 候选计算，不会出现框外极端负目标，也不会覆盖其它 GT）。
     """
 
     def __init__(
@@ -103,6 +114,14 @@ class FCOSAssigner:
         self.center_sample_radius = center_sample_radius
         self.min_pos = min_pos
 
+    @staticmethod
+    def _level_centers(h: int, w: int, stride: int, device):
+        """某层特征图的 anchor 中心（像素 xy，半像素偏移与 FCOS 官方一致）。"""
+        ys = (torch.arange(h, device=device) + 0.5) * stride
+        xs = (torch.arange(w, device=device) + 0.5) * stride
+        cx, cy = torch.meshgrid(xs, ys, indexing="xy")
+        return torch.stack([cx.reshape(-1), cy.reshape(-1)], dim=1)
+
     def assign(self, feature_shapes, gt_boxes: torch.Tensor, gt_labels: torch.Tensor, image_hw):
         """为单张图生成各层目标。
 
@@ -110,52 +129,62 @@ class FCOSAssigner:
             feature_shapes: 每层 (H, W) 列表。
             gt_boxes: (M, 4) 像素 xyxy。
             gt_labels: (M,) 类别索引。
+            image_hw: (H, W) 模型输入尺寸。
 
         Returns:
             每层 (labels, bbox_targets, reg_targets, centerness)：
-            - labels: (N,) long
+            - labels: (N,) long（-1 已被替换为 0 背景）
             - bbox_targets: (N, 4) 像素 xyxy
             - reg_targets: (N, 4) log(距离/stride)
             - centerness: (N,)
         """
-        img_h, img_w = image_hw
+        device = gt_boxes.device if gt_boxes.numel() else gt_labels.device
+        gt_boxes = gt_boxes.to(device).float()
+        gt_labels = gt_labels.to(device).long()
+        num_gt = gt_boxes.shape[0]
+        centers_by_level = [
+            self._level_centers(h, w, self.strides[lvl], device)
+            for lvl, (h, w) in enumerate(feature_shapes)
+        ]
+
         results = []
+        assigned_by_level = []
         for lvl, (h, w) in enumerate(feature_shapes):
             stride = self.strides[lvl]
-            device = gt_boxes.device if gt_boxes.numel() else gt_labels.device
-            ys = (torch.arange(h, device=device) + 0.5) * stride
-            xs = (torch.arange(w, device=device) + 0.5) * stride
-            cx, cy = torch.meshgrid(xs, ys, indexing="xy")
-            centers = torch.stack([cx.reshape(-1), cy.reshape(-1)], dim=1)
-
+            centers = centers_by_level[lvl]
             labels = torch.full((h * w,), -1, dtype=torch.long, device=device)
             bbox_targets = torch.zeros((h * w, 4), device=device)
             reg_targets = torch.zeros((h * w, 4), device=device)
             centerness = torch.zeros((h * w,), device=device)
+            # 内部记录每个 anchor 被哪个 GT 占用（类别可能重复，不能用 labels 区分）。
+            assigned_gt = torch.full((h * w,), -1, dtype=torch.long, device=device)
 
-            if gt_boxes.numel() == 0:
+            if num_gt == 0:
                 labels[:] = 0
                 results.append((labels, bbox_targets, reg_targets, centerness))
+                assigned_by_level.append(assigned_gt)
                 continue
 
-            gt_boxes = gt_boxes.to(device).float()
-            gt_labels = gt_labels.to(device).long()
-            area_min, area_max = self.scales[lvl], self.scales[lvl + 1]
-
-            for j in range(gt_boxes.shape[0]):
+            side_min, side_max = self.scales[lvl], self.scales[lvl + 1]
+            for j in range(num_gt):
                 x1, y1, x2, y2 = gt_boxes[j].unbind()
                 gw, gh = x2 - x1, y2 - y1
-                if gw <= 0 or gh <= 0:
+                if float(gw) <= 0 or float(gh) <= 0:
                     continue
-                area = gw * gh
-                if not (area_min <= area < area_max):
+                # scales 是**边长**语义（与 FCOS 官方 scale_ranges 等价），不是面积。
+                side = torch.maximum(gw, gh)
+                if not (side_min <= side < side_max):
                     continue
 
-                left = centers[:, 0] - x1
-                top = centers[:, 1] - y1
-                right = x2 - centers[:, 0]
-                bottom = y2 - centers[:, 1]
-                dist = torch.stack([left, top, right, bottom], dim=1)  # (N,4)
+                dist = torch.stack(
+                    [
+                        centers[:, 0] - x1,
+                        centers[:, 1] - y1,
+                        x2 - centers[:, 0],
+                        y2 - centers[:, 1],
+                    ],
+                    dim=1,
+                )  # (N,4) ltrb 像素距离
                 inside = (dist > 0).all(dim=1)
 
                 if self.center_sampling:
@@ -171,44 +200,98 @@ class FCOSAssigner:
                 else:
                     candidate = inside
 
-                if candidate.any():
-                    labels[candidate] = gt_labels[j] + 1
-                    bbox_targets[candidate] = gt_boxes[j]
-                    reg_targets[candidate] = torch.log(dist[candidate] / stride + 1e-8)
-                    lrtb = dist[candidate].clamp(min=0)
-                    min_lr = torch.min(lrtb[:, 0], lrtb[:, 2])
-                    max_lr = torch.max(lrtb[:, 0], lrtb[:, 2])
-                    min_tb = torch.min(lrtb[:, 1], lrtb[:, 3])
-                    max_tb = torch.max(lrtb[:, 1], lrtb[:, 3])
-                    centerness[candidate] = torch.sqrt(min_lr * min_tb / (max_lr * max_tb + 1e-8))
+                if not candidate.any():
+                    continue
+                labels[candidate] = gt_labels[j] + 1
+                assigned_gt[candidate] = j
+                bbox_targets[candidate] = gt_boxes[j]
+                reg_targets[candidate] = torch.log(dist[candidate] / stride + 1e-8)
+                lrtb = dist[candidate].clamp(min=0)
+                min_lr = torch.min(lrtb[:, 0], lrtb[:, 2])
+                max_lr = torch.max(lrtb[:, 0], lrtb[:, 2])
+                min_tb = torch.min(lrtb[:, 1], lrtb[:, 3])
+                max_tb = torch.max(lrtb[:, 1], lrtb[:, 3])
+                centerness[candidate] = torch.sqrt(min_lr * min_tb / (max_lr * max_tb + 1e-8))
 
-            # min_pos 回退：保证每个 gt 至少一个正样本
-            if self.min_pos > 0:
-                for j in range(gt_boxes.shape[0]):
-                    if not (labels == (gt_labels[j] + 1)).any():
-                        gcx = (gt_boxes[j, 0] + gt_boxes[j, 2]) / 2
-                        gcy = (gt_boxes[j, 1] + gt_boxes[j, 3]) / 2
-                        d2 = (centers[:, 0] - gcx) ** 2 + (centers[:, 1] - gcy) ** 2
-                        best = d2.argmin()
-                        labels[best] = gt_labels[j] + 1
-                        bbox_targets[best] = gt_boxes[j]
-                        x1, y1, x2, y2 = gt_boxes[j].unbind()
-                        dist = torch.stack(
-                            [
-                                centers[best, 0] - x1,
-                                centers[best, 1] - y1,
-                                x2 - centers[best, 0],
-                                y2 - centers[best, 1],
-                            ]
-                        ).clamp(
-                            min=1e-6
-                        )  # 框外回退位置需保证距离非负
-                        reg_targets[best] = torch.log(dist / stride)
-                        centerness[best] = 1.0
-
-            labels[labels == -1] = 0
             results.append((labels, bbox_targets, reg_targets, centerness))
-        return results
+            assigned_by_level.append(assigned_gt)
+
+        if self.min_pos > 0 and num_gt > 0:
+            self._assign_min_pos(
+                results, assigned_by_level, centers_by_level, feature_shapes, gt_boxes, gt_labels
+            )
+
+        # 未被分配（且未参与回退）的 anchor 是背景；回退后统一把 -1 转成 0。
+        final = []
+        for labels, bbox_targets, reg_targets, centerness in results:
+            labels = labels.clone()
+            labels[labels == -1] = 0
+            final.append((labels, bbox_targets, reg_targets, centerness))
+        return final
+
+    def _assign_min_pos(
+        self,
+        results,
+        assigned_by_level,
+        centers_by_level,
+        feature_shapes,
+        gt_boxes: torch.Tensor,
+        gt_labels: torch.Tensor,
+    ) -> None:
+        """全局 min_pos 回退：仅给「所有层都没有正样本」的 GT 补 1 个框内空位 anchor。
+
+        候选限制为 ``inside & 未被占用``（``assigned_by_level < 0``），因此
+        - 不会覆盖其它 GT 已分配的正样本；
+        - ``dist > 0`` 恒成立，``log(dist / stride)`` 不会出现框外 clamp 产生的极端负目标。
+        """
+        for j in range(gt_boxes.shape[0]):
+            has_pos = any(
+                bool((assigned_by_level[lvl] == j).any()) for lvl in range(len(feature_shapes))
+            )
+            if has_pos:
+                continue
+            x1, y1, x2, y2 = gt_boxes[j].unbind()
+            if float(x2 - x1) <= 0 or float(y2 - y1) <= 0:
+                continue
+            gcx, gcy = (x1 + x2) / 2, (y1 + y2) / 2
+            best = None  # (dist2, lvl, anchor_idx, ltrb 距离)
+            for lvl, (h, w) in enumerate(feature_shapes):
+                centers = centers_by_level[lvl]
+                free = assigned_by_level[lvl] < 0
+                dist = torch.stack(
+                    [
+                        centers[:, 0] - x1,
+                        centers[:, 1] - y1,
+                        x2 - centers[:, 0],
+                        y2 - centers[:, 1],
+                    ],
+                    dim=1,
+                )
+                candidate = (dist > 0).all(dim=1) & free
+                if not candidate.any():
+                    continue
+                dist2 = (centers[:, 0] - gcx) ** 2 + (centers[:, 1] - gcy) ** 2
+                dist2 = torch.where(candidate, dist2, torch.full_like(dist2, float("inf")))
+                idx = int(dist2.argmin().item())
+                best_dist2 = float(dist2[idx])
+                if best is None or best_dist2 < best[0]:
+                    best = (best_dist2, lvl, idx, dist[idx])
+            if best is None:
+                # 该 GT 在所有层的框内都没有空位（例如小于所有 stride 的极小框）：
+                # 宁可没有正样本，也不覆盖其它 GT / 制造框外极端目标。
+                continue
+            _, lvl, idx, dist = best
+            stride = self.strides[lvl]
+            labels, bbox_targets, reg_targets, centerness = results[lvl]
+            labels[idx] = gt_labels[j] + 1
+            assigned_by_level[lvl][idx] = j
+            bbox_targets[idx] = gt_boxes[j]
+            reg_targets[idx] = torch.log(dist / stride + 1e-8)
+            min_lr = torch.min(dist[0], dist[2])
+            max_lr = torch.max(dist[0], dist[2])
+            min_tb = torch.min(dist[1], dist[3])
+            max_tb = torch.max(dist[1], dist[3])
+            centerness[idx] = torch.sqrt(min_lr * min_tb / (max_lr * max_tb + 1e-8))
 
 
 class MaxIoUAssigner:

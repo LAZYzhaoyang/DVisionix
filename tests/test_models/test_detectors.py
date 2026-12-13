@@ -102,9 +102,12 @@ def test_fcos_assigner_basic():
     gt = torch.tensor([[20.0, 20.0, 50.0, 50.0]])
     labels_gt = torch.tensor([1])
     assigned = assigner.assign([(64, 64), (32, 32), (16, 16)], gt, labels_gt, (128, 128))
-    lbl0 = assigned[0][0]
-    assert (lbl0 > 0).sum() > 0
-    assert set(lbl0.unique().tolist()) <= {0, 2}
+    # scales 是**边长**语义（BUG-006）：30px 框落在 [24,48) 的 level 1，其余层不应有正样本。
+    positives_per_level = [int((labels > 0).sum()) for labels, *_rest in assigned]
+    assert positives_per_level[1] > 0
+    assert positives_per_level[0] == positives_per_level[2] == 0
+    lbl1 = assigned[1][0]
+    assert set(lbl1.unique().tolist()) <= {0, 2}
 
 
 def test_maxiou_assigner_basic():
