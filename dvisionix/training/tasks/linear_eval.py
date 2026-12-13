@@ -9,6 +9,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from ...metrics import get_preset_metrics
 from ...models.losses import CrossEntropy, compute_loss
 from ..optim import build_optimizer, build_scheduler
 from .base import BaseTask, _merge_legacy_hyperparams
@@ -19,6 +20,13 @@ class LinearEvalTask(BaseTask):
 
     特征默认 L2 归一化（线性评估惯例）。``configure_optimizers`` 时按 ``backbone.num_features``
     惰性构建线性头，优化器只含线性头参数。
+
+    默认损失 ``CrossEntropy``；默认指标与 ``ClassificationTask`` 一致，取
+    ``get_preset_metrics("classification", num_classes)``（accuracy / precision /
+    recall / f1）。这不是可选项：官方模板 ``configs/classification/linear_eval.yaml``
+    的 ``checkpoint.monitor`` 是 ``val_accuracy``，任务若不产出该键，best.pt /
+    ``best_metrics.csv`` 会静默永不产出（`BUG-036`、`DR-TRAIN-03`）。显式给出的
+    ``metrics`` 覆盖默认预设。
     """
 
     task_type = "linear_eval"
@@ -53,6 +61,11 @@ class LinearEvalTask(BaseTask):
         )
         if self.loss is None:
             self.loss = CrossEntropy()
+        # 默认指标必须与 ClassificationTask 一致（DR-TRAIN-03）：LinearEvalTask 的
+        # monitor 键通常是 val_accuracy，没有指标就没有该键 → best 静默永不产出
+        # （BUG-036）。显式 metrics（含空列表）优先，不覆盖调用方意图。
+        if self.metrics is None:
+            self.metrics = get_preset_metrics("classification", self.num_classes)
         self.linear: Optional[nn.Linear] = None
         #: 头尚未构建时先缓存 checkpoint 里的权重，构建后立刻套用
         self._pending_linear_state: Optional[Dict[str, torch.Tensor]] = None
