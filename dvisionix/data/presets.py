@@ -12,9 +12,14 @@
 - 子类需要实现 ``_build_samples(root, train, **kwargs) -> List[dict]``，
   返回符合 ``Sample`` 契约的样本列表（每个 dict 必含 ``image`` 字段）。
 - 训练 / 验证样本列表用 ``train`` 参数区分。
+
+split 语义（BUG-007 / ``DR-DATA-10``）：公开数据集预设统一接受
+``train: Optional[bool]`` 与 ``split: Optional[str]``，有效 split 的推导规则见
+:func:`_resolve_split`。``tools/train.py::build_data`` 分别为 train/val 传
+``train=True/False``，二者必须落到真正不同的 split，避免验证集含训练样本。
 """
 
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import numpy as np
 
@@ -22,34 +27,97 @@ from ..registry import DATASETS
 from .base import BaseDataset
 from .collate import detection_collate, segmentation_collate
 
+#: 未显式给出 ``split`` / ``train`` 时的默认 split（保持 v2.0.1 之前的旧行为）。
+_DEFAULT_SPLIT = "train"
+#: 判断 ``root`` 是否为“按 split 分目录”布局的候选目录名。
+_KNOWN_SPLIT_DIRS = ("train", "val", "valid", "validation", "test", "trainval")
+
+
+def _resolve_split(train: Optional[bool], split: Optional[str]) -> str:
+    """推导公开数据集预设的有效 split（BUG-007 / ``DR-DATA-10``）。
+
+    规则：
+
+    - 显式 ``split``（VOC 为 ``image_set``）优先——调用方明确指定时尊重其选择；
+    - 否则由 ``train`` 推导：``True -> "train"``、``False -> "val"``；
+    - 两者都为 ``None`` 时取默认 ``"train"``（向后兼容 v2.0.1 的调用方式）。
+
+    Args:
+        train: torchvision 风格的训练/验证标志；``None`` 表示未指定。
+        split: 显式 split 名；``None`` 表示由 ``train`` 推导。
+
+    Raises:
+        ValueError: ``split`` 是空字符串或非字符串。
+    """
+    if split is not None:
+        if not isinstance(split, str) or not split.strip():
+            raise ValueError(f"split 必须是非空字符串（当前为 {split!r}）")
+        return split.strip()
+    if train is None:
+        return _DEFAULT_SPLIT
+    return "train" if bool(train) else "val"
+
 
 class _ImageFolderDataset(BaseDataset):
-    """ImageFolder 风格数据集：``root/{class_name}/*.jpg``。"""
+    """ImageFolder 风格数据集：``root/{split}/{class_name}/*.jpg``。
+
+    ``root`` 下没有 ``train`` / ``val`` 等 split 子目录时退化为扁平布局
+    ``root/{class_name}/*.jpg``；扁平布局无法区分训练/验证，因此只允许训练侧
+    （``train`` 推导为 ``"train"``）使用，验证侧会明确报错而不是同源回退。
+    """
 
     task_type = "classification"
 
     def __init__(
-        self, root: str, train: bool = True, split: str = "train", transforms=None, **kwargs
+        self,
+        root: str,
+        train: Optional[bool] = None,
+        split: Optional[str] = None,
+        transforms=None,
+        **kwargs,
     ):
         import os
 
-        split_dir = os.path.join(root, split) if os.path.isdir(os.path.join(root, split)) else root
-        if not os.path.isdir(split_dir):
-            raise FileNotFoundError(f"ImageFolder root not found: {split_dir}")
+        effective_split = _resolve_split(train, split)
+        split_dir = os.path.join(root, effective_split)
+        if os.path.isdir(split_dir):
+            data_dir = split_dir
+        else:
+            sibling_splits = [
+                name for name in _KNOWN_SPLIT_DIRS if os.path.isdir(os.path.join(root, name))
+            ]
+            if sibling_splits:
+                # root 是 split 分目录布局，但请求的 split 不存在：明确报错，
+                # 绝不回退到 root（否则 train/val 会加载同一批样本）。
+                raise FileNotFoundError(
+                    f"ImageFolder split 目录不存在: {split_dir}"
+                    f"（root 下已有的 split 目录: {sibling_splits}）"
+                )
+            if effective_split != "train":
+                raise FileNotFoundError(
+                    f"ImageFolder split 目录不存在: {split_dir}；扁平布局 "
+                    f"{os.path.join(root, '<class>')}/*.jpg 无法区分 train/val，"
+                    "为避免训练/验证同源泄漏，验证侧必须使用 root/<split>/ 布局"
+                )
+            # 扁平布局（root/<class>/*.jpg）：唯一允许的向后兼容路径，仅训练侧。
+            data_dir = root
+        if not os.path.isdir(data_dir):
+            raise FileNotFoundError(f"ImageFolder root not found: {data_dir}")
         classes = sorted(
-            d for d in os.listdir(split_dir) if os.path.isdir(os.path.join(split_dir, d))
+            d for d in os.listdir(data_dir) if os.path.isdir(os.path.join(data_dir, d))
         )
         cls_to_idx = {c: i for i, c in enumerate(classes)}
         samples = []
         for c in classes:
-            for fname in os.listdir(os.path.join(split_dir, c)):
-                p = os.path.join(split_dir, c, fname)
+            for fname in os.listdir(os.path.join(data_dir, c)):
+                p = os.path.join(data_dir, c, fname)
                 if os.path.isfile(p):
                     samples.append({"image": p, "label": cls_to_idx[c]})
         super().__init__(
             samples, transforms=transforms, return_meta=kwargs.get("return_meta", False)
         )
         self.classes = classes
+        self.split = effective_split
 
 
 @DATASETS.register()
@@ -137,9 +205,7 @@ class ImageNetDataset(_ImageFolderDataset):
     """ImageNet 分类数据集（用 ImageFolder 风格 ``root/{train,val}/{wnid}/*.JPEG``）。"""
 
     def __init__(self, root: str, train: bool = True, transforms=None, **kwargs):
-        super().__init__(
-            root, train=train, split="train" if train else "val", transforms=transforms, **kwargs
-        )
+        super().__init__(root, train=train, transforms=transforms, **kwargs)
 
 
 class _CocoBaseDataset(BaseDataset):
@@ -191,17 +257,27 @@ class CocoDetectionDataset(_CocoBaseDataset):
 
     Args:
         root: 包含 ``annotations/instances_*.json`` 的目录。
-        split: ``train`` / ``val``（决定加载哪个 annotation 文件）。
+        split: 显式 split（``train`` / ``val``）；缺省时由 ``train`` 推导。
+        year: 标注文件年份（默认 ``2017``）。
+        train: 训练/验证标志；有效 split 为 ``"train"``（True）或 ``"val"``（False）。
     """
 
     def __init__(
-        self, root: str, split: str = "train", year: str = "2017", transforms=None, **kwargs
+        self,
+        root: str,
+        split: Optional[str] = None,
+        year: str = "2017",
+        transforms=None,
+        train: Optional[bool] = None,
+        **kwargs,
     ):
-        ann_file = f"{root}/annotations/instances_{split}{year}.json"
+        effective_split = _resolve_split(train, split)
+        ann_file = f"{root}/annotations/instances_{effective_split}{year}.json"
         samples = self._build_samples(ann_file)
         super().__init__(
             samples, transforms=transforms, return_meta=kwargs.get("return_meta", False)
         )
+        self.split = effective_split
 
 
 @DATASETS.register()
@@ -213,12 +289,22 @@ class VOCDetectionDataset(BaseDataset):
     collate_fn = staticmethod(detection_collate)
 
     def __init__(
-        self, root: str, year: str = "2012", image_set: str = "train", transforms=None, **kwargs
+        self,
+        root: str,
+        year: str = "2012",
+        image_set: Optional[str] = None,
+        transforms=None,
+        train: Optional[bool] = None,
+        **kwargs,
     ):
         from torchvision.datasets import VOCDetection
 
+        effective_split = _resolve_split(train, image_set)
         ds = VOCDetection(
-            root=root, year=year, image_set=image_set, download=kwargs.get("download", False)
+            root=root,
+            year=year,
+            image_set=effective_split,
+            download=kwargs.get("download", False),
         )
         import numpy as np
 
@@ -268,6 +354,8 @@ class VOCDetectionDataset(BaseDataset):
             samples, transforms=transforms, return_meta=kwargs.get("return_meta", False)
         )
         self.classes = VOC_LABELS
+        self.image_set = effective_split
+        self.split = effective_split
 
 
 class _CityscapesBaseDataset(BaseDataset):
@@ -299,12 +387,21 @@ class _CityscapesBaseDataset(BaseDataset):
 @DATASETS.register()
 @DATASETS.register(name="cityscapes")
 class CityscapesDataset(_CityscapesBaseDataset):
-    def __init__(self, root: str, split: str = "train", transforms=None, **kwargs):
+    def __init__(
+        self,
+        root: str,
+        split: Optional[str] = None,
+        transforms=None,
+        train: Optional[bool] = None,
+        **kwargs,
+    ):
+        effective_split = _resolve_split(train, split)
         super().__init__(
-            self._build_samples(root, split),
+            self._build_samples(root, effective_split),
             transforms=transforms,
             return_meta=kwargs.get("return_meta", False),
         )
+        self.split = effective_split
 
 
 @DATASETS.register()
@@ -315,11 +412,19 @@ class ADE20KDataset(BaseDataset):
     task_type = "segmentation"
     collate_fn = staticmethod(segmentation_collate)
 
-    def __init__(self, root: str, split: str = "train", transforms=None, **kwargs):
+    def __init__(
+        self,
+        root: str,
+        split: Optional[str] = None,
+        transforms=None,
+        train: Optional[bool] = None,
+        **kwargs,
+    ):
         import os
 
-        img_dir = os.path.join(root, "images", split)
-        mask_dir = os.path.join(root, "annotations", split)
+        effective_split = _resolve_split(train, split)
+        img_dir = os.path.join(root, "images", effective_split)
+        mask_dir = os.path.join(root, "annotations", effective_split)
         samples = []
         for fname in sorted(os.listdir(img_dir)):
             mask_name = fname.replace(".jpg", ".png")
@@ -329,6 +434,7 @@ class ADE20KDataset(BaseDataset):
         super().__init__(
             samples, transforms=transforms, return_meta=kwargs.get("return_meta", False)
         )
+        self.split = effective_split
 
 
 @DATASETS.register()
@@ -340,12 +446,22 @@ class VOCSegmentationDataset(BaseDataset):
     collate_fn = staticmethod(segmentation_collate)
 
     def __init__(
-        self, root: str, year: str = "2012", image_set: str = "train", transforms=None, **kwargs
+        self,
+        root: str,
+        year: str = "2012",
+        image_set: Optional[str] = None,
+        transforms=None,
+        train: Optional[bool] = None,
+        **kwargs,
     ):
         from torchvision.datasets import VOCSegmentation
 
+        effective_split = _resolve_split(train, image_set)
         ds = VOCSegmentation(
-            root=root, year=year, image_set=image_set, download=kwargs.get("download", False)
+            root=root,
+            year=year,
+            image_set=effective_split,
+            download=kwargs.get("download", False),
         )
         samples = [
             {
@@ -357,6 +473,8 @@ class VOCSegmentationDataset(BaseDataset):
         super().__init__(
             samples, transforms=transforms, return_meta=kwargs.get("return_meta", False)
         )
+        self.image_set = effective_split
+        self.split = effective_split
 
 
 __all__ = [

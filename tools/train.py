@@ -193,16 +193,35 @@ def build_data(cfg, task, work_dir=None):
         )
     else:
         root = data_cfg.get("root", "./data")
+        # BUG-007 / DR-DATA-10：公开数据集预设的有效 split 由 train=True/False 推导，
+        # 这样 train / val 一定落到不同 split。若用户在 data 里再显式写 split /
+        # image_set，两侧会被强制成同一个子集（历史泄漏根因），因此直接报错。
+        conflicting_keys = [key for key in ("split", "image_set") if key in data_cfg]
+        if conflicting_keys:
+            key = conflicting_keys[0]
+            raise ConfigError(
+                f"data.{key} 不能与公开数据集预设同时使用：训练入口会为 train/val "
+                "自动选择不同 split",
+                hint=f"请删除 data.{key}（train/val 由 tools/train.py 分别以 "
+                "train=True/False 构造，预设内部推导 split）；"
+                "若需要自定义子集/非 train-val 划分，请改用 DVX 数据源"
+                "（data.dataset: dvx + data.spec）",
+            )
+        extra_kwargs = {key: data_cfg[key] for key in ("year",) if key in data_cfg}
         train_kwargs = dict(
-            root=root, train=True, transforms=train_tf, download=data_cfg.get("download", False)
+            root=root,
+            train=True,
+            transforms=train_tf,
+            download=data_cfg.get("download", False),
+            **extra_kwargs,
         )
         val_kwargs = dict(
-            root=root, train=False, transforms=val_tf, download=data_cfg.get("download", False)
+            root=root,
+            train=False,
+            transforms=val_tf,
+            download=data_cfg.get("download", False),
+            **extra_kwargs,
         )
-        for extra_key in ("year", "image_set", "split"):
-            if extra_key in data_cfg:
-                train_kwargs[extra_key] = data_cfg[extra_key]
-                val_kwargs[extra_key] = data_cfg[extra_key]
         train_ds = build_dataset({"type": dataset_name, **train_kwargs})
         val_ds = build_dataset({"type": dataset_name, **val_kwargs})
 
