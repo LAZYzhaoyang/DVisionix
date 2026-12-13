@@ -124,3 +124,108 @@ def test_infer_cli_save_vis_writes_jpg(tmp_path, monkeypatch):
         if name.endswith(".jpg"):
             # cv2.imwrite 成功时文件非空
             assert os.path.getsize(os.path.join(output_dir, name)) > 0
+
+
+#: MaskFormer full 模式最小配置（dict 输出 + decode，BUG-044 CLI E2E）
+_MASKFORMER_CONFIG_TEXT = """\
+task_type: segmentation
+model:
+  type: segmentation_model
+  num_classes: 3
+  backbone:
+    type: sequential_backbone
+    features_only: true
+    stages:
+      - {type: conv_norm_act, in_channels: 3, out_channels: 16, stride: 2}
+      - {type: conv_norm_act, in_channels: 16, out_channels: 32, stride: 2}
+      - {type: conv_norm_act, in_channels: 32, out_channels: 64, stride: 2}
+  head:
+    type: maskformer_head
+    num_classes: 3
+    d_model: 32
+    num_queries: 8
+    output_mode: full
+data:
+  image_size: 64
+"""
+
+#: MaskFormer 测试图片尺寸（非正方形，便于检查反变换）
+_MASKFORMER_IMAGE_HW = (37, 53)
+
+
+def _prepare_maskformer_cli_inputs(tmp_path):
+    """在 tmp 目录造 1 张图、1 个纯 state_dict checkpoint、1 个 MaskFormer full 配置。"""
+    import numpy as np
+    import torch
+
+    from dvisionix.models import build_model
+
+    input_dir = tmp_path / "images"
+    input_dir.mkdir()
+    image = np.random.default_rng(0).integers(0, 255, (*_MASKFORMER_IMAGE_HW, 3), dtype=np.uint8)
+    cv2.imwrite(str(input_dir / "full.png"), image)
+
+    model = build_model(
+        {
+            "type": "segmentation_model",
+            "num_classes": 3,
+            "backbone": {
+                "type": "sequential_backbone",
+                "features_only": True,
+                "stages": [
+                    {"type": "conv_norm_act", "in_channels": 3, "out_channels": 16, "stride": 2},
+                    {"type": "conv_norm_act", "in_channels": 16, "out_channels": 32, "stride": 2},
+                    {"type": "conv_norm_act", "in_channels": 32, "out_channels": 64, "stride": 2},
+                ],
+            },
+            "head": {
+                "type": "maskformer_head",
+                "num_classes": 3,
+                "d_model": 32,
+                "num_queries": 8,
+                "output_mode": "full",
+            },
+        }
+    )
+    checkpoint = tmp_path / "maskformer.pt"
+    torch.save(model.state_dict(), checkpoint)
+
+    config = tmp_path / "maskformer.yaml"
+    config.write_text(_MASKFORMER_CONFIG_TEXT, encoding="utf-8")
+    return str(config), str(checkpoint), str(input_dir), str(tmp_path / "outputs")
+
+
+def test_infer_cli_maskformer_full_outputs_results(tmp_path, monkeypatch):
+    """BUG-044：MaskFormer full（dict 输出）经 ``tools/infer.py`` 产出合法 Results。"""
+    config, checkpoint, input_dir, output_dir = _prepare_maskformer_cli_inputs(tmp_path)
+
+    _run_cli(
+        monkeypatch,
+        config,
+        checkpoint,
+        input_dir,
+        output_dir,
+        "--save-vis",
+    )
+
+    names = sorted(os.listdir(output_dir))
+    assert names == ["full.json", "full_vis.jpg"]
+    with open(os.path.join(output_dir, "full.json"), encoding="utf-8") as f:
+        payload = json.load(f)
+    assert payload["task_type"] == "segmentation"
+    assert payload["orig_size"] == list(_MASKFORMER_IMAGE_HW)
+    # 语义类别图：原图尺寸的类别索引（非 None、类型为 int 列表）
+    assert payload["mask"] is not None
+    assert len(payload["mask"]) == _MASKFORMER_IMAGE_HW[0]
+    assert len(payload["mask"][0]) == _MASKFORMER_IMAGE_HW[1]
+    assert {value for row in payload["mask"] for value in row}.issubset({0, 1, 2})
+    # 实例三件套形状一致（允许空预测）
+    assert payload["boxes"] is not None and payload["scores"] is not None
+    assert payload["labels"] is not None
+    assert len(payload["boxes"]) == len(payload["scores"]) == len(payload["labels"])
+    if payload["boxes"]:
+        height, width = _MASKFORMER_IMAGE_HW
+        for box in payload["boxes"]:
+            assert 0 <= box[0] <= width - 1 and 0 <= box[2] <= width - 1
+            assert 0 <= box[1] <= height - 1 and 0 <= box[3] <= height - 1
+    assert os.path.getsize(os.path.join(output_dir, "full_vis.jpg")) > 0

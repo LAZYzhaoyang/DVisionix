@@ -34,7 +34,7 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
-from ..errors import CheckpointError, ConfigError
+from ..errors import CheckpointError, ConfigError, InferenceError
 from ..training.checkpoint import strip_wrapper_prefixes
 from ..utils import get_device
 from .preprocess import PreprocessMeta, PreprocessPipeline
@@ -167,6 +167,143 @@ def _content_size(
     content_h = min(max_h, max(1, int(round(orig_h * sh))))
     content_w = min(max_w, max(1, int(round(orig_w * sw))))
     return content_h, content_w
+
+
+def _resolve_decode_fn(model) -> Any:
+    """返回模型的 ``decode`` 方法；DDP / ``torch.compile`` 包装层不转发自定义方法。
+
+    ``DR-MODEL-03`` 要求消费端先剥掉包装再 ``decode``（``BUG-001`` 的推理侧同源问题）。
+    这里只用于 MaskFormer full 模式的 dict 输出；找不到时返回 ``None``，由调用方退回
+    共享契约解码器 ``maskformer_decode``。
+    """
+    seen: set[int] = set()
+    candidate = model
+    while candidate is not None and id(candidate) not in seen:
+        seen.add(id(candidate))
+        decode_fn = getattr(candidate, "decode", None)
+        if callable(decode_fn):
+            return decode_fn
+        candidate = getattr(candidate, "module", None) or getattr(candidate, "_orig_mod", None)
+    return None
+
+
+def _inverse_region(
+    tensor: torch.Tensor,
+    meta: PreprocessMeta,
+    processed_hw: tuple[int, int],
+    *,
+    mode: str,
+) -> torch.Tensor:
+    """把网络输入分辨率的特征图裁掉 padding 后缩放到原图尺寸。
+
+    处理顺序与几何反变换一致：先（必要时）上采样到网络输入尺寸，再裁掉 letterbox
+    padding，最后缩放到原图。无 padding 且张量已是网络输入分辨率时，等价于直接
+    resize 到原图（与非 letterbox 流水线的历史行为一致）。
+    """
+    orig_h, orig_w = int(meta.original_size[0]), int(meta.original_size[1])
+    pad_left, pad_top = _resolve_pad(meta)
+    sh, sw = _resolve_scale(meta, processed_hw, orig_h, orig_w)
+    content_h, content_w = _content_size(meta, processed_hw, orig_h, orig_w, sh, sw)
+    if tuple(tensor.shape[-2:]) != tuple(processed_hw):
+        if mode == "bilinear":
+            tensor = F.interpolate(
+                tensor, size=tuple(processed_hw), mode="bilinear", align_corners=False
+            )
+        else:
+            tensor = F.interpolate(tensor, size=tuple(processed_hw), mode="nearest")
+    region = tensor[..., pad_top : pad_top + content_h, pad_left : pad_left + content_w]
+    if mode == "bilinear":
+        return F.interpolate(region, size=(orig_h, orig_w), mode="bilinear", align_corners=False)
+    return F.interpolate(region, size=(orig_h, orig_w), mode="nearest")
+
+
+def _semantic_mask(
+    semantic_logits: torch.Tensor,
+    meta: PreprocessMeta,
+    processed_hw: tuple[int, int],
+) -> np.ndarray:
+    """``(B,C,h,w)`` 语义 logits -> 原图 ``(H,W)`` int64 类别图（先 argmax 再上采样）。"""
+    # 先 argmax 再上采样：nearest 插值只复制类别索引，不会产生类别间的混合值。
+    # 转 float 是因为 F.interpolate 不支持整型输入的多数后端组合。
+    mask = semantic_logits.argmax(dim=1, keepdim=True).float()
+    mask = _inverse_region(mask, meta, processed_hw, mode="nearest")
+    return mask[0, 0].detach().cpu().to(torch.int64).numpy()
+
+
+def _full_semantic_logits(preds: dict) -> torch.Tensor:
+    """MaskFormer/Mask2Former full 模式 dict -> 语义 logits ``(B,C,h,w)``。
+
+    优先使用头自带的 ``semantic_logits``；缺失时按 ``sum_q P(query=c) * mask_q``
+    重建（与 ``panoptic_decode`` 的语义兜底口径一致）。
+    """
+    semantic = preds.get("semantic_logits")
+    if semantic is not None:
+        return semantic
+    probs = torch.softmax(preds["pred_logits"], dim=-1)[..., :-1]
+    masks = preds["pred_masks"].sigmoid()
+    return torch.einsum("bqc,bqhw->bchw", probs, masks)
+
+
+def _instances_to_results(
+    masks: Any,
+    scores: Any,
+    labels: Any,
+    meta: PreprocessMeta,
+    processed_hw: tuple[int, int],
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """逐实例 bool 掩码 -> 原图 xyxy 框 / 分数 / 标签。
+
+    ``maskformer_decode`` 输出的掩码分辨率是模型像素解码器的特征分辨率，可能小于
+    网络输入；先把框从掩码坐标系映射到网络输入坐标系，再按 ``PreprocessMeta`` 做
+    ``(x - pad_left) / sw`` 反变换，最后 clip 到原图像素范围。
+    """
+    orig_h, orig_w = int(meta.original_size[0]), int(meta.original_size[1])
+    pad_left, pad_top = _resolve_pad(meta)
+    sh, sw = _resolve_scale(meta, processed_hw, orig_h, orig_w)
+
+    mask_array = np.asarray(_to_numpy(masks))
+    if mask_array.ndim == 3:
+        mask_h, mask_w = int(mask_array.shape[-2]), int(mask_array.shape[-1])
+    else:  # 空结果可能被展平成一维；按网络输入尺寸恢复 (0, H, W)
+        mask_h, mask_w = processed_hw
+        mask_array = mask_array.reshape(0, *processed_hw)
+    scores_array = np.asarray(_to_numpy(scores), dtype=np.float32).reshape(-1)
+    labels_array = np.asarray(_to_numpy(labels), dtype=np.int64).reshape(-1)
+    count = min(mask_array.shape[0], scores_array.size, labels_array.size)
+
+    # 掩码坐标系 -> 网络输入坐标系（同一张图的不同分辨率）
+    scale_x = processed_hw[1] / max(mask_w, 1)
+    scale_y = processed_hw[0] / max(mask_h, 1)
+    inv = np.array([1.0 / sw, 1.0 / sh, 1.0 / sw, 1.0 / sh], dtype=np.float32)
+    offsets = np.array([pad_left, pad_top, pad_left, pad_top], dtype=np.float32)
+
+    boxes: list[np.ndarray] = []
+    kept_scores: list[float] = []
+    kept_labels: list[int] = []
+    for index in range(count):
+        ys, xs = np.nonzero(mask_array[index])
+        if ys.size == 0:
+            continue
+        box = np.array([xs.min(), ys.min(), xs.max() + 1, ys.max() + 1], dtype=np.float32)
+        box *= np.array([scale_x, scale_y, scale_x, scale_y], dtype=np.float32)
+        box = (box - offsets) * inv
+        box[0::2] = np.clip(box[0::2], 0.0, float(max(orig_w - 1, 0)))
+        box[1::2] = np.clip(box[1::2], 0.0, float(max(orig_h - 1, 0)))
+        boxes.append(box)
+        kept_scores.append(float(scores_array[index]))
+        kept_labels.append(int(labels_array[index]))
+
+    if not boxes:
+        return (
+            np.zeros((0, 4), dtype=np.float32),
+            np.zeros((0,), dtype=np.float32),
+            np.zeros((0,), dtype=np.int64),
+        )
+    return (
+        np.stack(boxes).astype(np.float32),
+        np.asarray(kept_scores, dtype=np.float32),
+        np.asarray(kept_labels, dtype=np.int64),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -480,9 +617,22 @@ class DetectionPredictor(BasePredictor):
 class SegmentationPredictor(BasePredictor):
     """分割预测器：裁掉 padding -> argmax -> 最近邻插值回原图尺寸。
 
+    支持两种模型输出：
+
+    - **张量**（语义 logits ``(B,C,H,W)``，如 UNet / DeepLabV3 / SegFormer）：``argmax``
+      后最近邻上采样回原图尺寸；
+    - **dict**（MaskFormer / Mask2Former ``output_mode="full"``，含 ``pred_logits`` /
+      ``pred_masks`` / ``semantic_logits``）：调用模型 ``decode``（``maskformer_decode``）
+      解码实例，``Results`` 输出实例框 / 分数 / 标签 + 语义类别图；实例框由解码后的
+      逐实例掩码包围盒按 ``PreprocessMeta`` 反变换回原图坐标（`BUG-044`）。无 ``decode``
+      的自定义模型退回共享契约解码器 ``maskformer_decode``。
+
     Args:
         return_probs: 为 ``True`` 时把 softmax 概率（原图尺寸 ``(C, H, W)``
             float32）写入 ``Results.meta["probs"]``（插值为双线性，各类概率和仍为 1）。
+        score_threshold: full 模式 dict 输出时的实例置信度阈值（透传 ``decode``）。
+        mask_threshold: full 模式实例掩码阈值（透传 ``decode``）。
+        max_detections: full 模式每图最多实例数（透传 ``decode``）。
         其余参数同 :class:`BasePredictor`。
     """
 
@@ -495,6 +645,9 @@ class SegmentationPredictor(BasePredictor):
         class_names: Sequence[str] | None = None,
         preprocess: PreprocessPipeline | None = None,
         return_probs: bool = False,
+        score_threshold: float = 0.3,
+        mask_threshold: float = 0.5,
+        max_detections: int = 100,
         **kwargs: Any,
     ) -> None:
         super().__init__(
@@ -507,6 +660,9 @@ class SegmentationPredictor(BasePredictor):
             **kwargs,
         )
         self.return_probs = bool(return_probs)
+        self.score_threshold = float(score_threshold)
+        self.mask_threshold = float(mask_threshold)
+        self.max_detections = int(max_detections)
 
     def _postprocess(
         self,
@@ -514,33 +670,68 @@ class SegmentationPredictor(BasePredictor):
         meta: PreprocessMeta,
         processed_hw: tuple[int, int],
     ) -> Results:
-        """裁掉 padding -> ``argmax(1)`` -> 最近邻插值回原图 ``(H, W)`` int64 掩码。"""
-        orig_h, orig_w = int(meta.original_size[0]), int(meta.original_size[1])
-        pad_left, pad_top = _resolve_pad(meta)
-        sh, sw = _resolve_scale(meta, processed_hw, orig_h, orig_w)
-        # letterbox 的 padding 不属于图像内容：先裁掉再 resize，否则类别边界会整体
-        # 偏移（`BUG-043`）。无 padding 时 region 就是完整特征图，行为不变。
-        content_h, content_w = _content_size(meta, processed_hw, orig_h, orig_w, sh, sw)
-        region = preds[
-            ...,
-            pad_top : pad_top + content_h,
-            pad_left : pad_left + content_w,
-        ]
+        """按模型输出类型分派：张量 -> 语义 argmax；dict -> maskformer_decode。"""
+        if isinstance(preds, dict):
+            return self._postprocess_full(preds, meta, processed_hw)
+        return self._postprocess_semantic(preds, meta, processed_hw)
 
+    def _postprocess_semantic(
+        self,
+        preds: Any,
+        meta: PreprocessMeta,
+        processed_hw: tuple[int, int],
+    ) -> Results:
+        """张量语义 logits：裁 padding -> ``argmax(1)`` -> nearest 回原图。"""
         extra: dict[str, Any] = {}
         if self.return_probs:
-            probs = torch.softmax(region.float(), dim=1)
-            probs = F.interpolate(
-                probs, size=(orig_h, orig_w), mode="bilinear", align_corners=False
-            )
+            probs = torch.softmax(preds.float(), dim=1)
+            probs = _inverse_region(probs, meta, processed_hw, mode="bilinear")
             extra["probs"] = probs[0].detach().cpu().numpy().astype(np.float32)
-
-        # 先 argmax 再上采样：nearest 插值只是复制类别索引，不会产生类别间的混合值。
-        # 转 float 是因为 F.interpolate 不支持整型输入的多数后端组合。
-        mask = region.argmax(dim=1, keepdim=True).float()
-        mask = F.interpolate(mask, size=(orig_h, orig_w), mode="nearest")
-        mask = mask[0, 0].detach().cpu().to(torch.int64).numpy()
+        mask = _semantic_mask(preds.float(), meta, processed_hw)
         return self._make_results(meta, mask=mask, meta=extra)
+
+    def _postprocess_full(
+        self,
+        preds: dict,
+        meta: PreprocessMeta,
+        processed_hw: tuple[int, int],
+    ) -> Results:
+        """MaskFormer/Mask2Former full 模式 dict：decode -> 实例框/分数/标签 + 语义 mask。"""
+        if "pred_logits" not in preds or "pred_masks" not in preds:
+            raise InferenceError(
+                f"分割模型返回了无法识别的 dict 输出（键：{sorted(map(str, preds))}）",
+                hint="MaskFormer/Mask2Former full 模式输出应含 pred_logits / pred_masks；"
+                "非 full 模式请让模型返回语义 logits 张量",
+            )
+        decode_kwargs = {
+            "score_threshold": self.score_threshold,
+            "mask_threshold": self.mask_threshold,
+            "max_detections": self.max_detections,
+        }
+        decode_fn = _resolve_decode_fn(self.model)
+        if decode_fn is None:
+            from ..models.postprocess import maskformer_decode
+
+            decode_fn = maskformer_decode
+        masks_list, scores_list, labels_list = decode_fn(preds, processed_hw, **decode_kwargs)
+
+        boxes, scores, labels = _instances_to_results(
+            masks_list[0],
+            scores_list[0],
+            labels_list[0],
+            meta,
+            processed_hw,
+        )
+        semantic_logits = _full_semantic_logits(preds)
+        extra: dict[str, Any] = {}
+        if self.return_probs:
+            probs = torch.softmax(semantic_logits.float(), dim=1)
+            probs = _inverse_region(probs, meta, processed_hw, mode="bilinear")
+            extra["probs"] = probs[0].detach().cpu().numpy().astype(np.float32)
+        mask = _semantic_mask(semantic_logits.float(), meta, processed_hw)
+        return self._make_results(
+            meta, boxes=boxes, scores=scores, labels=labels, mask=mask, meta=extra
+        )
 
 
 #: ``task_type`` -> 预测器子类；``build_predictor`` 的唯一事实来源。
