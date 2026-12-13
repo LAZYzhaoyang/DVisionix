@@ -7,13 +7,15 @@ SequentialBackbone 允许用一组 layer 配置（stages）拼装自定义骨干
 无需额外写类即可接入 GeneralizedModel（backbone -> neck -> head）。
 
 - features_only=False（默认）: 输出全局池化后的特征向量 (B, num_features)，适用于分类头。
-- features_only=True: 输出多尺度特征图列表 [C1, C2, ...]，并暴露 out_channels，供 FPN / 检测头 / 分割头使用。
+- features_only=True: 输出多尺度特征图列表 [C1, C2, ...]，并暴露 out_channels / out_strides，
+  供 FPN / 检测头 / 分割头使用。
 
 每个 stage 可以是单个 layer 配置字典，也可以是配置字典列表（会顺序组合为一个 stage）。
-各 stage 的输出通道数通过一次 dry-run 前向自动推导，无需手工声明。
+各 stage 的输出通道数与空间尺寸通过一次 dry-run 前向自动推导，无需手工声明；
+真实 ``out_strides`` 由各 stage 下采样比例累乘得到。
 """
 
-from typing import Any, Dict, List, Optional, Sequence, Union
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 import torch
 import torch.nn as nn
@@ -21,7 +23,7 @@ import torch.nn as nn
 from ...registry import BACKBONES
 from ..base import BaseModel
 from ..layers import build_layer
-from .feature import _validate_out_indices
+from .feature import _derive_out_strides, _validate_out_indices
 
 StageCfg = Union[Dict[str, Any], Sequence[Dict[str, Any]]]
 
@@ -47,6 +49,7 @@ class SequentialBackbone(BaseModel):
         >>> backbone = SequentialBackbone(cfg, features_only=True)
         >>> feats = backbone(torch.randn(2, 3, 64, 64))  # List[Tensor]
         >>> backbone.out_channels  # [32, 64]
+        >>> backbone.out_strides  # [2, 4]
     """
 
     def __init__(
@@ -69,12 +72,26 @@ class SequentialBackbone(BaseModel):
             out_indices = list(range(num_stages))
         self.out_indices = _validate_out_indices(out_indices, num_stages)
 
-        stage_channels = self._infer_channels(in_channels, input_size)
+        stage_channels, stage_sizes = self._infer_meta(in_channels, input_size)
         self._all_channels = stage_channels
         self.out_channels = [stage_channels[i] for i in self.out_indices]
         self.num_features = stage_channels[-1]
+        # 真实 stride 由 stage 下采样累乘（dry-run 实测尺寸推导），不信任配置手写值
+        stage_strides = _derive_out_strides(input_size, stage_sizes)
+        self._out_strides = (
+            [stage_strides[i] for i in self.out_indices] if stage_strides is not None else None
+        )
 
         self.global_pool = nn.AdaptiveAvgPool2d(1)
+
+    @property
+    def out_strides(self) -> Optional[List[int]]:
+        """每个输出特征图层相对输入图像的累计 stride（与 ``out_indices`` 对齐）。
+
+        由各 stage 下采样比例（dry-run 实测尺寸）累乘推导，无法唯一推导时为 ``None``；
+        检测器用它校验辅助头 stride，禁止信任配置里写死的值（`DR-MODEL-06`）。
+        """
+        return self._out_strides
 
     @staticmethod
     def _build_stage(stage_cfg: StageCfg) -> nn.Module:
@@ -84,11 +101,13 @@ class SequentialBackbone(BaseModel):
         return nn.Sequential(*layers)
 
     @torch.no_grad()
-    def _infer_channels(self, in_channels: int, input_size: int) -> List[int]:
+    def _infer_meta(self, in_channels: int, input_size: int) -> Tuple[List[int], List[int]]:
+        """dry-run 推导各 stage 输出通道数与空间边长（供 out_channels / out_strides）。"""
         was_training = self.training
         self.eval()
         x = torch.zeros(1, in_channels, input_size, input_size)
         channels: List[int] = []
+        spatial_sizes: List[int] = []
         for stage in self.stages:
             x = stage(x)
             if x.dim() != 4:
@@ -97,9 +116,10 @@ class SequentialBackbone(BaseModel):
                     f"实际得到 {x.dim()}D。"
                 )
             channels.append(int(x.shape[1]))
+            spatial_sizes.append(int(x.shape[2]))
         if was_training:
             self.train()
-        return channels
+        return channels, spatial_sizes
 
     def forward(self, x, **kwargs):
         """features_only=True 返回多尺度特征图列表，否则返回全局池化特征向量。"""

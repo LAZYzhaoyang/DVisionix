@@ -833,7 +833,12 @@ class CenterNetLoss(BaseLoss):
 @LOSSES.register()
 @LOSSES.register(name="yolo_v9_detection")
 class YOLOv9Loss(BaseLoss):
-    """YOLOv9-lite 损失：主头 YOLOLoss + PGI 辅助头损失（aux_weight 加权，仅训练）。"""
+    """YOLOv9-lite 损失：主头 YOLOLoss + PGI 辅助头损失（aux_weight 加权，仅训练）。
+
+    ``aux_strides`` 是 PGI 辅助头监督用的真实特征 stride，必须与检测器
+    ``YOLOv9Detector.aux_strides`` 一致；``tools/train.py`` 在装配期校验
+    （`BUG-011`），不一致直接抛 ``ConfigError``，防止辅助监督位置再次错位。
+    """
 
     def __init__(
         self,
@@ -845,6 +850,9 @@ class YOLOv9Loss(BaseLoss):
         weight: float = 1.0,
     ):
         super().__init__(weight)
+        self.strides = list(strides)
+        #: PGI 辅助头作用特征层的 stride（供训练入口与检测器 aux_strides 对齐校验）
+        self.aux_strides = list(aux_strides)
         self.main = YOLOLoss(num_classes=num_classes, strides=strides, topk=topk)
         self.aux = YOLOLoss(num_classes=num_classes, strides=aux_strides, topk=topk)
         self.aux_weight = float(aux_weight)

@@ -112,7 +112,8 @@ def test_yolov9_forward_decode_and_loss():
         "backbone": bb,
         "neck": {"type": "panet", "out_channels": 64},
         "head": {"type": "yolo_head", "num_classes": 3, "strides": [4, 8, 16, 32]},
-        "aux_head": {"type": "yolo_head", "num_classes": 3, "strides": [4]},
+        "aux_head": {"type": "yolo_head", "num_classes": 3, "strides": [8]},
+        # BUG-011：aux_stage_index=1 对应 stage1 累计 stride 8（不是 4）
         "aux_stage_index": 1,
     }
     model = build_model(cfg)
@@ -128,7 +129,7 @@ def test_yolov9_forward_decode_and_loss():
 
     model.train()  # 训练模式启用 PGI 辅助头
     torch.manual_seed(0)
-    loss_fn = YOLOv9Loss(num_classes=3, strides=(4, 8, 16, 32), aux_strides=(4,))
+    loss_fn = YOLOv9Loss(num_classes=3, strides=(4, 8, 16, 32), aux_strides=(8,))
     opt = torch.optim.Adam(model.parameters(), lr=1e-4)
     samples = [
         {

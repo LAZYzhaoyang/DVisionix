@@ -289,6 +289,47 @@ def build_task_cfg(cfg):
     return task_cfg
 
 
+def validate_aux_strides(model, task) -> None:
+    """装配期校验：模型 PGI 辅助头真实 stride 与任务损失端 ``aux_strides`` 一致。
+
+    背景（`BUG-011`）：检测器已按骨干真实特征 stride 构建/校验辅助头，但损失端仍
+    可能写死旧值 → 辅助监督位置再次错位。因此在 ``build_model`` 之后、``trainer.fit``
+    之前做一次对齐校验（构建顺序契约见 `contracts/05-training.md`）。
+
+    容错：模型未暴露 ``aux_strides``（非 YOLOv9，或骨干未暴露 stride 元数据）或损失
+    无 ``aux_strides``（非 YOLOv9 损失）时跳过 —— 没有可信真实值时不得猜测。
+
+    Args:
+        model: 已构建的模型（``build_model`` 输出）。
+        task: 已构建的任务实例（其 ``loss`` 为检测损失模块）。
+
+    Raises:
+        ConfigError: 模型 ``aux_strides`` 与损失 ``aux_strides`` 不一致。
+    """
+    model_aux = getattr(model, "aux_strides", None)
+    if model_aux is None:
+        return
+    loss_module = getattr(task, "loss", None)
+    if loss_module is None:
+        return
+    sub_losses = getattr(loss_module, "losses", None)
+    candidates = list(sub_losses) if sub_losses is not None else [loss_module]
+    expected = [int(s) for s in model_aux]
+    for sub_loss in candidates:
+        loss_aux = getattr(sub_loss, "aux_strides", None)
+        if loss_aux is None:
+            continue
+        declared = [int(s) for s in loss_aux]
+        if declared != expected:
+            raise ConfigError(
+                f"任务损失 {type(sub_loss).__name__}.aux_strides={declared} 与模型 "
+                f"{type(model).__name__}.aux_strides={expected}（辅助头真实特征 stride）不一致",
+                hint="YOLOv9 PGI 辅助头必须按 aux_stage_index 对应特征的真实 stride 监督"
+                "（C-MOD-10 / DR-MODEL-04）；请把 loss.aux_strides 改为模型的 aux_strides"
+                f"（当前真实值 {expected}）",
+            )
+
+
 def parse_devices(value):
     """'0,1' -> [0, 1]。"""
     if value is None:
@@ -419,6 +460,8 @@ def main():
 
     model = build_model(cfg.model.to_dict())
     logger.info(f"Model params: {model.count_parameters():,}")
+    # 装配期对齐校验（BUG-011）：辅助头真实 stride vs 损失端 aux_strides
+    validate_aux_strides(model, task)
 
     pretrained_backbone = cfg.model.get("pretrained_backbone") or cfg.training.get(
         "pretrained_backbone"

@@ -31,14 +31,17 @@ model:
   aux_head:
     type: "yolo_head"
     num_classes: 3
-    strides: [4]
+    # BUG-011：aux_stage_index=1 对应 stage1 累计 stride 8（stage0 已 stride 4），
+    # 必须按真实特征 stride 监督；检测器会用 backbone.out_strides 校验此值。
+    strides: [8]
   aux_stage_index: 1
 
 loss:
   _delete_: true
   type: "yolo_v9_detection"
   strides: [4, 8, 16, 32]
-  aux_strides: [4]
+  # 与 model.aux_head.strides 一致（辅助头真实 stride 8，tools/train.py 装配期校验）
+  aux_strides: [8]
   aux_weight: 0.25
 
 data:
