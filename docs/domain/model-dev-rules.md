@@ -1,0 +1,195 @@
+# 模型开发规则（model-dev-rules）
+
+> 状态: 生效
+> 受众: agent
+> 更新触发: 修改 `models/` 分层、组合器装配、decode/input_style/needs_batch/out_channels 协议、注册表或组件文件组织时必须同步本页
+> 相关: `DR-MODEL-01`–`DR-MODEL-13`、`ADR-0002`、`ADR-0003`、`BUG-001`、`BUG-005`、`BUG-023`、[docs/architecture.md](../architecture.md)、[docs/architecture/layers.yaml](../architecture/layers.yaml)
+
+`models/` 是分层规则最集中、历史缺陷最多的地方。本页把 CodePlan 第四章的 R1-R7 与 P1 收割出的 13 条规则对齐，并明确「哪些由机器检查、哪些只能靠人工/测试」；其中 `DR-MODEL-03/04/05` 为待修（见各条状态）。
+
+## 1. 规则总表
+
+### 1.1 R1-R7 完整表（规则语义 + 门禁方式）
+
+R1-R7 的定义来自 CodePlan 第四章（历史来源），当前权威表述是 `ADR-0003`；`tools/check_layering.py` **只机器检查 R1-R3**，R4-R7 靠人工评审 + 专项测试（`docs/architecture.md:75-88`、`:320`）。因此「分层检查通过」不等于「模型开发规则全部满足」。
+
+| 规则 | 语义（可执行判断） | 门禁方式 | 对应 DR |
+|---|---|---|---|
+| R1 依赖单向 | 只允许上层 import 下层；禁止 foundation（layers/postprocess）反向 import 组件层 | **机器**：`tools/check_layering.py` | `DR-MODEL-01` |
+| R2 同级隔离 | backbones/necks/heads/losses/detectors 同层不同组件包禁止互相 import；同包兄弟 import 需登记例外 | **机器**：R2 + R3 检查规则 | `DR-MODEL-01` |
+| R3 职责边界 | heads 不依赖 backbones/detectors/losses；heads 可用 layers，可经 Registry 注入 necks 组件；anchors/bbox 编解码归 layers | 人工评审（R1/R2 覆盖其 import 部分） | `DR-MODEL-01` |
+| R4 decode 策略 | 模型专属解码与其 head/detector 同文件；多模型共享、契约一致的纯函数放 `postprocess.py`；每个模型保留 `decode()` 实例方法做薄桥接 | 机器（签名门禁）+ 人工（放置位置） | `DR-MODEL-03` |
+| R5 组合器经 Registry | classifiers/segmenters/detectors 只能通过 `BACKBONES/NECKS/HEADS` 构建下层，不得直接 import 具体类 | 人工评审 | `DR-MODEL-08` |
+| R6 新增组件流程 | 新算子→`layers/` 或 `necks/`；新 head/backbone 只引用下层；每头一文件；注册即用 + 可运行配置 + 测试 + 契约 | 人工 + E2E 门禁自动发现配置 | `DR-MODEL-02` |
+| R7 组合器子包 | classifiers/segmenters/detectors 均为子包、每类一文件；教学模型 `models/toy/` 与生产组件隔离 | 人工评审（无机器门禁） | `DR-MODEL-08/09` |
+
+### 1.2 规则总表
+
+| ID | 规则（可执行判断） | 原因 | 代码位置 | 检查方式 | 状态 |
+|---|---|---|---|---|---|
+| `DR-MODEL-01` | 必须满足 R1-R3；新增例外先登记 `layers.yaml` 再改代码 | 分层是「注册表即插即用」的前提；反向依赖会造成循环导入 | `tools/check_layering.py:15-18,38-41,349-377`；`docs/architecture/layers.yaml:30-51` | `tests/test_architecture/test_layering.py`、`python tools/check_layering.py` | 生效 |
+| `DR-MODEL-02` | 新组件必须成套交付：注册 + 可运行配置 + 测试 + 契约 + todo 状态 | 只有注册没有配置/测试 = 死组件；CI 无法发现 | `AGENTS.md:72`；`tests/test_e2e_configs.py:62-110`；`tests/test_model_contracts.py` | E2E 门禁 + PR 清单 | 生效 |
+| `DR-MODEL-03` | decode 统一契约：位置参数 (preds, image_hw)、接受 3 个阈值关键字、返回三元组 | 验证/推理/导出共用；签名不兼容在验证阶段才炸 | `models/detectors/base.py:96-140`；`tests/test_model_contracts.py:35,77-94` | `test_model_contracts.py` 参数化 | 待修（BUG-001，见 docs/todo/bugs.md） |
+| `DR-MODEL-04` | `input_style="multi_scale"` 的 head 由装配器注入 `in_channels_list`，否则注入 `in_channels`；多尺度 head 必须声明 | 否则头拿到 int 而消费 list（或反之），多尺度层数/stride 无校验 | `models/detectors/base.py:61-71`；`models/segmenters/base.py:62-73,104-110` | 人工评审 + `tests/test_models/test_detectors.py` | 待修（BUG-023，见 docs/todo/bugs.md） |
+| `DR-MODEL-05` | `needs_batch=True` 的模型训练时必须收到 `batch=`；推理/验证按约定构造 `{"image": ...}` | 去噪类模型需要 GT 生成 query，缺 batch 会静默走推理分支 | `models/detectors/dino.py:17,41-50`；`training/tasks/detection.py:66-70`；`inference/predictors.py:277-278` | 人工 + DINO 测试 | 待修（BUG-005，见 docs/todo/bugs.md） |
+| `DR-MODEL-06` | backbone 必须暴露 `out_channels`（多尺度）与 `num_features`（单向量）；neck 暴露 `out_channels`/`num_outs` | 组合器靠这两个协议注入头通道数 | `models/backbones/feature.py:36-63`；`models/detectors/base.py:45-59,81-90` | `tests/test_models`、E2E 门禁 | 生效 |
+| `DR-MODEL-07` | `forward` 只返回**原始预测**（logits/raw dict），不得内含 NMS/decode/后处理 | 后处理属于 decode/推理层，混入模型会破坏训练/导出一致性 | `models/base.py:22-25,53-56`；`models/detectors/base.py:92-94` | 人工评审 | 生效 |
+| `DR-MODEL-08` | 组合器经 Registry 构建下层；每类一文件（R5+R7） | 直接 import 具体类会让「注册即用」失效、产生横向依赖 | `models/detectors/base.py:41-71`；`models/classifiers/linear.py:13-50`；`models/segmenters/base.py:40-110` | 人工评审 | 生效 |
+| `DR-MODEL-09` | 文件组织固定；toy 模型只放 `models/toy/`，生产组件不依赖 toy | 教学模型与生产组件混放会让门禁/文档口径混乱 | `models/toy/__init__.py:1-29`；`docs/architecture.md:320` | 人工评审（**无机器门禁**，规则待补测试） | 生效 |
+| `DR-MODEL-10` | 注册命名可预测（类名 + snake_case 双注册）；选择器优先级 `type` > `_name_` > 兼容 `name`；重复注册默认抛错 | 配置里同名歧义会让组件静默构建错；重复注册覆盖是事故源 | `registry.py:47-49,60-88,90-148` | `tests/test_registry/test_registry.py:22-111` | 生效 |
+| `DR-MODEL-11` | 能力声明：`supported_tasks` 非空优先于 `task_type`；`task_type` 类属性不得被实例 `None` 覆盖 | 能力声明是三级契约的输入，被覆盖会误报/漏报 | `models/base.py:34-51,92-121`；`training/contract.py:94-110` | `tests/test_training/test_contracts.py:179-206` | 生效 |
+| `DR-MODEL-12` | 顶层 `import dvisionix` 不得拉起 torch/视觉重依赖；注册表只在 import 对应子模块后填充 | 惰性导入是启动性能与可选依赖降级的保证 | `dvisionix/__init__.py:30-92` | `tests/test_registry/test_registry.py`、`docs/todo/status.md` | 生效 |
+| `DR-MODEL-13` | decode 的展平索引必须 `labels = idx % C`、`loc = idx // C`（历史已修，仅作回归约束） | v1.1 曾把位置数当除数，导致标签与框同时错位 | `models/detectors/fcos.py:114-123`；`models/detectors/yolo.py:97-106` | `tests/test_models/test_decode_correctness.py` | 生效 |
+
+## 2. 规则详情
+
+### DR-MODEL-01 R1-R3 分层与 layers.yaml 例外（已与 AGENTS 对齐）
+
+| 字段 | 内容 |
+|---|---|
+| 规则 | 必须满足 R1（依赖单向）/R2（同级隔离）/R3（职责边界）；确需例外时先在 `docs/architecture/layers.yaml` 的 `exceptions` 登记（含 `rule` 与 `reason`）再改代码，否则 `check_layering.py` 报违规；不得为了让检查通过而编造例外。 |
+| 原因 | 分层保证「注册表 + 组合器 + 惰性导入」不被循环依赖破坏（`ADR-0003`）；例外集中登记才能审计。 |
+| 代码位置 | 实现：`tools/check_layering.py:15-18`（规则说明）、`:38-41`（规则描述）、`:205-207`（例外 rule 校验）、`:349-377`（`_evaluate_rules`）；清单：`docs/architecture/layers.yaml:7-23`（层）、`:25-28`（R1-R3）、`:30-51`（已登记例外）。消费：`AGENTS.md:71`（硬约束 + `DR-MODEL-01`）。 |
+| 检查方式 | `python tools/check_layering.py`；`tests/test_architecture/test_layering.py:74`（仓库 0 违规）、`:83-140`（R1/R2/R3 能被抓到）。 |
+| 违反后果 | 循环导入/私拉横向依赖；分层门禁变红或例外清单失真。 |
+| 关联 | `DR-MODEL-02/08`、`ADR-0003`、`AGENTS.md:71`。 |
+
+### DR-MODEL-02 新组件成套交付（已与 AGENTS 对齐）
+
+| 字段 | 内容 |
+|---|---|
+| 规则 | 新增模型/head/backbone/neck/loss/task 等组件必须同时交付：①`@XXX.register()`（类名 + snake_case）；②至少一个可运行配置（走通用入口能跑）；③单元/契约测试；④对应契约文档更新；⑤`docs/todo` 状态（BUG/TD/LIM 视情况）。缺任何一项都视为未完成。 |
+| 原因 | 只有注册没有配置/测试的组件永远不会被 CI 执行，也就永远无法证明可用；历史上有多个「已注册但配置无法训练」的组件（`ADR-0003`、`ADR-0011`）。 |
+| 代码位置 | 实现：注册 `registry.py:60-88`；配置发现门禁 `tests/test_e2e_configs.py:62-81`（自动发现 `configs/**/*.yaml`）、`:157-191`（每个配置真实训练 1 epoch）、`:157`（`test_official_config_trains_one_epoch`）；契约门禁 `tests/test_model_contracts.py`；硬约束 `AGENTS.md:72`。消费：`tests/test_e2e_configs.py:98`（发现逻辑自检，防止门禁悄悄变空）。 |
+| 检查方式 | E2E 门禁 + `tests/test_model_contracts.py` + PR 清单人工确认契约文档。 |
+| 违反后果 | 「组件存在但没人能跑」；文档与实现漂移；门禁覆盖不到。 |
+| 关联 | `DR-MODEL-01/08/09`、`ADR-0003`、`ADR-0011`。 |
+
+### DR-MODEL-03 decode 统一契约（签名/关键字/输出；DDP 包装下调用待修 BUG-001）
+
+| 字段 | 内容 |
+|---|---|
+| 规则 | 每个可解码模型必须提供 `decode()` 实例方法：前两个位置参数为 `(preds, image_hw)`；必须接受 `score_threshold`/`iou_threshold`/`max_detections` 关键字（`**kwargs` 也可）；返回 `(boxes_list, scores_list, labels_list)` 且每图一份、框为像素 xyxy。模型专属解码与 head/detector 同文件；多模型共享的纯函数放 `postprocess.py`；`decode()` 只做薄桥接。 |
+| 原因 | 验证（`DetectionTask.validation_step`）、推理（`predictors`）、导出三条链路统一调用；v1.0.0 的 centernet/nmsfree_yolo 缺 `iou_threshold` 导致「验证必崩」而 CI 全绿（`ADR-0009`）。 |
+| 代码位置 | 实现：`dvisionix/models/detectors/base.py:96-98`（基类签名）、`:101-140`（`detr_decode` 薄函数）、`models/postprocess.py:66-95`（共享 `maskformer_decode`）；桥接示例 `detectors/fcos.py:45-63`、`detectors/yolo.py:35-53`、`detectors/dino.py:41-50`。消费/守护：`training/tasks/detection.py:84-90`、`inference/predictors.py:411-419`、`tests/test_model_contracts.py:35,77-94`。**已知缺陷**：DDP 包装后的模型没有 `decode` 属性（PyTorch 的 DDP `__getattr__` 只查 `_parameters`/`_buffers`/`_modules`，不转发任意属性），`training/tasks/detection.py:84` 与 `training/tasks/maskformer.py:100` 直接调用会 `AttributeError`；对照 `tasks/multi_task_classification.py:46-63` 的正确 unwrap 做法。 |
+| 检查方式 | `tests/test_model_contracts.py`（全部已注册检测器参数化：关键字可接受 + 参数顺序）；DDP 验证步无 CPU 测试覆盖。 |
+| 违反后果 | 新增检测器在验证阶段 `TypeError`（已被门禁挡住）；DDP 训练在第一个验证 epoch 崩溃（`BUG-001`）。 |
+| 关联 | `DR-BOX-04`、`DR-TRAIN-02/13`、`DR-MODEL-13`；`BUG-001`。 |
+
+### DR-MODEL-04 input_style 注入规则
+
+| 字段 | 内容 |
+|---|---|
+| 规则 | head 类属性 `input_style` 只能取 `"single_scale"`（默认）或 `"multi_scale"`；组合器必须按该值决定注入 `in_channels_list`（多尺度）还是 `in_channels`（单尺度）；消费多尺度特征列表的 head **必须**声明 `input_style="multi_scale"`，且声明的 strides 层数必须与 neck/backbone 输出层数一致。 |
+| 原因 | 注入参数与 head 构造签名不匹配会直接 `TypeError`；Stride 层数不校验会导致「多崩/少静默丢层」，这类错误在合成数据上很难暴露。 |
+| 代码位置 | 实现：`dvisionix/models/detectors/base.py:61-71`（检测器注入）、`models/segmenters/base.py:62-73,104-110`（分割器注入与 forward 分支）；声明示例 `heads/detection/deformable_detr.py:27`、`heads/detection/dino.py:32`、`heads/detection/rtdetr.py:21`、`heads/detection/rtdetr_full.py:32`。**缺陷**：`heads/detection/fcos.py`、`heads/detection/yolo.py`、`heads/detection/retinanet.py`、`heads/detection/centernet.py` 消费多尺度特征却未声明 `input_style`；`detectors/fcos.py:88`、`detectors/yolo.py:75` 的 strides 与层数无校验。 |
+| 检查方式 | 人工评审 + `tests/test_models/test_detectors.py` 的构建用例（只覆盖能构建，不校验声明一致性）。 |
+| 违反后果 | 头拿不到正确通道数直接崩；或 stride 与层数不一致导致部分层被静默丢弃/监督错位（`BUG-023`、`BUG-011` YOLOv9 PGI 同源）。 |
+| 关联 | `DR-MODEL-05/06`；`BUG-023`。 |
+
+### DR-MODEL-05 needs_batch 契约（DINO 相关待修 BUG-005）
+
+| 字段 | 内容 |
+|---|---|
+| 规则 | `needs_batch=True` 的模型在**训练**前向时必须收到 `batch=` 关键字（DINO 去噪需要 GT 框/标签生成 query）；`getattr(model, "needs_batch", False)` 是唯一判定方式；推理/验证侧无 GT 时按约定传 `batch={"image": images}`（或等价最小字典）。模型实现必须保证 `batch` 缺失时选择明确路径（训练/推理分支），不得静默产出错误目标。 |
+| 原因 | 去噪训练是 DINO 的核心，缺 batch 会让训练退化成普通 DETR；但该契约目前只靠 `getattr` 约定，没有测试守护。 |
+| 代码位置 | 实现：`models/detectors/dino.py:17`（`needs_batch=True`）、`:41-50`（forward 透传 batch）；消费：`training/tasks/detection.py:66-70`（训练侧 `if getattr(...)`）、`inference/predictors.py:277-278`（推理侧构造 batch）。**已知缺陷**：`heads/detection/dino.py:149-191` 生成去噪 query 时把**噪声框**当回归目标、负样本类别随机取真实类、主/DN 分支无隔离 mask（`BUG-005`，而 `docs/detection.md:277-282` 声称已修）。另：DDP 包装后 `getattr(model, "needs_batch", False)` 会静默取 `False`（与 `BUG-001` 同源），多卡训练会绕过该分支。 |
+| 检查方式 | 人工 + `tests/test_models/test_models/v016_p1_dino`（构建/前向，不校验去噪目标语义）。 |
+| 违反后果 | DINO 去噪训练无效（`BUG-005`）；DINO+DDP 静默不传 batch（`BUG-001` 同源）。 |
+| 关联 | `DR-MODEL-03`、`DR-TRAIN-13`；`BUG-005`、`BUG-001`。 |
+
+### DR-MODEL-06 backbone out_channels/num_features
+
+| 字段 | 内容 |
+|---|---|
+| 规则 | 骨干必须暴露 `out_channels`（`features_only=True` 时的多尺度通道列表，与 `out_indices` 对齐）与 `num_features`（全局池化向量维度）；neck 必须暴露 `out_channels`（int 或 list）与可选 `num_outs`；组合器只能通过这些协议推导头输入通道，不得硬编码。 |
+| 原因 | 检测/分割/分类三条组合链都靠这两个属性把「骨干输出」接到「头输入」；硬编码会让换骨干立即崩。 |
+| 代码位置 | 实现：`models/backbones/feature.py:36-63`（自动推导 `out_channels`/`num_features`）、`FeatureBackboneBase.__init__`；消费：`models/detectors/base.py:41-59`（backbone/neck 通道推导）、`:81-90`（多尺度头通道列表）、`classifiers/linear.py:27-50`（`num_features` 注入）、`segmenters/base.py:40-60`。 |
+| 检查方式 | `tests/test_models/test_components.py` 等骨干/neck 构建用例；E2E 门禁覆盖 5 类骨干配置。 |
+| 违反后果 | 换骨干/换 neck 直接 `TypeError` 或通道不匹配；多尺度头拿到错误层数。 |
+| 关联 | `DR-MODEL-04/08`。 |
+
+### DR-MODEL-07 forward 只返回原始预测
+
+| 字段 | 内容 |
+|---|---|
+| 规则 | 模型 `forward` 只能返回原始预测（logits/raw dict/list），不得在其中做 NMS、decode、阈值过滤、letterbox 反变换等后处理；后处理属于 `decode()` 或 `models/postprocess.py`，由任务/推理层调用。 |
+| 原因 | 训练需要原始输出算 loss；导出（ONNX）需要原始输出才能与 PyTorch 对齐；把后处理塞进 forward 会让训练/推理/导出三份行为不可比。 |
+| 代码位置 | 契约：`models/base.py:22-25,53-56`（BaseModel docstring 与 forward）；示例：`detectors/base.py:92-94`（原始 head 输出）、`detectors/fcos.py`/`yolo.py` 的 forward 只有 `extract_features` + `head`；后处理位置：`models/postprocess.py:38-121`、各 detector 的 `*_decode`。 |
+| 检查方式 | 人工评审（无机器门禁）；ONNX 导出校验从侧面验证 forward 可 trace。 |
+| 违反后果 | 训练 loss 拿到已过滤框/已缩放坐标；ONNX 与 PyTorch 输出不一致（`BUG-042` 同源风险）。 |
+| 关联 | `DR-MODEL-03`、`DR-BOX-05`。 |
+
+### DR-MODEL-08 组合器经 Registry 构建、每类一文件
+
+| 字段 | 内容 |
+|---|---|
+| 规则 | 组合器（classifiers/segmenters/detectors）必须通过 `BACKBONES.build` / `NECKS.build` / `HEADS.build` 构建下层组件，不得 `from ..backbones.xxx import Xxx` 直接实例化；同一子包内**每类一个文件**，由子包 `__init__.py` 聚合导出；新增组合模型在对应子包新建文件并注册。 |
+| 原因 | 直接 import 具体类绕过注册表 → 配置无法替换组件、横向依赖破坏 R2/R5；每类一文件保证注册与文档可一一对应（`ADR-0002`、R5/R7）。 |
+| 代码位置 | 实现：`models/detectors/base.py:41-71`（`BACKBONES/NECKS/HEADS.build`）、`models/classifiers/linear.py:13-50`、`models/segmenters/base.py:40-110`；目录示例：`models/detectors/` 每检测器一文件、`models/heads/detection/__init__.py:1-28` 聚合导出、`models/heads/segmentation/`、`models/necks/`。消费：`models/__init__.py:351`（`build_model` 走 `MODELS.build`）。 |
+| 检查方式 | 人工评审；`check_layering.py` 的 R2 会拦住跨组件包直接 import（部分机器覆盖）。 |
+| 违反后果 | 换组件配置不生效；新增组合模型与子包组织漂移。 |
+| 关联 | `DR-MODEL-01/02`、R5/R7、`ADR-0002`。 |
+
+### DR-MODEL-09 文件组织与 toy 隔离（无机器门禁，规则待补测试）
+
+| 字段 | 内容 |
+|---|---|
+| 规则 | 目录组织固定：`layers/` 通用算子、`backbones/`、`necks/`、`heads/<task>/`、`losses/<task>/`、`detectors/`、`classifiers/`、`segmenters/` 各一类一文件；**教学模型只能放 `models/toy/`**，生产组件不得 import toy，toy 不得进入官方配置/门禁的「生产组件清单」。新增/移动文件必须同步契约与 `docs/architecture/01-module-map.md`。 |
+| 原因 | 教学模型与生产组件混放会让「组件清单/docstring/门禁」口径混乱（`ADR-0003` 的 R7 说明）；该规则**没有机器门禁**（`docs/architecture.md:320` 明确检查器不覆盖 R4-R7 语义），只能靠评审与新增测试。 |
+| 代码位置 | 组织：`models/toy/__init__.py:1-29`（4 个教学模型 + 注册别名，docstring 声明「不与组件化模型混放」）、`models/__init__.py`（生产组件导出）；门禁缺口：`docs/architecture.md:320`（不检查 R4-R7）、`tools/check_layering.py:15-18`（只 R1-R3）。 |
+| 检查方式 | 人工评审；**待补**：应有测试断言「toy 模型不出现在 `configs/**`/生产导出中」「生产组件不 import toy」。当前无此测试。 |
+| 违反后果 | 文档组件清单与真实清单漂移；toy 模型被误当生产模型发布/训练。 |
+| 关联 | `DR-MODEL-02/08`、R7、`ADR-0003`。 |
+
+### DR-MODEL-10 注册命名/选择器优先级/重复注册报错
+
+| 字段 | 内容 |
+|---|---|
+| 规则 | 组件注册名必须可预测：`@REG.register()` 用类名作键，`@REG.register(name="snake_case")` 额外挂 snake 别名（双注册）；`build(cfg)` 的选择器优先级为 `type` > `_name_` > 兼容 `name`（`name` 只有当值确实是注册名时才被消费并给 `DeprecationWarning`，否则原样传给构造函数）；重复注册同一键默认抛 `KeyError`，覆盖必须显式 `force=True`。 |
+| 原因 | 配置里 `type`/`name` 混用极易产生「以为是构造参数、其实是注册名」的歧义；静默覆盖注册会让排查变成噩梦。 |
+| 代码位置 | 实现：`registry.py:47-49`（`keys()`）、`:51-58`（`get` 未注册 KeyError）、`:60-88`（`register` 去重，`:82` 重复抛错）、`:90-148`（`build` 选择器优先级，`:112-137`）。示例：`models/detectors/fcos.py:25-26`（双注册）、`heads/detection/detr.py:14-15`。 |
+| 检查方式 | `tests/test_registry/test_registry.py:22-111`（注册/别名/未注册/重复注册/`type` 优先且 `name` 透传）。 |
+| 违反后果 | 配置选了错误组件或构造参数丢失；重复注册静默替换导致行为不可解释。 |
+| 关联 | `DR-MODEL-02/12`、`DR-CFG-*`（配置里的 `type` 语义）。 |
+
+### DR-MODEL-11 能力声明 supported_tasks 优先于 task_type、类属性不被实例覆盖
+
+| 字段 | 内容 |
+|---|---|
+| 规则 | `model_task_types(model)` 的优先级：`supported_tasks`（非空）> `task_type` > 空元组；`task_type` 允许作为**类属性**声明，`BaseModel.__init__` 在未显式传参时**不得**写实例属性 `None` 覆盖类属性；任务侧对应 `accepted_model_tasks`（空=未声明，校验跳过）。能力声明是三级契约的输入。 |
+| 原因 | 多任务/多能力模型需要声明多个任务；实例属性覆盖会让 `model_task_types` 读不到类属性声明，导致契约校验误报「能力为空」或漏报错配。 |
+| 代码位置 | 实现：`models/base.py:34-39`（类属性）、`:41-51`（`__init__` 不写实例 None）、`:92-121`（`model_task_types` 优先级）；任务侧：`training/tasks/base.py:73-80`（`accepted_model_tasks`/`accepted_data_types`）、`tasks/detection.py:24-27`。消费：`training/contract.py:94-110`（能力交集校验）、`:185-203`（`data_type` 校验）。 |
+| 检查方式 | `tests/test_training/test_contracts.py:179-206`（supported_tasks 优先/回退/未声明/类属性声明）、`:329-379`（错配报错/未声明跳过）。 |
+| 违反后果 | 任务/模型错配未被拦截或误拦截；多任务模型无法声明多能力。 |
+| 关联 | `DR-TRAIN-14`、`DR-MODEL-07`。 |
+
+### DR-MODEL-12 惰性导入副作用
+
+| 字段 | 内容 |
+|---|---|
+| 规则 | `import dvisionix` 不得拉起 torch/torchvision/cv2 等重依赖；注册表只有在 import 对应子模块（`dvisionix.models`/`data`/`training`/`metrics`/`export`）后才被填充；根包 `__all__` 只覆盖可通过 `__getattr__` 惰性解析的名字。新增顶层导出必须走惰性机制，禁止在 `__init__.py` 顶部无条件 `from . import xxx`。 |
+| 原因 | v1.0.0 顶层无条件导入全部子模块，导致「只要 Config 也要加载完整视觉栈」，import 时间差一个数量级（`ADR-0002`）；同时它是可选依赖降级的前提。 |
+| 代码位置 | 实现：`dvisionix/__init__.py:30-92`（PEP 562 `__getattr__` 惰性导入，`:66-92`；`:77-82` 导入子模块触发注册）；消费：`tools/train.py` 等入口按需 import；事实基线 `docs/todo/status.md`（惰性导入实测）。 |
+| 检查方式 | `tests/test_registry/test_registry.py:6-18`（导入顺序/注册表填充说明）；无「import dvisionix 不加载 torch」的专项测试（待补）。 |
+| 违反后果 | 启动变慢、CPU-only 环境因缺 torchvision/onnx 等直接 import 失败；「import 即注册」的假设被破坏。 |
+| 关联 | `DR-MODEL-10`、`ADR-0002`。 |
+
+### DR-MODEL-13 decode 展平索引 `% C` / `// C`（历史 BUG 已修，仅历史说明）。
+
+| 字段 | 内容 |
+|---|---|
+| 规则 | 当 scores 由 `(N, C)` 行主序展平为 `(N*C,)` 时，索引含义固定为 `idx = loc * C + cls`：`labels = idx % C`、`loc = idx // C`；禁止用「位置数」当除数。该规则是**回归约束**，不是新设计。 |
+| 原因 | v1.1.0 的 YOLO/FCOS/RetinaNet 三处 decode 把 `// n_loc`/`% n_loc` 写反，标签与框同时错位，而训练 loss 完全正常、CI 全绿（只有受控解码测试能发现），见 `ADR-0009`。 |
+| 代码位置 | 实现：`dvisionix/models/detectors/fcos.py:114-123`（注释 + `%`/`//`）、`models/detectors/yolo.py:97-106`、`models/detectors/retinanet.py` 的对应段；历史缺陷位置见 `tests/test_models/test_decode_correctness.py:1-16` 的 docstring。 |
+| 检查方式 | `tests/test_models/test_decode_correctness.py`（已知类别+已知位置的受控输入，锁定 (label,box) 对应）。 |
+| 违反后果 | 标签与框同时错位 → 所有检测指标与推理结果不可信，且训练指标正常、难以发现。 |
+| 关联 | `DR-BOX-05`、`DR-MODEL-03`、`ADR-0009`。 |
+
+## 3. 与其他规则的关系
+
+- **与坐标/掩码**：`DR-BOX-04/05` 定义 decode 的输入输出坐标语义，本页 `DR-MODEL-03` 定义其调用契约；两者必须同时满足。
+- **与训练**：`DR-TRAIN-02`（`on_validation_epoch_end` 前缀）依赖 `DR-MODEL-07`（forward 原始预测）；`DR-TRAIN-13` 的 DDP 问题会放大 `DR-MODEL-03/05` 的包装缺陷（`BUG-001`）。
+- **与配置**：`DR-MODEL-10` 的 `type`/`_name_` 选择器是 `DR-CFG-01` 加载链的最后一环；新增配置键必须同时更新 schema（`DR-CFG-03`）。
+- **与产物**：`DR-MODEL-07` 的原始预测契约是 ONNX 导出（`DR-ART-07`）能与 PyTorch 对齐的前提。
+- **门禁边界**：机器门禁只有 `check_layering.py`（R1-R3）+ `tests/test_model_contracts.py`（R4 签名）+ E2E 配置门禁（R6 的「可运行」部分）。R4 放置位置、R5、R6 的测试/契约部分、R7、`DR-MODEL-09` 全部靠人工评审——**不要用「CI 绿」证明这些规则成立**。

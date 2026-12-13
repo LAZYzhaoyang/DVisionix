@@ -1,0 +1,323 @@
+# 模型 API 契约（models）
+
+> 状态: 草稿
+> 受众: agent / 维护者
+> 更新触发: 修改 `dvisionix/models/` 的公开类 / 注册名 / 组件装配规则 / decode 契约 / `__all__` 导出时**必须**同步
+> 相关: `docs/contracts/00-conventions.md`、`05-training.md`、`docs/domain/model-dev-rules.md`、`docs/todo/status.md`
+
+本文件是 `dvisionix/models/` 的公开 API 与模块级规则。组件注册键的**全集**由
+`contracts/_inventory.md`（P6 自动生成）给出，本文件覆盖契约语义；注册/构建机制本身见
+`02-registry.md`，坐标与掩码分层语义见 `docs/domain/coordinates-and-masks.md`（`DR-BOX-*`）。
+
+## 1. 范围与稳定性
+
+- 覆盖的公开对象：`BaseModel` / `model_task_types` / `TASK_TYPES`；检测器与 `decode()`
+  契约；backbone / neck / head 组件接口；`BaseLoss` / `LossComposer` / `compute_loss` /
+  `build_loss(es)`；组合器（detector / classifier / segmenter）；`postprocess` 原语；
+  `build_model` / `build_neck` / `build_head` 与 `dvisionix.models.__all__`。
+- 不覆盖：各组件内部网络结构（层数、通道、超参默认值）；timm 下游模型行为；私有函数。
+- 稳定性：
+  - `stable`：`BaseModel` 契约、`model_task_types`、`decode()` 签名与三元组返回、
+    `build_model` / `build_neck` / `build_head`、`dvisionix.models` 顶层已导出名字。
+  - `experimental`：`supported_tasks`（P2 引入的能力声明）、路由式多任务组合器
+    `MultiTaskClassifier`、MaskFormer/Mask2Former `full` 模式输出。
+  - 检测/分割 head 的具体参数以各构造签名为准，默认值变更不视为破坏性变更（须记 CHANGELOG）。
+
+## 2. 公开 API
+
+### 2.1 模型基类与任务能力
+
+#### C-MOD-01 `BaseModel`
+
+| 项 | 内容 |
+|---|---|
+| 签名 | `BaseModel(task_type: str \| None = None)`，继承 `torch.nn.Module` |
+| 类属性 | `task_type: str \| None = None`；`supported_tasks: tuple[str, ...] = ()` |
+| 构造校验 | 显式传入的 `task_type` 必须在 `TASK_TYPES` 内，否则抛 `ValueError`；传 `None` 时**不写实例属性** |
+| 方法 | `forward(x, **kwargs)`（抽象语义：只返回原始预测）、`init_weights()->None`、`from_config(cfg)->BaseModel`（默认 `cls(**dict(cfg))`） |
+| 约束 | 类属性声明不得被实例 `None` 覆盖（`DR-MODEL-11`）；子类可直接写 `task_type = "detection"` 并 `super().__init__()` |
+
+`from_config` 与 `init_weights` 是**可选钩子**：默认实现分别为 `cls(**dict(cfg))` 与
+`return None`，不得假设子类一定实现。
+
+#### C-MOD-02 `TASK_TYPES` 与 `model_task_types(model)`
+
+| 项 | 内容 |
+|---|---|
+| 签名 | `TASK_TYPES = {"classification", "detection", "segmentation"}`；`model_task_types(model: nn.Module) -> tuple[str, ...]` |
+| 输入 | 任意 `nn.Module`（不强制继承 `BaseModel`） |
+| 输出 | 能力元组；优先级：非空 `supported_tasks` > 非空 `task_type` > `()` |
+| 容错 | `supported_tasks` 误写成字符串时按单元素元组处理，不会拆成字符 |
+| 约束 | 空元组 = 未声明能力，由 `training.contract` 决定放行或报错（`DR-MODEL-11`） |
+
+#### C-MOD-03 模型任务三值 vs 配置任务五值
+
+| 概念 | 取值 | 权威来源 |
+|---|---|---|
+| 模型 `task_type`（`BaseModel`） | `classification` / `detection` / `segmentation` | `dvisionix/models/base.py::TASK_TYPES` |
+| 配置 `task_type`（训练入口） | 上述三类 + `multi_task_classification` / `simclr` | `dvisionix/config/schema.py::TASK_TYPES` |
+
+两者**不是同一概念**：路由式多任务模型用 `supported_tasks = ("multi_task_classification",)`
+声明能力，而不是写 `task_type`（`DR-MODEL-11`）。`simclr` 等训练任务类型同样不进入
+模型三值；要求模型具备分类能力即可（见 `05-training.md` 的任务契约表）。
+
+### 2.2 生命周期与通用能力
+
+#### C-MOD-04 `count_parameters` / `freeze` / `unfreeze` / `get_device`
+
+| 项 | 内容 |
+|---|---|
+| `count_parameters() -> int` | 统计 `requires_grad=True` 的参数元素数 |
+| `freeze()` / `unfreeze()` | 仅切换所有参数的 `requires_grad`；**不改变** `train/eval` 状态 |
+| `get_device() -> torch.device` | 依次取第一个参数、第一个 buffer 的设备；都没有时返回 CPU（不抛 `StopIteration`） |
+| 约束 | `freeze()` 不冻结 BN running stats：要冻结统计量需调用方额外 `model.eval()`（参考 `LinearEvalTask`）；训练态下 BN 统计仍会更新 |
+
+### 2.3 前向与解码契约
+
+#### C-MOD-05 `forward` 只返回原始预测
+
+| 项 | 内容 |
+|---|---|
+| 签名 | `forward(self, x, **kwargs)`（各组合器可加关键字，如分类组合器的 `**kwargs` 透传） |
+| 输出 | 原始张量或 dict：检测为多尺度原始预测 dict；分割为 logits 张量或 `full` 模式 dict；分类为 logits；多任务为 `{任务: logits}` |
+| 禁止 | 不得在 `forward` 内做 NMS / 阈值筛选 / decode / 反变换（`DR-MODEL-07`） |
+| 约束 | 后处理只能在 `decode()`（或 `postprocess` 原语）中完成；导出只导出 `forward` 原始输出 |
+
+#### C-MOD-06 检测/分割模型 `decode()` 统一契约
+
+| 项 | 内容 |
+|---|---|
+| 签名 | `decode(self, preds, image_hw, score_threshold=..., iou_threshold=0.5, max_detections=100)` |
+| 位置参数 | 恰好两个：`preds`（`forward` 输出）、`image_hw=(H, W)`（本次前向输入图像尺寸，不是原图） |
+| 关键字 | 检测 decode 必须可接受 `score_threshold` / `iou_threshold` / `max_detections`（`DR-MODEL-03`）；`DetectionTask.validation_step` 与 `DetectionPredictor` 会无条件传这三个。分割 decode（MaskFormer 系）用 `mask_threshold` 替代 `iou_threshold` |
+| 检测输出 | `(boxes_list, scores_list, labels_list)`：每图 `(K,4)` **像素 xyxy**、`(K,)`、`(K,) long`；无命中返回空张量而非 `None`。裁剪不一致：FCOS / RetinaNet / YOLO / CenterNet 在 decode 内 clamp 到 `[0,W]`/`[0,H]`，**DETR 系不 clip**（推理侧统一裁到 `[0,W-1]`/`[0,H-1]`） |
+| 分割输出 | MaskFormer 系 `(masks_list, scores_list, labels_list)`：每图 `(K,H,W) bool`、`(K,)`、`(K,)` |
+| 阈值语义 | 各检测器默认值不同：DETR 系 / FCOS / YOLO 系为 `score_threshold=0.05`；`CenterNet` / `NMSFreeYOLO` / `MaskFormer` 系为 `0.3`。**调用方必须显式传阈值**才能跨模型统一口径 |
+| 约束 | 输出坐标属于 `DR-BOX-04`；DDP 包装下 `Training` 侧直接调用 `model.decode` 会失败 → 待修 `BUG-001`（`DetectionTask` / `MaskFormerTask` 未 unwrap） |
+
+接线消费者：`DetectionTask.validation_step`、`MaskFormerTask`、`training.evaluation.evaluate_detection`、
+`inference.predictors.DetectionPredictor`、`tools/infer.py`。
+
+#### C-MOD-07 共享解码函数与后处理原语
+
+`dvisionix.models.postprocess` 只放**模型无关原语**；模型专属解码与所属检测器同文件：
+
+| 对象 | 位置 | 说明 |
+|---|---|---|
+| `maskformer_decode(preds, image_hw, score_threshold=0.3, mask_threshold=0.5, max_detections=100)` | `models/postprocess.py` | 共享契约解码器（MaskFormer / Mask2Former full 模式） |
+| `nms(boxes, scores, iou_threshold=0.5)` / `batched_nms(...)` / `box_iou` | `models/postprocess.py` | 纯 PyTorch 实现，避免依赖 `torchvision.ops`；`batched_nms` 用坐标偏移实现类间不抑制 |
+| `detr_decode(preds, image_hw, score_threshold=0.05, iou_threshold=0.5, max_detections=100, topk=300)` | `models/detectors/base.py` | DETR / DINO / RT-DETR / Deformable-DETR 共用 |
+| `fcos_decode` / `retinanet_decode` / `yolo_decode` | 各自 `models/detectors/<name>.py` | 位置参数第 3 个为 `strides` / `anchor_gen` / `strides`（非公开统一契约） |
+
+约束：新增多模型共享的 decode 才可下沉 `postprocess.py`；单模型 decode 留在模型同文件
+（`DR-MODEL-03`、`DR-MODEL-08`）。
+
+### 2.4 组件声明属性
+
+#### C-MOD-08 `input_style` 注入契约
+
+| 项 | 内容 |
+|---|---|
+| 声明 | 类属性 `input_style`: `"single_scale"`（默认）或 `"multi_scale"` |
+| 消费 | 装配器读取 `head` 类属性：`multi_scale` → 注入 `in_channels_list`；否则注入 `in_channels` |
+| 已知声明者 | `UNetDecoder` / `SegFormerHead`/`V2`/`V3` / `UPerNetHead` / `SwinUNetDecoder` / `DeepLabV3PlusHead` / `MaskFormerHead` / `Mask2FormerHead` / `RTDETRHead` / `RTDETRFullHead` / `DINODetrHead` / `DeformableDETRHead` |
+| 已知缺口 | FCOS / RetinaNet / YOLO 系（含 `NMSFreeYOLOHead`）等**多尺度检测头未声明**，装配器按单尺度注入最后一层通道数；FPN 统一通道时可跑，否则通道不匹配 → `BUG-023` |
+| 约束 | 新增多尺度头必须声明该属性；不得在装配器里维护硬编码头名单（`DR-MODEL-04`） |
+
+#### C-MOD-09 `needs_batch` 契约
+
+| 项 | 内容 |
+|---|---|
+| 声明 | 模型类属性 `needs_batch: bool = False`；当前 `DINODetrDetector` 为 `True` |
+| 语义 | 训练/推理 `forward` 需要额外上下文（`Training` 传 `batch=batch`，`inference` 传 `batch={"image": images}`） |
+| 消费 | `DetectionTask.training_step`、`BasePredictor._forward` |
+| 已知偏差 | DINO 去噪目标与负样本语义仍错（回归目标=噪声框、负样本类别随机、主/DN 无隔离 mask）→ `BUG-005` |
+
+#### C-MOD-10 backbone 契约
+
+| 项 | 内容 |
+|---|---|
+| 必须暴露 | `features_only: bool`；`features_only=True` 时 `out_channels: list[int]`（每个输出层通道）；`num_features: int`（分类特征维度）；`forward(x)->list[Tensor] \| (B, num_features)` |
+| 内置基类 | `FeatureBackboneBase(stages, in_channels=3, input_size=32, features_only=False, out_indices=None)`：dry-run 推导 `out_channels`；`out_indices` 越界/为空抛 `ValueError`（禁止静默取模） |
+| timm 封装 | `TimmBackbone(name="resnet50", pretrained=False, in_channels=3, features_only=False, out_indices=None, global_pool="avg", drop_rate=0.0)`；`pretrained=True` 在构造期加载 timm 权重；`freeze_backbone()/unfreeze_backbone()` 只切 `requires_grad` |
+| 顺序骨干 | `SequentialBackbone(stages, in_channels=3, input_size=32, features_only=False, out_indices=None)`，stage 可为 layer 配置 dict 或 dict 列表 |
+| 预训练加载 | 组件化训练经 `training.checkpoint.load_backbone(model, path, prefix="backbone.", trusted=False)` 注入；`tools/train.py` 读取 `model.pretrained_backbone` 或 `training.pretrained_backbone`（后者未进 schema 白名单 → `BUG-050`） |
+| 约束 | 组合器自动给非分类模型设 `features_only=True`（配置可显式覆盖）；`out_channels` 顺序必须与 `out_indices`/neck 输入顺序一致（`DR-MODEL-06`） |
+
+#### C-MOD-11 neck 契约
+
+| 项 | 内容 |
+|---|---|
+| 签名 | `neck(in_channels: list[int], ...)`，`in_channels` 由装配器注入 |
+| 必须暴露 | `out_channels: int \| list[int]`；可选 `num_outs: int`（输出层数） |
+| 输入/输出 | `forward(list[Tensor]) -> list[Tensor]`，长度通常等于 `num_outs` |
+| 内置 | `FPN(in_channels, out_channels=256, num_outs=None)`；`PANet` 同签名；`PixelDecoder(in_channels, d_model=256)`（输出单层 `out_channels=d_model`） |
+| 装配约定 | 有 neck 时 `head` 输入通道取 neck：`int` → 所有尺度同通道；`list` → `in_channels_list`；无 neck 时取 `backbone.out_channels` |
+| 已知偏差 | PANet 自底向上不支持相邻层同 stride → 与 Swin 等组合崩溃（`BUG-022`） |
+
+#### C-MOD-12 head 参数契约
+
+| 项 | 内容 |
+|---|---|
+| 通用 | 构造必须接受上游注入的通道参数，且暴露 `num_classes`（装配器回填 `model.num_classes`） |
+| 单尺度头 | 接受 `in_channels: int`；分类头吃 `(B, in_channels)` |
+| 多尺度头 | 类属性 `input_style="multi_scale"`，接受 `in_channels_list: list[int]` |
+| 检测头额外参数 | `strides`（FCOS/YOLO 系）、`num_anchors`（RetinaNet）、`num_queries`/`num_decoder_layers`（DETR 系）由各构造签名定义；FCOS 头 `strides` 默认 `(8,16,32,64,128)`，YOLO 头默认 `(8,16,32)` |
+| 分类头 kwargs | `ClsHead` / `MultiLabelHead` 接受并忽略 `labels=`；margin 头（ArcFace/CosFace/SphereFace/AdaFace/CurricularFace）必须收到 `labels` 才施加 margin |
+| 约束 | 装配器只按 `input_style` 注入通道，不硬编码头名单；新增头必须自带 `num_classes`（`DR-MODEL-04`、`DR-MODEL-10`） |
+
+### 2.5 损失契约
+
+#### C-MOD-13 `BaseLoss` / `LossComposer` / `compute_loss`
+
+| 对象 | 签名 | 返回 |
+|---|---|---|
+| `BaseLoss` | `__init__(weight: float = 1.0)`；`forward(preds, targets, **kwargs)` | 标量 `Tensor`，或 `dict`（`{"loss": total, "<分项>_loss": sub, ...}`，检测损失走 dict） |
+| `LossComposer` | `__init__(losses: list[BaseLoss])`；`forward(preds, targets, **kwargs)` | `dict`：`loss` 为按各 `weight` 加权和；子损失键为 `f"{loss.name}_loss"` 或类名小写 + `_loss` |
+| `compute_loss(loss_module, *args, **kwargs)` | 统一解析 | `(total_loss, extras)`；`extras` 为除 `loss` 外的分项 |
+| `build_loss(cfg)` / `build_losses(cfg)` | 实例 / 字符串 / dict / list | 单损失或 `LossComposer`（list 仅一个元素时直接返回该损失） |
+
+模块级规则：
+
+- `BaseLoss.forward` 返回**类型随损失而异**（张量或 dict），调用方必须用 `compute_loss`
+  解析，不得直接假设返回张量。
+- 归一化语义由各损失自定义（无统一 DR 规则，逐损失 docstring 为准）：FCOS 为 cls 按
+  `(图, 层)` 项均值、reg/center 按正样本数均值；YOLO 系按任务对齐权重归一化。DETR / DINO /
+  YOLOv10 / CenterNet / MaskFormer 未按 batch 归一化 → 待修 `BUG-015`。
+- `LossComposer` 中每个子损失的 `weight` 会乘到其 `loss` 与分项；组合器自身 `weight`
+  不重复生效。
+- 检测损失消费 `batch` 与 `image_hw`（`DetectionTask` 传 `image_hw=(H,W)`），丢框/空 GT
+  是合法输入（负样本）。
+
+### 2.6 组合器与检测器装配
+
+#### C-MOD-14 `SingleStageDetector` 装配契约
+
+| 项 | 内容 |
+|---|---|
+| 构造 | `(backbone: dict, head: dict, neck: dict \| None = None, out_indices: list \| None = None)` |
+| 装配顺序 | backbone（`features_only=True` 自动注入）→ neck（`in_channels=backbone.out_channels`）→ head（按 `input_style` 注入 `in_channels` 或 `in_channels_list`） |
+| 派生属性 | `self.backbone` / `self.neck` / `self.head` / `self.in_channels` / `self.num_classes`（取 `head.num_classes`） |
+| 方法 | `extract_features(x)`；`forward(x)->self.head(self.extract_features(x))`；`decode(...)` 抽象（子类实现，`NotImplementedError`） |
+| 约束 | 组件一律经 `BACKBONES`/`NECKS`/`HEADS` 注册表构建（`DR-MODEL-08`）；不得绕过配置直接构造组件 |
+| 已知偏差 | FCOS / YOLO 系检测器不校验 `strides` 与预测层数：多则索引越界崩溃、少则静默丢层（RetinaNet 的 `AnchorGenerator` 会校验层数）；与 `BUG-023` 同源 |
+
+#### C-MOD-15 具体检测器与 decode 绑定
+
+| 注册名 | 类 | decode 实现 | 附加装配 |
+|---|---|---|---|
+| `fcos` | `FCOSDetector` | `fcos_decode(..., self.strides)` | `strides` 取 head |
+| `retinanet` | `RetinaNetDetector` | `retinanet_decode(..., self.anchor_gen)` | 构造期校验 `head.num_anchors == anchor_gen.num_anchors`；`AnchorGenerator` 校验 `strides` 与特征层数一致 |
+| `yolo` | `YOLODetector` | `yolo_decode(..., self.strides)` | `strides` 取 head |
+| `yolo_v9` | `YOLOv9Detector` | `yolo_decode` | 辅助头监督 stride 与配置不一致 → `BUG-011` |
+| `yolo_v10` | `NMSFreeYOLODetector` | 自带免 NMS 解码 | 跨层 top-k |
+| `centernet` | `CenterNetDetector` | 自带热图峰值解码 | — |
+| `detr` / `dino` / `rtdetr` / `rtdetr_full` / `deformable_detr` | 对应 `*Detector` | `detr_decode` | `dino` 的 `needs_batch=True` |
+
+检测器注册键 + snake_case 双注册由 `02-registry.md` 统一说明；anchor 语义与 assigner 的
+`scales` 约定不一致（FCOS `scales` 被当面积用）→ `BUG-006`。
+
+#### C-MOD-16 `LinearClassifier`
+
+| 项 | 内容 |
+|---|---|
+| 构造 | `(backbone: dict, head: dict \| None = None, num_classes: int \| None = None)` |
+| 行为 | `head is None` 时必须给 `num_classes`（否则 `ValueError`），自动构建 `cls_head`；`head` 缺 `in_channels`/`num_classes` 时由组合器补 |
+| 前向 | `forward(x, **kwargs) -> (B, num_classes)`，**`**kwargs` 透传给 head**（`labels=` 因此可达 margin 头） |
+| 约束 | 任务侧必须传 `labels`（`ClassificationTask.training_step` 已传）；`ClsHead` 等普通头接受并忽略该参数 |
+| 历史 | v1.1.1 前 `LinearClassifier` 丢弃 `**kwargs`，margin 头（ArcFace / CosFace / SphereFace / AdaFace / CurricularFace）静默退化为 NormFace（ADR-0009） |
+
+#### C-MOD-17 `MultiTaskClassifier`
+
+| 项 | 内容 |
+|---|---|
+| 构造 | `(backbone: dict, heads: dict[str, dict], **kwargs)`；`heads` 非空，每个头必须自带 `num_classes`，任务名不得含 `.`，缺失/非法 → `ConfigError` |
+| 只读属性 | `task_names: tuple[str, ...]`（插入序）；`num_classes: dict[str, int]`（**property**，不得写成实例属性） |
+| 能力声明 | `supported_tasks = ("multi_task_classification",)`（类属性） |
+| 前向 | `forward(x, task: Sequence[str] \| None = None, **kwargs) -> dict[str, Tensor]`；`task=None` 跑全部头（整批），给定则按样本路由、未出现任务不出现在返回 dict |
+| 异常 | `task` 长度 ≠ batch、含未注册任务名 → `ValueError` |
+| 约束 | P3 不向各头透传 `labels`，路由式训练下 margin 头**不在支持范围**（不会报错，但 margin 静默失效）；DDP/`torch.compile` 包装下由 `MultiTaskClassificationTask` 自行 unwrap 模型（对照 `BUG-001`） |
+
+#### C-MOD-18 `SegmentationModel`
+
+| 项 | 内容 |
+|---|---|
+| 构造 | `(backbone: dict, head: dict, neck: dict \| None = None, out_indices=None, num_classes=None, upsample=True)` |
+| 前向 | 多尺度头吃特征列表；单尺度头吃最后一层；输出 logits `(B,C,H,W)`（`upsample=True` 时双线性插值回输入尺寸）；head 返回 dict 时**原样透传**（MaskFormer/Mask2Former full 模式） |
+| 解码 | `decode(preds, image_hw, **kwargs)` 委托给 head；head 无 `decode` → `NotImplementedError` |
+| 已知偏差 | Mask2Former 只用 PixelDecoder 最细层 → 其余 fpn 为死参数（`BUG-024`）；全背景 mask 的 `-inf` 注意力 NaN（`BUG-026`）；两者 `semantic_logits` 语义不一致（`BUG-027`）；`full` 模式经 `tools/infer.py` 崩溃（`BUG-044`） |
+
+#### C-MOD-19 教学模型 toy 隔离
+
+- `dvisionix.models.toy`：`SimpleCNN` / `SimpleSegmentationModel` / `GridDetectionModel` /
+  `DetHead`，仅用于演示与快速验证；前三个注册到 `MODELS`（注册名 `simple_cnn` /
+  `simple_segmentation` / `grid_detection`），`DetHead` 不单独注册。
+- 隔离规则：教学模型不得混入组件化子包；生产路径使用 `LinearClassifier` /
+  `SegmentationModel` / 检测器（`DR-MODEL-09`）。
+- 无机器门禁：当前仅靠文件组织与评审保证，规则待补测试（TD）。
+
+### 2.7 构建入口与顶层导出
+
+#### C-MOD-20 `build_model` / `build_neck` / `build_head` 与 `__all__`
+
+| 项 | 内容 |
+|---|---|
+| 签名 | `build_model(cfg: dict)` / `build_neck(cfg)` / `build_head(cfg)`，分别委托 `MODELS` / `NECKS` / `HEADS` 注册表 |
+| 返回 | 组件实例；配置非法由注册表/构造器抛 `KeyError`/`ValueError`（领域异常化见 `BUG-053`） |
+| 顶层导出 | `dvisionix.models` 顶层导出公共模型 / backbone / head 类，并导出 `MODELS`/`NECKS`/`HEADS`/`LAYERS` 注册表（完整清单以 inventory 为准） |
+| 已知缺口 | ① `__all__` 中 `RTDETRHead` **重复出现两次**；② `detectors.__all__` 的 `bbox2delta` / `delta2bbox` 未在 `dvisionix.models` 顶层导出，只能从 `dvisionix.models.detectors` 取；③ 其余 `__all__` 与子包导出核对一致 |
+
+## 3. 模块级规则
+
+| 规则 | 说明 | 关联 DR |
+|---|---|---|
+| 分层依赖 | `layers`/`postprocess` ← `backbones`/`necks`/`heads`/`losses` ← 组合器；兄弟组件包不互相 import | `DR-MODEL-01` |
+| 新组件成套交付 | 注册 + 可运行配置 + 测试 + 契约 + 状态一起提交 | `DR-MODEL-02` |
+| decode 统一 | 两位置参数 + 三关键字 + 检测三元组像素 xyxy；消费端不得传旧式参数 | `DR-MODEL-03`、`DR-BOX-04` |
+| input_style | 多头按类属性自声明，装配器只认属性不认名单 | `DR-MODEL-04` |
+| needs_batch | 需要 batch 的模型自声明，训练/推理两侧统一 `batch=` 传参 | `DR-MODEL-05` |
+| backbone 通道 | `out_channels` 顺序 = 输出顺序；`num_features` = 分类维度 | `DR-MODEL-06` |
+| forward 纯净 | 只返回原始预测，不做后处理 | `DR-MODEL-07` |
+| 组合器构建 | 一律经 Registry，组合器每类一文件 | `DR-MODEL-08` |
+| toy 隔离 | 教学模型不进组件化子包，也不作为生产默认 | `DR-MODEL-09` |
+| 注册命名 | 类名 + snake_case 双键、重复注册报错、选择器优先级 | `DR-MODEL-10` |
+| 能力声明 | `supported_tasks` 优先于 `task_type`，类属性不被实例覆盖 | `DR-MODEL-11` |
+| 惰性导入 | 组件注册由子包导入触发；新增文件必须挂到可导入链上 | `DR-MODEL-12` |
+| decode 索引 | 展平索引 `idx = loc * C + cls`，类别 `% C`、位置 `// C`（历史缺陷已修，勿回退） | `DR-MODEL-13` |
+
+## 4. 错误、降级与可选依赖
+
+- 构造期参数/取值错误抛 `ValueError` / `TypeError`（如非法 `task_type`、`out_indices`
+  越界、空 stages、FPN 非 list 输入）；组合器装配冲突（如 head 通道数不匹配）多数由
+  下游 `nn.Module` 抛 `RuntimeError`，无统一领域异常。
+- 领域异常使用不足：模型层基本不抛 `dvisionix.errors.*`；`RegistryError` 定义后零使用 →
+  `BUG-053`（待统一）。
+- 可选依赖：`timm` 缺失时 `TimmBackbone`/`TimmClassifier`/`create_timm_layer` 惰性导入并
+  抛带安装提示的错误；`torchvision` 非必需（`postprocess` 纯 PyTorch）；`onnx` 只在导出层
+  （见 `08-export.md`）。
+- 降级行为：`torch.compile` 由 Trainer 包装层处理（失败降级并告警），不属于模型契约；
+  DDP 包装不改变模型语义，但会改变 `decode` 可见性（`BUG-001`）。
+- 已知偏差（本文件相关）：`BUG-001`（DDP decode）、`BUG-005`（DINO）、`BUG-006`（FCOS
+  assigner 面积语义）、`BUG-011`（YOLOv9 PGI）、`BUG-015`（DETR 系损失归一化）、
+  `BUG-016`~`BUG-027`（各模型数值/结构缺陷）、`BUG-023`（多尺度头/层数校验）、
+  `BUG-053`（异常族）、`BUG-050`（`pretrained_backbone` 未接线/误告警）。
+
+## 5. 兼容性
+
+- `decode()` 签名变更属**破坏性变更**：新增必需参数必须给默认值，并由
+  `tests/test_model_contracts.py` 参数化门禁守护（新增检测器签名不兼容会立刻失败）。
+- v1.1.1：`LinearClassifier` 开始透传 `**kwargs`、margin 头 `labels` 生效（改变训练结果，
+  ADR-0009）；`use_giou` 已在 2.0.1 彻底移除，配置里再写会 `TypeError`，迁移见 CHANGELOG。
+- v1.1.1：`fcos/yolo/retinanet` 展平索引修复会改变检测指标数值，历史指标不可直接比较
+  （ADR-0009）。
+- 模块重构须保持 `from dvisionix.models import <name>` 可用；顶层 `__all__` 新增名字不算
+  破坏性变更，删除/改名必须走 ADR + CHANGELOG（同步规则见 `AGENTS.md` §4.3）。
+
+## 6. 与 inventory 的一致性
+
+- 本契约覆盖的注册表：`MODELS` / `BACKBONES` / `NECKS` / `HEADS` / `LOSSES`（数量以运行时
+  `Registry.keys()` 为准，见 `docs/todo/status.md`；`contracts/_inventory.md` P6 生成后逐项核对）。
+- 公开导出：`dvisionix.models.__all__` 已知两处缺口（`RTDETRHead` 重复、
+  `detectors.bbox2delta/delta2bbox` 未顶层导出），已登记待修（TD）。
+- 未覆盖条目：layers（`LAYERS` 注册表）由 inventory 列名，本文件只规定其装配与
+  `build_layer` 用法；timm 工厂名随 timm 版本变化，不做稳定性承诺。

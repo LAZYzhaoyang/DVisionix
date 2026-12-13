@@ -34,8 +34,8 @@
 
 | 文档 | 受众 | 内容 | 更新触发 | 状态 |
 |---|---|---|---|---|
-| `AGENTS.md` | agent | agent 入口：环境/命令/目录/硬约束/停手条件/PR 清单 | 命令、目录结构、硬约束变化时 | 草稿 |
-| `README.md` | user | 人类门面：定位/能力/安装/三条命令/文档入口 | 能力清单、安装方式、版本变化时 | 待写(P3) |
+| `AGENTS.md` | agent | agent 入口：环境/命令/目录/硬约束/停手条件/PR 清单 | 命令、目录结构、硬约束变化时 | 生效 |
+| `README.md` | user | 人类门面：定位/能力/安装/三条命令/文档入口 | 能力清单、安装方式、版本变化时 | 生效 |
 | `CHANGELOG.md` | all | 按版本的时间线变更记录 | 每次发布；影响用户行为的 PR | 保留 |
 | `CodePlan.md` | — | 已解散：内容拆分到 docs/，原文归档 `docs/archive/legacy-codeplan.md` | —（不再更新） | 归档(P4) |
 
@@ -43,59 +43,59 @@
 
 | 文档 | 受众 | 内容 | 更新触发 | 状态 |
 |---|---|---|---|---|
-| `00-overview.md` | maintainer/agent | 定位、目标、非目标、系统边界、运行形态、关键依赖、术语表、读者路径 | 项目目标、边界、依赖变化时 | 待写(P2) |
-| `01-module-map.md` | maintainer/agent | 分层图、模块职责、注册表全景、组件清单、依赖方向、扩展点 | 模块增删、分层或注册表变化时 | 待写(P2) |
-| `02-data-flow.md` | maintainer/agent | 端到端链路（mermaid）：config→构建→训练→评估→ckpt→推理→导出；4 任务路径与产物 | 链路或产物变化时 | 待写(P2) |
-| `03-training-runtime.md` | maintainer/agent | Trainer 生命周期、回调顺序、DDP/AMP/累积/resume/workdir | 训练运行时行为变化时 | 待写(P2) |
-| `04-quality-gates.md` | maintainer/agent | 测试分层与 markers、CI、分层检查器、打包发布、基线数字策略 | 门禁 / CI / 发布流程变化时 | 待写(P2) |
+| `00-overview.md` | maintainer/agent | 定位、目标、非目标、系统边界、运行形态、关键依赖、术语表、读者路径 | 项目目标、边界、依赖变化时 | 生效 |
+| `01-module-map.md` | maintainer/agent | 分层图、模块职责、注册表全景、组件清单、依赖方向、扩展点 | 模块增删、分层或注册表变化时 | 生效 |
+| `02-data-flow.md` | maintainer/agent | 端到端链路（mermaid）：config→构建→训练→评估→ckpt→推理→导出；4 任务路径与产物 | 链路或产物变化时 | 生效 |
+| `03-training-runtime.md` | maintainer/agent | Trainer 生命周期、回调顺序、DDP/AMP/累积/resume/workdir | 训练运行时行为变化时 | 生效 |
+| `04-quality-gates.md` | maintainer/agent | 测试分层与 markers、CI、分层检查器、打包发布、基线数字策略 | 门禁 / CI / 发布流程变化时 | 生效 |
 | `layers.yaml` | 机器 | R1-R3 机器清单（`tools/check_layering.py` 消费） | 分层规则或例外变化时 | 保留 |
 
 ### 2.3 `docs/contracts/` — API 契约（每模块的公开 API 与模块级规则）
 
 | 文档 | 受众 | 内容 | 更新触发 | 状态 |
 |---|---|---|---|---|
-| `README.md` | maintainer/agent | 契约体系、`C-xxx` ID、稳定性等级、修改流程、inventory 说明 | 契约规范变化时 | 待写(P2) |
-| `00-conventions.md` | agent | 命名、类型/形状、异常族、返回与副作用、设备/dtype、可选依赖降级、API 稳定性标签 | 全局约定变化时 | 草稿(P2 填充) |
-| `01-config.md` | agent | `Config` API、YAML 继承、CLI 覆盖、schema、默认值、配置哈希 | 配置 API / 键变化时 | 待写(P2) |
-| `02-registry.md` | agent | `Registry` / `build_from_cfg`、注册名规则、别名、错误行为 | 注册机制变化时 | 待写(P2) |
-| `03-data.md` | agent | `Sample`/`BaseDataset`/transforms/DVX schema/parsers/split/collate/presets | 数据 API 或 DVX schema 变化时 | 待写(P2) |
-| `04-models.md` | agent | `BaseModel`、`task_type`/`supported_tasks`/`input_style`/`needs_batch`、`decode`、backbone `out_channels`、head 参数、loss、检测器装配 | 模型 API / 契约变化时 | 待写(P2) |
-| `05-training.md` | agent | `BaseTask`/`Trainer`/`Callback`/checkpoint/optim/workdir/contract | 训练 API 变化时 | 待写(P2) |
-| `06-metrics.md` | agent | `BaseMetric`/`MetricCollection`/presets/命名/`per_class`/`ignore_index` | 指标 API 变化时 | 待写(P2) |
-| `07-inference.md` | agent | `PreprocessSpec`/`Pipeline`/`Results`/`Predictor`/CLI | 推理 API 变化时 | 待写(P2) |
-| `08-export.md` | agent | `BaseExporter`/`EXPORTERS`/`ExportResult`/`VerifyReport`/metadata/sidecar | 导出 API 变化时 | 待写(P2) |
-| `09-tools-cli.md` | agent | 8 个 CLI 的参数、退出码、产物、错误契约 | CLI 变化时 | 待写(P2) |
+| `README.md` | maintainer/agent | 契约体系、`C-xxx` ID、稳定性等级、修改流程、inventory 说明 | 契约规范变化时 | 生效 |
+| `00-conventions.md` | agent | 命名、类型/形状、异常族、返回与副作用、设备/dtype、可选依赖降级、API 稳定性标签 | 全局约定变化时 | 生效 |
+| `01-config.md` | agent | `Config` API、YAML 继承、CLI 覆盖、schema、默认值、配置哈希 | 配置 API / 键变化时 | 生效 |
+| `02-registry.md` | agent | `Registry` / `build_from_cfg`、注册名规则、别名、错误行为 | 注册机制变化时 | 生效 |
+| `03-data.md` | agent | `Sample`/`BaseDataset`/transforms/DVX schema/parsers/split/collate/presets | 数据 API 或 DVX schema 变化时 | 生效 |
+| `04-models.md` | agent | `BaseModel`、`task_type`/`supported_tasks`/`input_style`/`needs_batch`、`decode`、backbone `out_channels`、head 参数、loss、检测器装配 | 模型 API / 契约变化时 | 生效 |
+| `05-training.md` | agent | `BaseTask`/`Trainer`/`Callback`/checkpoint/optim/workdir/contract | 训练 API 变化时 | 生效 |
+| `06-metrics.md` | agent | `BaseMetric`/`MetricCollection`/presets/命名/`per_class`/`ignore_index` | 指标 API 变化时 | 生效 |
+| `07-inference.md` | agent | `PreprocessSpec`/`Pipeline`/`Results`/`Predictor`/CLI | 推理 API 变化时 | 生效 |
+| `08-export.md` | agent | `BaseExporter`/`EXPORTERS`/`ExportResult`/`VerifyReport`/metadata/sidecar | 导出 API 变化时 | 生效 |
+| `09-tools-cli.md` | agent | 8 个 CLI 的参数、退出码、产物、错误契约 | CLI 变化时 | 生效 |
 | `_inventory.md` | agent | **自动生成**：注册表键、公开导出、CLI、异常、配置键（`check_docs.py --update-inventory`） | 代码变化时重新生成 | 待写(P6) |
 
 ### 2.4 `docs/domain/` — 领域规则与隐性契约（`DR-xxx`）
 
 | 文档 | 受众 | 内容 | 更新触发 | 状态 |
 |---|---|---|---|---|
-| `README.md` | agent | DR 规则体系、编号、新增流程、代码引用格式 | 规则体系变化时 | 草稿 |
-| `coordinates-and-masks.md` | agent | box 格式分层约定、归一化 cxcywh、ltrb、mask dtype/背景/ignore、RGB vs BGR、几何同步 | 坐标/掩码语义变化时 | 待写(P2) |
-| `data-semantics.md` | agent | classes 顺序 = label id、`data_type` 语义、切分不变量与泄漏警告、`ignore_labels`、伪标签政策 | 数据语义变化时 | 待写(P2) |
-| `training-semantics.md` | agent | rank0 职责、`val_`/`train_` 前缀、monitor 键、早停/EMA/累积语义、seed/rank、workdir、ckpt schema | 训练语义变化时 | 待写(P2) |
-| `config-semantics.md` | agent | 加载优先级、未知键策略、别名、环境变量、配置哈希稳定性 | 配置语义变化时 | 待写(P2) |
-| `model-dev-rules.md` | agent | R1-R7、`decode` R4、`input_style`、`needs_batch`、`out_channels`、注册命名、toy 隔离 | 模型开发规则变化时 | 待写(P2) |
-| `artifact-contract.md` | agent | `history.csv` / `best_metrics.csv` / JSONL / TensorBoard tags / `ema_last.pt` / `best.onnx.json` / rank0 归属 | 产物格式变化时 | 待写(P2) |
-| `testing-rules.md` | agent | markers、fixtures、禁网络、GPU guard、E2E 门禁、seed、断言要求 | 测试规范变化时 | 待写(P2) |
+| `README.md` | agent | DR 规则体系、编号、新增流程、代码引用格式 | 规则体系变化时 | 生效 |
+| `coordinates-and-masks.md` | agent | box 格式分层约定、归一化 cxcywh、ltrb、mask dtype/背景/ignore、RGB vs BGR、几何同步 | 坐标/掩码语义变化时 | 生效 |
+| `data-semantics.md` | agent | classes 顺序 = label id、`data_type` 语义、切分不变量与泄漏警告、`ignore_labels`、伪标签政策 | 数据语义变化时 | 生效 |
+| `training-semantics.md` | agent | rank0 职责、`val_`/`train_` 前缀、monitor 键、早停/EMA/累积语义、seed/rank、workdir、ckpt schema | 训练语义变化时 | 生效 |
+| `config-semantics.md` | agent | 加载优先级、未知键策略、别名、环境变量、配置哈希稳定性 | 配置语义变化时 | 生效 |
+| `model-dev-rules.md` | agent | R1-R7、`decode` R4、`input_style`、`needs_batch`、`out_channels`、注册命名、toy 隔离 | 模型开发规则变化时 | 生效 |
+| `artifact-contract.md` | agent | `history.csv` / `best_metrics.csv` / JSONL / TensorBoard tags / `ema_last.pt` / `best.onnx.json` / rank0 归属 | 产物格式变化时 | 生效 |
+| `testing-rules.md` | agent | markers、fixtures、禁网络、GPU guard、E2E 门禁、seed、断言要求 | 测试规范变化时 | 生效 |
 
 ### 2.5 `docs/decisions/` — 决策记录（ADR，只增不改）
 
 | 文档 | 受众 | 内容 | 更新触发 | 状态 |
 |---|---|---|---|---|
-| `README.md` | maintainer | ADR 流程、模板、状态、索引；「什么才算决策」判定标准 | 流程变化时 | 草稿 |
-| `0001-docs-system.md` | maintainer | 文档分层、真相优先级、索引与稳定 ID 体系 | 决策记录 | 待写(P2) |
-| `0002-config-driven-registry.md` | maintainer | 配置驱动 + 注册表 + 惰性导入 | 决策记录 | 待写(P2) |
-| `0003-layering-rules-and-ast-gate.md` | maintainer | R1-R7 与 AST 分层检查器 | 决策记录 | 待写(P2) |
-| `0004-dvx-dataset-standard.md` | maintainer | DVX 标准数据集与非破坏切分 | 决策记录 | 待写(P2) |
-| `0005-task-trainer-and-contracts.md` | maintainer | Task/Trainer 解耦 + 三级契约 | 决策记录 | 待写(P2) |
-| `0006-routed-multi-task.md` | maintainer | 路由式多任务分类 | 决策记录 | 待写(P2) |
-| `0007-inference-protocol.md` | maintainer | 推理 `PreprocessSpec`/`Results` 协议 | 决策记录 | 待写(P2) |
-| `0008-export-system-and-return-types.md` | maintainer | 导出体系与 v2.0.0 返回类型变更 | 决策记录 | 待写(P2) |
-| `0009-v1.1-semantics-fixes.md` | maintainer | decode 索引/损失归一化/margin 生效及其历史可比性 | 决策记录 | 待写(P2) |
-| `0010-version-packaging-release.md` | maintainer | 版本单一来源、打包与发布门禁 | 决策记录 | 待写(P2) |
-| `0011-test-baseline-and-truth.md` | maintainer | 测试基线以 CI/生成物为准、文档真相优先级、归档策略 | 决策记录 | 待写(P2) |
+| `README.md` | maintainer | ADR 流程、模板、状态、索引；「什么才算决策」判定标准 | 流程变化时 | 生效 |
+| `0001-docs-system.md` | maintainer | 文档分层、真相优先级、索引与稳定 ID 体系 | 决策记录 | 生效 |
+| `0002-config-driven-registry.md` | maintainer | 配置驱动 + 注册表 + 惰性导入 | 决策记录 | 生效 |
+| `0003-layering-rules-and-ast-gate.md` | maintainer | R1-R7 与 AST 分层检查器 | 决策记录 | 生效 |
+| `0004-dvx-dataset-standard.md` | maintainer | DVX 标准数据集与非破坏切分 | 决策记录 | 生效 |
+| `0005-task-trainer-and-contracts.md` | maintainer | Task/Trainer 解耦 + 三级契约 | 决策记录 | 生效 |
+| `0006-routed-multi-task.md` | maintainer | 路由式多任务分类 | 决策记录 | 生效 |
+| `0007-inference-protocol.md` | maintainer | 推理 `PreprocessSpec`/`Results` 协议 | 决策记录 | 生效 |
+| `0008-export-system-and-return-types.md` | maintainer | 导出体系与 v2.0.0 返回类型变更 | 决策记录 | 生效 |
+| `0009-v1.1-semantics-fixes.md` | maintainer | decode 索引/损失归一化/margin 生效及其历史可比性 | 决策记录 | 生效 |
+| `0010-version-packaging-release.md` | maintainer | 版本单一来源、打包与发布门禁 | 决策记录 | 生效 |
+| `0011-test-baseline-and-truth.md` | maintainer | 测试基线以 CI/生成物为准、文档真相优先级、归档策略 | 决策记录 | 生效 |
 
 ### 2.6 `docs/guides/` — 用户使用文档
 
@@ -105,7 +105,7 @@
 | `02-quickstart.md` | user | 5 分钟：训练/推理/导出/编程式 API | 入口命令/API 变化时 | 待写(P3) |
 | `03-configuration.md` | user | YAML、继承、CLI 覆盖、schema、工作目录、resume | 配置系统变化时 | 待写(P3) |
 | `04-datasets.md` | user | DVX 概念、init/check 工具、切分、四套真实数据、自定义数据 | DVX/数据工具变化时 | 待写(P3) |
-| `05-training.md` | user | train.py 全参数、任务、DDP、AMP、EMA、早停、resume、产物 | 训练入口/行为变化时 | 待写(P3) |
+| `05-training.md` | user | train.py 全参数、任务、DDP、AMP、EMA、早停、resume、产物 | 训练入口/行为变化时 | 生效 |
 | `06-custom-components.md` | user | 自定义 layer/backbone/head/loss/metric/callback/transform/dataset | 扩展点变化时 | 待写(P3) |
 | `07-custom-tasks.md` | user | `BaseTask` 实现、配置接线、能力声明、契约校验 | Task 契约变化时 | 待写(P3) |
 | `08-task-detection.md` | user | 检测：组件、decode、损失权重、mAP | 检测链路变化时 | 待写(P3) |
@@ -121,18 +121,18 @@
 
 | 文档 | 受众 | 内容 | 更新触发 | 状态 |
 |---|---|---|---|---|
-| `README.md` | agent/maintainer | 图例、ID、状态流转、同步规则、汇总统计 | 流程变化时 | 待写(P2) |
-| `bugs.md` | agent/maintainer | `BUG-xxx`：当前缺陷（P0/P1，含证据/触发/状态/目标版本） | 每个修复 PR；发现新缺陷时 | 待写(P2) |
-| `tech-debt.md` | maintainer | `TD-xxx`：P2/P3、死代码、未验证组件、性能、文档债 | 每次重构/清理时 | 待写(P2) |
-| `unimplemented.md` | user/maintainer | `LIM-xxx`：明确未实现/已知限制（现状/绕过/计划） | 能力或限制变化时 | 待写(P2) |
-| `roadmap.md` | maintainer | `RM-…`：v2.0.2 / v2.1 / v2.2 / v3（目标/范围/验收/优先级） | 每次发布或计划调整时 | 待写(P2) |
+| `README.md` | agent/maintainer | 图例、ID、状态流转、同步规则、汇总统计 | 流程变化时 | 生效 |
+| `bugs.md` | agent/maintainer | `BUG-xxx`：当前缺陷（P0/P1，含证据/触发/状态/目标版本） | 每个修复 PR；发现新缺陷时 | 生效 |
+| `tech-debt.md` | maintainer | `TD-xxx`：P2/P3、死代码、未验证组件、性能、文档债 | 每次重构/清理时 | 生效 |
+| `unimplemented.md` | user/maintainer | `LIM-xxx`：明确未实现/已知限制（现状/绕过/计划） | 能力或限制变化时 | 生效 |
+| `roadmap.md` | maintainer | `RM-…`：v2.0.2 / v2.1 / v2.2 / v3（目标/范围/验收/优先级） | 每次发布或计划调整时 | 生效 |
 | `status.md` | agent/maintainer | 版本、环境事实、基线数字来源与复现命令、门禁状态、已知阻塞（**全项目唯一「现状数字」来源**） | 每次发布；修复批次合并后；环境/门禁变化时 | 草稿 |
 
 ### 2.8 `docs/archive/` — 归档（只读）
 
 | 文档 | 受众 | 内容 | 更新触发 | 状态 |
 |---|---|---|---|---|
-| `README.md` | maintainer | 归档规则 + 旧路径→新路径迁移表 | 新增归档批次时 | 草稿 |
+| `README.md` | maintainer | 归档规则 + 旧路径→新路径迁移表 | 新增归档批次时 | 生效 |
 | `legacy-codeplan.md` | maintainer | 旧 CodePlan 原文快照 | 永不更新 | 待写(P4) |
 | `v1.1-changes.md` | maintainer | v1.1 迁移指南（原 `docs/history/v1.1_changes.md`） | 永不更新 | 待写(P4) |
 | `v1.1-plan.md` | maintainer | v1.1/v1.1.1 执行计划与验收（原 `docs/history/v1.1_plan.md`） | 永不更新 | 待写(P4) |

@@ -12,8 +12,8 @@
 | 项 | 值 | 来源 |
 |---|---|---|
 | 当前版本 | **v2.0.1** | `dvisionix/__init__.py:26`（唯一来源） |
-| HEAD | `7c10e8f`（docs: 重组文档结构 v2.0.1） | `git log -1`（2026-12-13 实测） |
-| 工作区 | clean；tags `v1.0.0`…`v2.0.1` 共 5 个 | `git status` / `git tag` |
+| HEAD | `60ed466`（docs: 文档体系重构 P0；P1/P2 文档待提交） | `git log -1`（2026-12-13 实测） |
+| 工作区 | 文档重构进行中（P0 已提交、P1/P2 待提交）；tags `v1.0.0`…`v2.0.1` 共 5 个 | `git status` / `git tag` |
 | 最近发布 | v2.0.1（2026-11-20） | `CHANGELOG.md:10` |
 | 发布物 | 外层 `/data/lzy/DVisionix/DVisionix-v2.0.1.{bundle,tar.gz}` | 工作区实测 |
 
@@ -27,8 +27,8 @@
 | 分层检查 | **197** 个文件；**4** 条登记例外共命中 **20** 次；**0** 违规 | `python tools/check_layering.py` |
 | 测试代码规模 | 88 个测试文件；942 个 `def test_`；38 处 parametrize（静态展开 ≈ 1090 收集） | 静态 grep 统计 |
 | 文档规模（重构前） | 24 篇 md（顶层 16 + history 8）；8,366 行 | `wc -l` |
-| 库规模 | 197 个 .py / 25,337 行；`tools/` 8 个脚本 / 3,303 行 | `find ... | wc -l` |
-| 注册表规模（**运行时实测**，import 6 个触发模块后） | 13 个 Registry：MODELS 36 / BACKBONES 26 / NECKS 6 / HEADS 83 / LAYERS 58 / DATASETS 23 / TRANSFORMS 40 / TASKS 8 / LOSSES 48 / METRICS 29 / EXPORTERS 2 / OPTIMIZERS 4 / SCHEDULERS 9；合计 **372 条注册 / 187 个唯一实现** | P1 introspection（project env） |
+| 库规模 | 197 个 .py / 25,337 行；`tools/` 9 个脚本（8 业务 CLI + `check_docs.py`） | `find ... | wc -l` |
+| 注册表规模（**运行时实测**，import 6 个触发模块后） | 13 个 Registry：MODELS 36 / BACKBONES 26 / NECKS 6 / HEADS 83 / LAYERS 58 / DATASETS 23 / TRANSFORMS 40 / TASKS 8 / LOSSES 48 / METRICS 29 / EXPORTERS 2 / OPTIMIZERS 4 / SCHEDULERS 9；合计 **372 条注册 / 190 个唯一实现**（按对象 id 去重） | 项目环境 introspection（2026-12-13 复算） |
 | 注册表规模（旧 setup 日志，v1.1.1 时点，仅历史参考） | MODELS 34 / BACKBONES 26 / HEADS 83 / LOSSES 48 / DATASETS 23 / METRICS 29 / TASKS 7 | `/data/lzy/DVisionix/setup_env_install.log` |
 | 惰性导入事实 | 仅 `import dvisionix` 时 10 个注册表均为 0；使用注册表前必须 import 对应子模块（`models`/`training`/`data`/`metrics`/`export`） | P1 introspection |
 
@@ -60,7 +60,7 @@
 | ruff / black | 未验证（本次会话） | 见第 3 节 |
 | pytest 全量 | 未验证（本次会话） | CPU CI 与 GPU 开发机基线不同 |
 | 分层检查 | ✅ 0 违规（197 文件） | `tools/check_layering.py` |
-| 文档检查 | ⏳ `tools/check_docs.py` 未交付（P6） | 交付后接入 CI |
+| 文档检查 | ✅ 脚本已就绪（P2，`tools/check_docs.py`）；**当前预期失败**：旧文档未迁移（105 项，P3/P4 清零）；CI 接入待 P6 | 本地 `python tools/check_docs.py` |
 | 打包契约 | 未验证（本次会话） | `tests/test_packaging.py` |
 | 发布门禁 | 现状：打 tag 直接发布，无测试依赖、无版本一致性校验（待修，见 `TD`） | 代码事实 |
 
@@ -69,3 +69,4 @@
 | 日期 | 变更 | 依据 |
 |---|---|---|
 | 2026-12-13 | 建档：P0 骨架 + 环境/规模/基线策略 | 本次会话 P0 实测 |
+| 2026-12-13 | P1 事实抽取完成（注册表 372/190、101 处引用、70 条规则候选）；P2 核心文档完成（6 域 30+ 篇） | 本次会话 P1/P2 |

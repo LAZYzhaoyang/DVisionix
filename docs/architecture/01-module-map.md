@@ -1,0 +1,222 @@
+# 模块地图：分层、子包、注册表与扩展点
+
+> 状态: 生效
+> 受众: maintainer / agent
+> 更新触发: 新增/删除/移动子包或模块、分层清单 `layers.yaml` 或其例外变化、注册表增删或键风格变化、组件类目变化时**必须**同步
+> 相关: `docs/architecture/layers.yaml`、`ADR-0003`、`DR-MODEL-01`、`DR-MODEL-02`、`DR-MODEL-08`、`DR-MODEL-09`、`docs/contracts/02-registry.md`、`docs/contracts/04-models.md`
+
+## 1. 范围与读者
+
+本页回答：代码如何分层、每个子包负责什么、组件通过哪些注册表被装配、依赖方向由什么机器检查、组合性有哪些已证实的限制、新增组件的入口在哪。
+
+不回答：各模块公开 API 的精确签名（`docs/contracts/`）、端到端数据流（[02-data-flow.md](02-data-flow.md)）、训练运行时行为（[03-training-runtime.md](03-training-runtime.md)）、门禁细节（[04-quality-gates.md](04-quality-gates.md)）。
+
+## 2. 结构 / 流程
+
+### 2.1 五层模型（`layers.yaml` 与 `ADR-0003`）
+
+层次编号**数字越小越靠上层**，依赖只能自上而下。清单的单一事实来源是 [`layers.yaml`](layers.yaml)，规则语义由 [`tools/check_layering.py`](../../tools/check_layering.py) 实现（`rules` 段只是人类可读说明，不被解析）。
+
+| level | name | 成员（`packages`/`modules`） | 职责 |
+|---|---|---|---|
+| 0 | `assembly` 组合层 | `models/detectors`、`models/classifiers`、`models/segmenters` | 把骨干/颈部/头部组装成可训练模型，持有 `decode` 薄桥接 |
+| 1 | `component` 组件层 | `models/heads`、`models/losses`、`models/backbones`、`models/necks` | 单一职责组件；每类一文件；组件间共享实现必须下沉 |
+| 2 | `foundation` 基础层 | `models/layers`、`models/postprocess` | 通用算子、NMS/IoU、共享解码纯函数 |
+| 3 | `shared` 共享层 | `models/base` | `BaseModel`、`model_task_types` 等共享契约 |
+| 4 | `infrastructure` | `registry`、`errors`、`utils` | 注册表、异常族、设备/日志工具 |
+
+```mermaid
+flowchart TB
+  ASM["assembly level 0<br/>detectors / classifiers / segmenters"]
+  CMP["component level 1<br/>heads / losses / backbones / necks"]
+  FND["foundation level 2<br/>layers / postprocess"]
+  SHR["shared level 3<br/>models.base"]
+  INF["infrastructure level 4<br/>registry / errors / utils"]
+  ASM --> CMP
+  CMP --> FND
+  FND --> SHR
+  SHR --> INF
+  ASM -.->|"允许越层 import 任意下层"| FND
+  CMP -.->|"目标为 shared/infrastructure 时 R1 始终放行"| INF
+```
+
+图后解释：
+
+- 实线是「典型调用方向」：组合器装配组件，组件使用算子，算子只依赖 torch 与注册表。虚线表示 R1 允许上层直接使用任意下层（层号单调不减）；指向 level 3/4 的依赖**始终放行**，因为它们是公共底座。
+- 图上只画 `dvisionix.models` 子树与三个基础设施模块——**这正是清单的全部覆盖范围**。`data/`、`training/`、`config/`、`metrics/`、`export/`、`inference/`、`models/__init__.py` 不在清单中，检查器完全跳过（结构性缺口见 `TD-024`，详见 [tech-debt.md](../todo/tech-debt.md)）。
+- 按文件计，库内**约四成**源码不在分层判定范围内（`models/toy`、`models/__init__.py` 与上述目录）；精确扫描与计数见 `docs/todo/status.md` 的分层检查记录。这表示「R1-R3 通过」不等于全库依赖方向正确。
+
+R1-R3 的判定语义（详见 [`tools/check_layering.py`](../../tools/check_layering.py) 与 `ADR-0003`）：
+
+| 规则 | 判定 | 说明 |
+|---|---|---|
+| R1 | 目标层号 ≥ 源层号 | 向上依赖（源层号更大却 import 更上层）违规；目标为 level 3/4 始终放行 |
+| R2 | 同层不同 unit 禁止互相 import | 如 `heads → losses`、`backbones ↔ necks`、`detectors → classifiers` 违规；共享实现要么下沉，要么经 Registry 注入 |
+| R3 | 组件层包内非 `__init__.py` 兄弟 import 必须登记例外 | 只作用于 `component` 层；`__init__.py` 豁免 R3；例外来自真实代码，不得为过检查而编造 |
+
+### 2.2 子包职责与关键文件
+
+| 子包 | 职责 | 关键文件 / 入口 |
+|---|---|---|
+| `config/` | YAML 加载与 `_base_` 继承、深合并与 `_delete_`、点号访问、CLI 覆盖、schema 告警、`config.resolved.yaml` | `config/config.py`、`config/schema.py`、`config/defaults/*.yaml` |
+| `registry.py` + `errors.py` | 13 个全局注册表与 `Registry.build`；领域异常族（`ConfigError`/`DatasetSpecError`/`SplitError`/`TaskDataMismatchError`/`CheckpointError`…） | `registry.py`、`errors.py` |
+| `data/` | `Sample` 契约、`BaseDataset`、DVX 规格与切分、labelme/folder 解析、栅格化、原子/几何同步/第三方变换、数据集预设、collate | `data/sample.py`、`data/base.py`、`data/spec/`、`data/parsers/`、`data/transforms/`、`data/presets.py`、`data/collate.py`、`data/dvx_dataset.py` |
+| `models/` | 模型基类与任务能力声明；算子层、骨干、颈部、头、损失、检测器、组合器、后处理原语、教学模型 | `models/base.py`、`models/layers/`、`models/backbones/`、`models/necks/`、`models/heads/`、`models/losses/`、`models/detectors/`、`models/classifiers/`、`models/segmenters/`、`models/postprocess.py`、`models/toy/` |
+| `training/` | 统一 Trainer、Task 体系、回调、优化器/调度器注册表、checkpoint 契约、三级契约校验、workdir、装配层、检测评估 | `training/trainer.py`、`training/tasks/`、`training/callbacks/`、`training/optim/`、`training/checkpoint.py`、`training/contract.py`、`training/workdir.py`、`training/builder.py`、`training/evaluation.py` |
+| `metrics/` | 原子指标、`MetricCollection`、预设组合、检测/分割/全景评估实现 | `metrics/base.py`、`metrics/collection.py`、`metrics/{classification,segmentation,detection,panoptic}.py`、`metrics/presets.py` |
+| `inference/` | 预处理规格与流水线、统一 `Results`、三任务 Predictor、结果序列化/可视化 | `inference/preprocess.py`、`inference/results.py`、`inference/predictors.py` |
+| `export/` | `BaseExporter`/`EXPORTERS`、`ExportResult`、`VerifyReport`、ONNX 导出/校验、TensorRT 占位 | `export/base.py`、`export/onnx_exporter.py`、`export/tensorrt.py` |
+| `utils/` | 设备选择、`move_to_device`、`set_seed`、console/file 日志、JSONL、TensorBoard | `utils/device.py`、`utils/logging/` |
+| `tools/`（库外） | 8 个业务 CLI：train/infer/export/init_dataset/check_dataset/benchmark/hparam_search/check_layering；另有 `check_docs.py`（P6 文档检查工具） | `tools/*.py` |
+
+### 2.3 注册表全景
+
+共 **13 个 `Registry`**；条目数、唯一实现数与当前各表规模见 `docs/todo/status.md`（本页不复制数字）。注册发生在**子模块被导入时**：`import dvisionix` 不会填充任何表，必须 `import dvisionix.models` / `training` / `data` / `metrics` / `export`。
+
+| 注册表 | 定义处 | 主要注册来源 | 构建入口 | 键风格 |
+|---|---|---|---|---|
+| `MODELS` | `registry.py` | `models/{detectors,classifiers,segmenters,toy}` | `models.build_model` | 类名 + snake_case 双键 |
+| `BACKBONES` | `registry.py` | `models/backbones/` | 组合器经 `BACKBONES.build` | 双键 |
+| `NECKS` | `registry.py` | `models/necks/` | 组合器经 `NECKS.build` | 双键 |
+| `HEADS` | `registry.py` | `models/heads/`、`models/toy/detection_head.py` | 组合器经 `HEADS.build` | 双键 |
+| `LAYERS` | `registry.py` | `models/layers/` | `models.layers.build_layer`（norm/激活走 `build_norm_layer`/`build_activation_layer` 的独立名表） | 双键 |
+| `LOSSES` | `registry.py` | `models/losses/` | `models.losses.build_loss(es)` | 双键 |
+| `DATASETS` | `registry.py` | `data/base.py`、`data/presets.py`、`data/datasets/` | `data.build_dataset` | 双键（含多别名） |
+| `TRANSFORMS` | `registry.py` | `data/transforms/` | `build_transform`/`build_pipeline` | 双键 |
+| `METRICS` | `registry.py` | `metrics/` | `metrics.build_metric`、预设 | 双键 |
+| `TASKS` | `registry.py` | `training/tasks/`（循环注册） | `training.build_task` | **单键**（类名） |
+| `EXPORTERS` | `export/base.py` | `export/onnx_exporter.py`、`export/tensorrt.py` | `export.build_exporter` | **单键**（`name=`） |
+| `OPTIMIZERS` | `training/optim/optimizers.py` | 直接注册 torch 优化器类 | `build_optimizer` | **单键**（`name=`） |
+| `SCHEDULERS` | `training/optim/schedulers.py` | 函数注册 | `build_scheduler` | **函数键 + 别名**（同一实现多个键） |
+
+```mermaid
+flowchart LR
+  YAML["配置 dict：type / _name_ / 兼容 name"] --> BUILD["Registry.build"]
+  BUILD --> GET["按注册键取类或函数"]
+  GET --> INST["kwargs 实例化"]
+  INST --> CHILD["组合器内部继续 BACKBONES/NECKS/HEADS.build"]
+  REG["装饰器 register：类名 + snake_case"] -.->|"导入子模块时填充"| BUILD
+```
+
+图后解释（另见 `ADR-0002`）：
+
+- 组件选择**首选 `type`**；`_name_` 是显式别名；`name` 只在「值恰好是本表注册键」时作为选择器并发出 `DeprecationWarning`，否则原样传给构造函数（`timm_backbone` 的 `name=resnet18` 依赖这一点）。
+- 重复注册默认抛 `KeyError`（`force=True` 才覆盖）；注册键只有「类名」与「snake_case」两类，`_name_` 仅是构建侧兼容。
+- 组合器只经注册表构建下层（R5），不直接 import 具体组件类——这是「注册即可用」的实现基础。
+- 根包 `dvisionix` 只懒导出部分 builder 与注册表对象；`LAYERS`/`EXPORTERS`/`OPTIMIZERS`/`SCHEDULERS` 不在根导出，需从子模块取。若干公开数据集预设类注册进 `DATASETS` 但未在 `dvisionix.data` 顶层导出，只能从 `dvisionix.data.presets` 取（导出面缺口，见本页「已知缺口」）。
+
+### 2.4 组件分类清单（类别与代表项）
+
+完整清单由 P6 生成的 `docs/contracts/_inventory.md` 负责；此处只给类别与代表项，便于定位「该去哪个子包找/加」：
+
+| 类别 | 代表项（非完整清单） | 所在子包 |
+|---|---|---|
+| 层 / 算子 | `ConvNormAct`、`CSPLayer`、`ELAN`、`WindowAttention`、`DeformableAttention`、`PatchEmbed`、`AnchorGenerator` | `models/layers/` |
+| 骨干 | Sequential、ConvNeXt(+V2)、CSPDarknet、MobileNetV3、EfficientNetLite、ViT、Swin(+V2)、MiT、timm 包装 | `models/backbones/` |
+| 颈部 | FPN、PANet、PixelDecoder | `models/necks/` |
+| 检测头 | FCOS、RetinaNet、YOLO 系列、DETR/RT-DETR/Deformable-DETR、DINO、CenterNet、NMS-free | `models/heads/detection/` |
+| 分类头 | Cls、ArcFace/CosFace/SphereFace/AdaFace/NormFace/CurricularFace/PartialFC/Circle、MultiLabel、SimCLR | `models/heads/classification/` |
+| 分割头 | Seg、FCN、DeepLabV3(+)、UNet、SegFormer(+V2/V3)、PSP、UPerNet、BiSeNet、MaskFormer/Mask2Former、SwinUNet | `models/heads/segmentation/` |
+| 检测器 | FCOS、RetinaNet、YOLOv5/7/8/9/10/11、DETR 家族、CenterNet、DINO-lite；各带 `decode` | `models/detectors/` |
+| 组合器 | `LinearClassifier`、`MultiTaskClassifier`、`SegmentationModel`、`SwinUNet` | `models/classifiers/`、`models/segmenters/` |
+| 损失 | 分类/分割/检测损失 + assigner/matcher/box_loss、蒸馏损失、`LossComposer` | `models/losses/` |
+| 指标 | Accuracy/TopK/Precision/Recall/F1、mIoU/PixelAcc/Dice、mAP、MaskAP、PanopticQuality、`MetricCollection` 与预设 | `metrics/` |
+| 任务 | Classification/Detection/Segmentation/MultiLabel/MultiTaskClassification/SimCLR/LinearEval/MaskFormer | `training/tasks/` |
+| 回调 | ProgressBar（Trainer 默认注入）、ModelCheckpoint、EarlyStopping、EMA、DistillCallback | `training/callbacks/` |
+| 数据集 | `BaseDataset`、`CustomDataset`、`DVXDataset`、CIFAR/ImageNet/COCO/VOC/Cityscapes/ADE20K/ImageFolder | `data/` |
+| 变换 | 原子图像变换、几何同步（box/mask）、标签张量化、albumentations 适配、任务预设 pipeline | `data/transforms/` |
+
+### 2.5 依赖方向与覆盖边界
+
+```mermaid
+flowchart LR
+  TOOLS["tools CLI"] --> TRAIN["training"]
+  TOOLS --> DATA["data"]
+  TOOLS --> MODELS["models"]
+  TOOLS --> EXPORT["export"]
+  TOOLS --> INFER["inference"]
+  TRAIN --> MODELS
+  TRAIN --> DATA
+  TRAIN --> METRICS["metrics"]
+  INFER --> TRAIN
+  EXPORT --> MODELS
+  MODELS --> REG["registry / errors / utils"]
+  DATA --> REG
+  TRAIN --> REG
+```
+
+图后解释：
+
+- 可机器判定的只有 `MODELS` 内部与 `registry/errors/utils`（实线中进入 `MODELS` 之后的部分）；`tools`、`training`、`data`、`metrics`、`export`、`inference` 之间的依赖**没有**分层门禁，靠各自测试与约定约束。
+- `inference/` 允许 import `training.tasks` 是**有意设计**：推理必须复用训练期预设变换才能保证预处理一致，`inference/preprocess.py` 用模块名字符串延迟导入以避免循环依赖。它不在清单内，故不是漏登记例外；若将来纳入 `layers.yaml`，必须同时登记该例外。
+- `data/` 与 `training/` 可 import `models` 的任何部分（包含内部模块），是当前最大的耦合面；新增跨层 import 前先确认是否应下沉到 `layers/` 或经 Registry 注入。
+
+## 3. 关键约束
+
+| 约束 | 规则 ID | 说明 |
+|---|---|---|
+| 分层例外先登记再改代码 | `DR-MODEL-01`、`ADR-0003` | 新增例外必须与引入它的代码同一变更；`reason` 必须能说明为什么下沉/注入不可行；R2 例外尤其谨慎；未命中的过期例外需人工清理 |
+| 新组件成套交付 | `DR-MODEL-02` | 注册 + 可运行配置 + 测试 + 契约更新 + `docs/todo` 状态 |
+| 组件文件组织 | `DR-MODEL-08`、`R7` | 每头/每类一文件；组合器是子包；新增组合模型在对应子包新建文件并导出 |
+| toy 隔离 | `DR-MODEL-09` | 教学模型只放 `models/toy/`，不得与生产组件混放；当前**无机器门禁**，靠评审 |
+| decode 统一契约 | `DR-MODEL-03` | 前两个位置参数必须是 `(preds, image_hw)`，并接受 `score_threshold`/`iou_threshold`/`max_detections`；由 `tests/test_model_contracts.py` 门禁 |
+| 能力声明优先序 | `DR-MODEL-11` | `supported_tasks` 优先于 `task_type`；类属性不得被实例属性覆盖 |
+| `input_style`/`needs_batch` 契约 | `DR-MODEL-04`、`DR-MODEL-05` | 多尺度头自声明 `input_style="multi_scale"`；需要 `batch` 的模型声明 `needs_batch=True`，训练/验证路径分别处理 |
+| 注册命名与重复 | `DR-MODEL-10` | `type` 首选；重复注册默认 `KeyError`；不要新增第三种主键 |
+| 惰性导入副作用 | `DR-MODEL-12` | 使用注册表前显式导入对应子模块，否则拿到空表 |
+
+## 4. 扩展点与修改指南
+
+统一入口：**继承基类 → 注册 → 加到配置 → 补测试 → 更新契约与 `docs/todo`**（`DR-MODEL-02`）。逐类必做项：
+
+| 新增 | 注册方式 / 文件位置 | 必做项（除注册、配置、测试外） |
+|---|---|---|
+| 层 / 算子 | `models/layers/` 新文件 + `@LAYERS.register()` 双键 | 只依赖 torch/registry；被多个组件复用时先考虑下沉；导出到 `models/layers/__init__.py` |
+| 骨干 | `models/backbones/` 新文件 + `@BACKBONES.register()` | 实现 `out_channels`/`num_features`（`DR-MODEL-06`）；`features_only` 语义；形状测试进 `tests/test_models/` |
+| 颈部 | `models/necks/` + `@NECKS.register()` | 声明 `out_channels`/`num_outs`；相邻层 stride 约束要与骨干兼容（参照 `BUG-022`） |
+| 头部 | `models/heads/<task>/` 新文件 + `@HEADS.register()` | 多尺度头声明 `input_style="multi_scale"`（`BUG-023`）；检测头提供 `decode` 并通过 `tests/test_model_contracts.py` |
+| 损失 | `models/losses/` + `@LOSSES.register()` | 实现 `BaseLoss` 接口与 `compute_loss` 兼容；损失归一化口径按 batch/层数（`ADR-0009`、`BUG-015`） |
+| 指标 | `metrics/` + `@METRICS.register()` | `reset/update/compute`；`per_class`/`ignore_index` 语义；接入 `MetricCollection` 预设 |
+| 任务 | `training/tasks/` + `TASKS.register`（循环注册或显式） | 声明 `accepted_model_tasks`/`accepted_data_types`/`required_batch_fields`；实现 `build_transforms`；更新 `tools/train.py` 的 `_TASK_MAPPING` 与 `schema.TASK_TYPES`；补 E2E 配置 |
+| 回调 | `training/callbacks/` + 挂到 `build_callbacks` 或编程式列表 | 实现所需生命周期钩子；`state_dict/load_state_dict` 支持 resume；rank0 语义明确 |
+| 数据集 / 变换 | `data/` + `@DATASETS`/`@TRANSFORMS.register()` | 遵守 `Sample` 字段契约（`DR-BOX-01`）；未知字段名由 `BaseDataset` 告警；collate_fn 语义 |
+| 检测器 / 分类器 / 分割器 | `models/{detectors,classifiers,segmenters}/` 新文件 + `@MODELS.register()` | 经 Registry 组装下层（R5）；`decode` 双键与统一签名；组合进 `models/__init__.py` 导出 |
+| 导出格式 | `export/` 新文件 + `@EXPORTERS.register(name=...)` | 实现 `BaseExporter.export/verify`；返回 `ExportResult`/`VerifyReport`；更新 `docs/contracts/08-export.md` |
+
+修改本链路时的检查清单：
+
+1. 改 `layers.yaml` 例外 → 跑 `python tools/check_layering.py` 与 `pytest tests/test_architecture -q`，确认新例外 `hits>0`。
+2. 新增/改名注册组件 → 同步 `docs/contracts/_inventory.md`（P6 生成）、`docs/guides/11-model-zoo.md`、本页「组件分类清单」与 `docs/todo/`。
+3. 改动模型/数据/训练契约 → 同步对应 `docs/contracts/` 与 `docs/domain/`，必要时补 ADR 与 `CHANGELOG`。
+4. 新增官方配置 → 自动进入 E2E 门禁；若暂时不可训练，用 `KNOWN_BROKEN` + `xfail(strict=True)` 登记，修复后必须移除。
+
+## 5. 已知缺口
+
+**组合性限制（已证实的反例，均为 `BUG` 而非架构保证）**
+
+| 反例 | 问题 | 影响 |
+|---|---|---|
+| PANet 同 stride 组合 | 自底向上路径要求相邻层不同 stride，与 Swin 等同 stride 特征组合时崩溃（`BUG-022`） | 组合器不会在构建期校验 stride 兼容性 |
+| 多尺度检测头 | 未声明 `input_style`，`strides` 与特征层数无校验（`BUG-023`） | 层数不符时多崩或少静默丢层 |
+| Mask2Former | 只消费 PixelDecoder 最细层，其余 FPN 为死参数；DDP 下因未使用参数中断（`BUG-024`） | 组合即失效，且训练期才暴露 |
+| Swin / SwinV2 | shifted-window 注意力无 mask、窗口注意力无相对位置偏置（`BUG-018`） | 组件「能组合」但语义不正确 |
+| DINO 去噪 | 回归目标/负样本类别/主 DN 隔离有误（`BUG-005`），且需 `needs_batch=True` | 组合路径能跑，语义错误 |
+
+共同原因：组件间只靠 `dict` 参数与 Duck Typing 组合，**没有 schema 级约束**（通道数、stride、层数、是否需要 batch）。新增组合前先查 `docs/domain/model-dev-rules.md` 与对应 `BUG`。
+
+**其他缺口**
+
+- 分层机器检查只覆盖 `models` 子树与基础设施；`data/`、`training/`、`config/`、`metrics/`、`export/`、`inference/` 无 R1-R3 约束（约四成文件），跨层耦合可能漂移（`TD-024`）。
+- `models/toy` 隔离、`R4`-`R7` 的语义约束没有任何机器门禁，只靠评审与专项测试。
+- 导出面缺口：部分公开数据集预设未在 `dvisionix.data` 顶层导出；`dvisionix.models.__all__` 曾有重复导出项；根包不导出 `LAYERS`/`EXPORTERS`/`OPTIMIZERS`/`SCHEDULERS`。
+- `decode` 的**数值**契约只覆盖部分检测器（`TD-026`），签名门禁不等于标签/坐标对应关系正确。
+- 旧根级架构文档（P4 归档）与本目录内容重叠，当前以本目录为准；`docs/README.md` 的状态列由文档维护者统一更新。
+
+## 6. 相关文档
+
+- [`layers.yaml`](layers.yaml)：R1-R3 机器清单与例外（**不得手改以绕过规则**）
+- `ADR-0002`（配置驱动 + 注册表 + 惰性导入）、`ADR-0003`（分层规则与 AST 检查器）
+- `docs/contracts/02-registry.md`、`docs/contracts/04-models.md`、`docs/domain/model-dev-rules.md`
+- `docs/contracts/_inventory.md`（P6 生成：注册键/公开导出/CLI/异常/配置键全量清单）
+- [02-data-flow.md](02-data-flow.md)、[03-training-runtime.md](03-training-runtime.md)、[04-quality-gates.md](04-quality-gates.md)
+- `docs/todo/bugs.md`、`docs/todo/tech-debt.md`、`docs/todo/status.md`

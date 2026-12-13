@@ -1,9 +1,9 @@
 # 决策记录（ADR）
 
-> 状态: 草稿（P0 骨架；P2 回填 0001–0011）
+> 状态: 生效
 > 受众: 维护者
-> 更新触发: 新增决策时；决策状态变化时（accepted → superseded）
-> 相关: `docs/architecture/`、`docs/domain/`、`CHANGELOG.md`
+> 更新触发: 新增决策时；决策状态变化时（生效 → 被 ADR-xxxx 取代）
+> 相关: [ADR-0001](0001-docs-system.md)（模板示范）、[docs/README.md](../README.md)、[docs/architecture/](../architecture/)、[docs/domain/](../domain/)、[CHANGELOG.md](../../CHANGELOG.md)
 
 ## 1. 本目录是什么
 
@@ -26,35 +26,46 @@
 
 - 文件：`docs/decisions/NNNN-kebab-title.md`（四位编号、递增、不复用）。
 - 必含章节：`上下文` / `决策` / `备选方案与取舍` / `后果（正面/负面/风险）` / `验证与回滚` / `关联`。
-- 状态：`proposed` → `accepted` → `superseded by ADR-xxxx` / `rejected`。
-- **只增不改**：已 accepted 的 ADR 不修改正文；需要改就用新 ADR 取代，并在旧文顶部标注 `superseded`。
+- H1 后固定 4 行元信息：`状态` / `受众` / `更新触发` / `相关`（规范见 [docs/_templates/README.md](../_templates/README.md)）。
+  ADR 元信息里的「状态」取值：`生效`（= accepted）→ `被 ADR-xxxx 取代`（= superseded）；
+  草稿阶段可写 `草稿`。生命周期仍为 `proposed → accepted → superseded / rejected`。
+- **ADR-0001 为模板示范**：新 ADR 可直接对照 [0001-docs-system.md](0001-docs-system.md)
+  的章节结构、元信息写法与「诚实负面后果 + 真实备选方案」的展开方式。
+- **只增不改**：已生效的 ADR 不修改正文；需要改就用新 ADR 取代，并在旧文顶部标注状态为
+  `被 ADR-xxxx 取代`。
 - 模板：`docs/_templates/adr.md`。
 
 ## 3. 索引
 
 | 编号 | 标题 | 状态 | 关联 |
 |---|---|---|---|
-| ADR-0001 | 文档体系重构（分层/真相优先级/稳定 ID） | 待写(P2) | `docs/README.md` |
-| ADR-0002 | 配置驱动 + 注册表 + 惰性导入 | 待写(P2) | `contracts/01-config.md`、`02-registry.md` |
-| ADR-0003 | 分层规则 R1-R7 与 AST 检查器 | 待写(P2) | `domain/model-dev-rules.md`、`architecture/layers.yaml` |
-| ADR-0004 | DVX 标准数据集与非破坏切分 | 待写(P2) | `contracts/03-data.md` |
-| ADR-0005 | Task/Trainer 解耦与三级契约 | 待写(P2) | `contracts/05-training.md` |
-| ADR-0006 | 路由式多任务分类 | 待写(P2) | `guides/10-task-classification-multitask.md` |
-| ADR-0007 | 推理 PreprocessSpec/Results 协议 | 待写(P2) | `contracts/07-inference.md` |
-| ADR-0008 | 导出体系与 v2.0.0 返回类型变更 | 待写(P2) | `contracts/08-export.md`、`CHANGELOG.md` |
-| ADR-0009 | v1.1/v1.1.1 语义修复与历史可比性 | 待写(P2) | `CHANGELOG.md`、`todo/bugs.md` |
-| ADR-0010 | 版本单一来源、打包与发布门禁 | 待写(P2) | `todo/status.md`、`pyproject.toml` |
-| ADR-0011 | 测试基线以 CI/生成物为准、文档真相优先级、归档策略 | 待写(P2) | `docs/README.md`、`todo/status.md`、`archive/` |
+| [ADR-0001](0001-docs-system.md) | 文档体系重构（分层/真相优先级/稳定 ID） | 生效 | [docs/README.md](../README.md)、ADR-0011 |
+| [ADR-0002](0002-config-driven-registry.md) | 配置驱动 + 注册表 + 惰性导入 | 生效 | `contracts/01-config.md`、`contracts/02-registry.md` |
+| [ADR-0003](0003-layering-rules-and-ast-gate.md) | 分层规则 R1-R7 与 AST 分层检查器 | 生效 | `domain/model-dev-rules.md`、[architecture/layers.yaml](../architecture/layers.yaml) |
+| [ADR-0004](0004-dvx-dataset-standard.md) | DVX 标准数据集与非破坏切分 | 生效 | `contracts/03-data.md`、`domain/data-semantics.md` |
+| [ADR-0005](0005-task-trainer-and-contracts.md) | Task/Trainer 解耦与三级契约 | 生效 | `contracts/05-training.md`、`domain/training-semantics.md` |
+| [ADR-0006](0006-routed-multi-task.md) | 路由式多任务分类 | 生效 | `contracts/04-models.md`、`guides/10-task-classification-multitask.md` |
+| [ADR-0007](0007-inference-protocol.md) | 推理 PreprocessSpec / Results 协议 | 生效 | `contracts/07-inference.md`、`guides/12-inference.md` |
+| [ADR-0008](0008-export-system-and-return-types.md) | 导出体系与 v2.0.0 返回类型变更 | 生效 | `contracts/08-export.md`、[CHANGELOG.md](../../CHANGELOG.md) |
+| [ADR-0009](0009-v1.1-semantics-fixes.md) | v1.1/v1.1.1 语义修复与历史可比性 | 生效 | [CHANGELOG.md](../../CHANGELOG.md)、`docs/todo/bugs.md` |
+| [ADR-0010](0010-version-packaging-release.md) | 版本单一来源、打包与发布门禁 | 生效 | [docs/todo/status.md](../todo/status.md)、[pyproject.toml](../../pyproject.toml) |
+| [ADR-0011](0011-test-baseline-and-truth.md) | 测试基线、文档真相与归档策略 | 生效 | [docs/README.md](../README.md)、[docs/todo/status.md](../todo/status.md)、[docs/archive/](../archive/) |
 
-> 回填原则：只写「现在仍生效」的决策；历史缺陷过程（D1-D20、N-1..N-14）不入 ADR，原文在 `docs/archive/v1.1-plan.md`，ADR-0009 只提炼结论与影响。
+> 回填原则：只写「现在仍生效」的决策；历史缺陷过程（D1-D20、N-1..N-14）不入 ADR，
+> 原文在 `docs/archive/v1.1-plan.md`（P4 迁移前为 `docs/history/v1.1_plan.md`），
+> ADR-0009 只提炼结论与影响。
+>
+> 编号宪法：ADR 标题与编号由 `docs/_plan/p2-facts.md` §2 冻结，P2 起不再改动；
+> 新增 ADR 只追加编号（当前最大 +1），不复用旧号。
 
 ## 4. 新增 ADR 流程
 
-1. 从 `_templates/adr.md` 复制，编号取当前最大 +1。
+1. 从 `_templates/adr.md` 复制，编号取当前最大 +1（参见 [ADR-0001](0001-docs-system.md)
+   的写法与元信息）。
 2. 写上下文与备选方案；给出后果（含负面后果，必须诚实）。
 3. 若决策改变行为：同步 `CHANGELOG.md`、对应 `contracts/`、`docs/domain/`、`docs/todo/`。
 4. 在 `docs/README.md` 索引与本页第 3 节登记。
-5. 由维护者（人）确认 `accepted`；agent 只能起草 `proposed`。
+5. 在本页把该 ADR 状态登记为 `生效`（由维护者确认；agent 只能起草 `草稿`）。
 
 ## 5. 与 CHANGELOG / contracts 的关系
 

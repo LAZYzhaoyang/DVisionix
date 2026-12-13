@@ -35,7 +35,7 @@ pip install -e .[dev,full]     # 首次安装
 | 静态检查 | `ruff check dvisionix tools tests` 与 `black --check dvisionix tools tests` |
 | 类型检查（信息性） | `mypy`（基线见 `docs/todo/status.md`，当前非阻断） |
 | 分层检查 | `python tools/check_layering.py` |
-| 文档检查 | `python tools/check_docs.py`（P6 交付后可用） |
+| 文档检查 | `python tools/check_docs.py`（已可用；CI 接入 P6） |
 | 打包契约 | `python -m pytest tests/test_packaging.py -q` |
 
 - 训练产物默认在代码库外：`~/dvisionix_runs/<experiment>/<时间戳>-<配置哈希>/`（可用 `--work-dir` / `DVISIONIX_WORK_DIR` 覆盖）。

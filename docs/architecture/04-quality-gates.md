@@ -1,0 +1,196 @@
+# 质量门禁：测试、CI、分层检查与发布
+
+> 状态: 生效
+> 受众: maintainer / agent
+> 更新触发: 新增/删除测试目录或 marker、改 CI 工作流或发布流程、改分层检查器或例外机制、改覆盖率/静态检查门禁时**必须**同步
+> 相关: `docs/domain/testing-rules.md`、`docs/architecture/layers.yaml`、`ADR-0003`、`ADR-0010`、`ADR-0011`、`docs/todo/status.md`
+
+## 1. 范围与读者
+
+本页回答：测试如何分层与选择、测试目录对应哪些模块、哪些文件是「门禁」、E2E 门禁如何自动发现配置、CI 有哪些 job 及其顺序、分层检查器如何判定与退出、打包与发布流程、基线数字该信谁、当前门禁覆盖不到什么。
+
+不回答：具体用例怎么写（`docs/domain/testing-rules.md`）、某个 `BUG` 的修复状态（`docs/todo/bugs.md`）、运行时代码细节（[03-training-runtime.md](03-training-runtime.md)）。
+
+## 2. 结构 / 流程
+
+### 2.1 测试分层与 markers
+
+marker 注册在 `pyproject.toml` 的 `[tool.pytest.ini_options].markers`，并启用 `addopts = "--strict-markers"`：**未注册的 marker 在收集阶段直接报错**，拼写错误不会静默生效。
+
+| marker | 语义 | 典型用法 / 约束 |
+|---|---|---|
+| `unit` | 纯单元测试，无外部依赖 | 组件级断言；不得联网、不得读 `project/data/` |
+| `integration` | 组件装配级 | 构建 task/loss/trainer、端到端门禁的装配部分 |
+| `slow` | 耗时测试 | 官方配置各跑 1 epoch 的 E2E 门禁；快速反馈用 `-m "not slow"` 跳过 |
+| `cuda` | 需要 CUDA 设备 | 无 GPU 时跳过；必须配 `pytest.importorskip` 或 `skipif` 并写明原因 |
+| `ddp` | 需要多进程/多卡分布式 | CPU gloo 双进程用例也打此标记（**不要求 GPU**） |
+
+常用命令：
+
+| 目的 | 命令 |
+|---|---|
+| 全量 | `python -m pytest tests -q` |
+| 快速反馈（跳过慢门禁） | `python -m pytest tests -q -m "not slow"` |
+| 门禁专项 | `python -m pytest tests/test_architecture tests/test_model_contracts.py tests/test_e2e_configs.py -q` |
+| CPU 双进程 DDP | `python -m pytest tests/test_training/test_ddp_cpu.py -q` |
+| 打包契约 | `python -m pytest tests/test_packaging.py -q` |
+
+一个用例可以同时带多个 marker（如 E2E 门禁用例既是 `integration` 又是 `slow`）；marker 之间没有互斥关系。
+
+### 2.2 测试目录 → 模块映射
+
+| 测试目录/文件 | 覆盖对象 |
+|---|---|
+| `tests/test_architecture/` | 分层检查器 `tools/check_layering.py` 与 `layers.yaml`（真实仓库零违规 + 迷你仓自测 + CLI 退出码） |
+| `tests/test_config/` | `dvisionix/config/`（加载/继承/CLI 覆盖/schema/`_delete_`） |
+| `tests/test_data/` | `dvisionix/data/`（Sample/transforms/DVX spec/切分/解析器/真实数据验收跳过） |
+| `tests/test_models/` | `dvisionix/models/`（层/骨干/头/检测器/损失/decoder 正确性/多任务/toy） |
+| `tests/test_training/` | `dvisionix/training/`（Trainer/tasks/callbacks/checkpoint/workdir/DDP/评估） |
+| `tests/test_metrics/` | `dvisionix/metrics/`（原子指标/集合/全景观测等价性） |
+| `tests/test_inference/` | `dvisionix/inference/` + `tools/infer.py` |
+| `tests/test_export/` | `dvisionix/export/` + `tools/export.py` |
+| `tests/test_registry/` | `dvisionix/registry.py` |
+| `tests/test_utils/` | `dvisionix/utils/`（logger/TrainingLogger） |
+| `tests/test_model_contracts.py` | 跨模块契约：所有已注册检测器的 `decode()` 统一签名 |
+| `tests/test_e2e_configs.py` | 装配层：`configs/` 下官方配置各跑 1 epoch |
+| `tests/test_packaging.py` | 打包契约：wheel 内容 + 干净安装后可用 |
+| `tests/conftest.py` | 仓库根/配置根 fixture；marker 注册在 `pyproject.toml` |
+
+### 2.3 门禁文件
+
+| 门禁文件 | 门禁对象 | 关键断言 | 成本 |
+|---|---|---|---|
+| `tests/test_architecture/test_layering.py` | R1-R3 分层 | 真实仓库 `violations == []`；迷你包能抓到 R1/R2/R3；登记例外后放行；相对导入绝对化；CLI `--json`/`--no-fail` 与退出码 0/1/2 | 秒级（纯 AST，不 import torch） |
+| `tests/test_model_contracts.py` | `decode` 统一契约 | MODELS 中所有 detectors 模块的检测器：`decode` 存在、前两个位置参数为 `(preds, image_hw)`、接受 `score_threshold`/`iou_threshold`/`max_detections`；注册表非空自检 | 秒级 |
+| `tests/test_e2e_configs.py` | 装配层可训练性 | 自动发现的可训练配置各完整执行 `tools/train.py main()`（1 epoch），断言 `history.csv` 与 `config.resolved.yaml` 存在；合成数据 train/val 不重叠且可复现；发现逻辑自检。只断言「能跑完」不等于「训练正确」（`TD-025`） | 慢（受配置数影响） |
+| `tests/test_packaging.py` | 发行物 | 构建 wheel；断言 `config/defaults/*.yaml` 在包内、`tests/` 不在包内、`Requires-Dist` 声明运行时依赖、干净安装后可 `Config.from_default()` | 慢（构建 wheel） |
+| `tests/test_training/test_ddp_cpu.py` | CPU gloo DDP | 单进程 vs 2 进程全局指标在 `1e-6` 内一致；指标用全部 rank 而非 rank0 分片；受限沙箱无命名管道时给出明确原因并 skip | 中 |
+| `tests/test_training/test_ddp_smoke.py` | 真实多卡 DDP | 2 进程 NCCL 训练冒烟；**必须由 `torchrun` 启动**且需 2+ CUDA 卡，否则 skip | 高（当前无 CI 覆盖） |
+
+### 2.4 E2E 门禁机制
+
+```mermaid
+flowchart TD
+  A["os.walk configs/ 下所有 .yaml"] --> B{"在 TEMPLATE_CONFIGS?"}
+  B -- 是 --> S1["排除：hparam_search / linear_eval"]
+  B -- 否 --> C{"以 datasets/ 或 examples/ 开头?"}
+  C -- 是 --> S2["排除：非训练配置/外部真实数据模板"]
+  C -- 否 --> D["参数化为可训练配置"]
+  D --> E{"在 KNOWN_BROKEN?"}
+  E -- 是 --> X["xfail strict=True：修复即 XPASS 失败，强制移除条目"]
+  E -- 否 --> F["真实调用 tools/train.py main()：--force --work-dir tmp --cfg-options training.num_epochs=1"]
+  F --> G["断言 history.csv 与 config.resolved.yaml 存在"]
+```
+
+图后解释：
+
+- **自动发现**：不维护白名单，新增 `configs/` 下的训练配置会自动进门禁；`test_config_discovery_is_sane` 防止发现逻辑退化成空集合或漏掉整个任务域。
+- **排除规则**：`TEMPLATE_CONFIGS` 是前置条件型模板（`hparam_search` 缺 `task_type` 属预期、`linear_eval` 需手工 checkpoint）；`configs/datasets/` 与 `configs/examples/` 是**数据规格模板与外部真实数据模板**，不作为训练配置。
+- **`KNOWN_BROKEN` + `xfail(strict=True)`**：暂时不可训练的配置必须登记为严格 xfail；修复后它立刻变成 XPASS 失败，迫使移除条目，不会长期遗留「永久红」的豁免。
+- **真实执行**：门禁不打桩，直接调用 `tools/train.py` 的 `main()`，经历配置解析、数据/模型/任务/回调装配与 1 个 epoch 训练——这正是 v1.0.0「组件测试全绿但部分官方配置跑不通」的补丁（见 `ADR-0011`）。
+- **运行成本**：E2E 属 `slow`；快速反馈命令用 `-m "not slow"`，CI 全量 job 仍会跑。
+
+### 2.5 CI 的 4 个 job
+
+```mermaid
+flowchart LR
+  subgraph PAR["全部并行，job 之间没有 needs"]
+    Q["quality：ruff → black → mypy 信息性"]
+    T["test：Python 3.10/3.11/3.12 矩阵 → 快速 → 全量+覆盖率 → 打包"]
+    I["install：构建 wheel → 干净 venv 安装烟雾"]
+    S["security：pip-audit 信息性"]
+  end
+```
+
+图后解释（详见 `.github/workflows/ci.yml`）：
+
+| job | 触发与依赖 | 内容 | 阻断性 |
+|---|---|---|---|
+| `quality` | push main / PR；无 `needs` | 固定版本 ruff/black/mypy（`pip install` 锁定版本，避免次版本升级改变判定）；`ruff check dvisionix tools tests`、`black --check ...`、`mypy` | ruff/black 阻断；mypy `continue-on-error` |
+| `test` | 同上；无 `needs`；3 个 Python 版本矩阵、`fail-fast: false` | 安装 CPU torch + `.[full,dev]` → `pytest -m "not slow"` → `pytest tests -q --cov=dvisionix --cov-fail-under=<阈值>` → 单独再跑 `test_packaging.py`（阈值取值与当前覆盖率/余量见 `docs/todo/status.md`） | 全部阻断 |
+| `install` | 同上；无 `needs` | `python -m build --wheel` → 干净 venv 安装真实 torch + wheel → `Config.from_default()` 与注册表烟雾 → 上传 wheel artifact | 阻断 |
+| `security` | 同上；无 `needs` | 装 `.[full]` + pip-audit 审计已声明依赖 | `continue-on-error`（信息性） |
+
+顺序事实与推论：
+
+- 四个 job **并行**，`install`/`security` 没有 `needs: quality/test`，因此**发布物构建与安全审计可能在测试未通过时也跑完**；这是当前设计（见本页「已知缺口」）。
+- `concurrency` 对同一分支取消进行中的旧运行；`permissions: contents: read` 为最小权限。
+- 静态检查工具版本被 `env` 锁定（ruff/black/mypy），而本地环境版本可能不同——「本地全绿」不等于「CI 全绿」。
+- `test` job 的「全量」命令未过滤 marker，因此已包含 `test_packaging.py`；随后又有单独打包步骤，**同一用例实际执行两遍**（成本债，不是正确性问题）。
+- 覆盖率门槛 `--cov-fail-under` **只写在 CI 命令行**，`pyproject.toml` 的 `[tool.coverage.report]` 没有 `fail_under`；本地跑覆盖率不会自动失败，以 CI 输出为准。
+- CI 当前**没有**文档检查 job；`tools/check_docs.py` 已交付但尚未接入 `quality`（P6 计划接入）。
+
+### 2.6 分层检查器
+
+| 项 | 事实 |
+|---|---|
+| 输入 | `docs/architecture/layers.yaml`（分层成员 + 例外，唯一事实来源）；`rules` 段不被解析 |
+| 规则 | R1 单向依赖、R2 同层跨包禁止、R3 组件包内兄弟 import 需登记例外（语义见 [01-module-map.md](01-module-map.md) 的「五层模型」） |
+| 退出码 | `0` 无违规（或 `--no-fail`）；`1` 有违规；`2` 清单缺失/格式非法/包目录缺失/参数错误 |
+| 输出 | 人类可读违规列表；`--json` 输出 `violations`/`checked_files`/`exceptions_used`（stdout 只有 JSON，**不改退出码**） |
+| 例外 | 按 `from`/`from_glob` 与 `to`/`to_glob` 匹配，`fnmatch` 语义（`**` 先替换为 `*`，`*` 可跨 `/`）；命中计入 `exceptions_used[*].hits`；未命中的例外不报错但应清理 |
+| 运行方式 | `python tools/check_layering.py`；门禁由 `tests/test_architecture` 在 pytest 内兜底；**不是**独立的 CI job |
+| 覆盖范围 | 只扫 `dvisionix/**/*.py`；只判定能映射到清单的模块——`data/`、`training/`、`config/`、`metrics/`、`export/`、`inference/`、`models/__init__.py`、`toy/` 完全跳过（约四成文件不受约束） |
+| 静态限制 | 只做 AST 解析：`importlib`/`__import__` 等动态导入、条件导入不会被发现；语法错误只告警跳过；不检查 R4-R7 语义 |
+| 禁止 | 不得为过检查编造例外；`--no-fail` 仅用于报告，**不得**进 CI 门禁 |
+
+### 2.7 打包契约与发布流程
+
+**打包契约**（`pyproject.toml` + `tests/test_packaging.py`）：
+
+- 版本唯一来源是 `dvisionix/__init__.py` 的 `__version__`（`[tool.setuptools.dynamic]`），禁止手改 `pyproject.toml` 版本（`ADR-0010`）。
+- 只打包 `dvisionix*`，显式排除 `tests*`/`tools*`/`configs*`/`docs*`；`package-data` 必须包含 `dvisionix/config/defaults/*.yaml`（`Config.from_default()` 从安装目录读这些 YAML）。
+- `install` job 与 `test_packaging.py` 都验证「构建 wheel → 干净 venv 安装 → `Config.from_default()` 可用」；v1.0.0 的 editable-only CI 掩盖过该缺陷。
+
+**发布流程**（`.github/workflows/release.yml`）：
+
+| 项 | 事实 |
+|---|---|
+| 触发 | `push` tag `v*`，或 `workflow_dispatch`（选择 `testpypi`/`pypi`） |
+| `build` job | 构建 sdist + wheel；校验 wheel 内容（defaults YAML 存在、无 `tests/`、含 LICENSE）；干净 venv 烟雾；`sha256sum` 记录；上传 artifact |
+| 发布 job | `publish-testpypi` 仅在手动 `target=testpypi` 时；`publish-pypi` 在 tag 或手动 `target=pypi` 时；都 `needs: build` |
+| 认证 | PyPI Trusted Publishing（OIDC），仓库内不存 token；需在 PyPI/TestPyPI 预先登记仓库与 `pypi`/`testpypi` environment |
+| 缺口 | **打 tag 直接发布**（`TD-028`）：发布 job 不依赖 `quality`/`test`/`install`，没有「测试不过禁止发布」的强制；也**没有 tag 名与 `__version__` 一致性校验**（tag 写错版本仍会发布）。见 `ADR-0010` |
+
+## 3. 关键约束
+
+| 约束 | 规则 ID | 说明 |
+|---|---|---|
+| marker 唯一且严格注册 | `DR-TEST-01` | 新 marker 必须先写进 `pyproject.toml`，否则 `--strict-markers` 直接失败 |
+| CUDA 双标记与依赖跳过 | `DR-TEST-02` | CUDA 用例必须 `importorskip`/`skipif` 并写原因；无 GPU 时跳过而不是失败 |
+| DDP 用例可用 CPU gloo | `DR-TEST-03` | `ddp` marker 不要求 GPU/torchrun；真实 NCCL 冒烟单独放在 `test_ddp_smoke.py` |
+| 禁止网络与外部数据 | `DR-TEST-04` | 测试不得联网、不得修改 `project/data/`；外部数据缺失时 skip 并说明 |
+| E2E 自动发现 + 严格 xfail | `DR-TEST-05` | 新增配置自动纳入；不可训练配置用 `KNOWN_BROKEN` + `xfail(strict=True)`，不得静默排除 |
+| 确定性与断言质量 | `DR-TEST-06` | 固定 seed、`tmp_path`、产物写库外；断言行为而非「不为 None」 |
+| 门禁矩阵与信息性 mypy | `DR-TEST-07` | 以 CI 为准；mypy 非阻断且没有自动 ratchet |
+| 测试纪律 | `DR-TEST-08` | 不得删测试；新增 `skip/xfail` 必须写原因并登记；测试产物不入库 |
+| 基线数字只信 CI/生成物 | `ADR-0011`、`DR-TEST-07` | 版本/测试数/覆盖率/文件数只写 [status.md](../todo/status.md) 并标注来源；文档声称的 GPU 开发机基线（具体数字与来源见 `docs/todo/status.md` 的测试基线表）在 CPU-only CI 下不可复现，不得当作当前基线 |
+| 分层例外先登记 | `DR-MODEL-01`、`ADR-0003` | 见本页「分层检查器」；新增例外与代码同一变更提交 |
+
+## 4. 扩展点与修改指南
+
+- **新增测试**：放对应 `tests/test_<模块>/`，按语义选 marker（可多个）；需要 GPU 用 `cuda` + `importorskip`；需要多进程优先加进 `test_ddp_cpu.py`（CPU gloo 可在 CI 长期运行），真实 NCCL 只进 `test_ddp_smoke.py`。
+- **新增官方配置**：放 `configs/<task>/` 即自动进入 E2E；若暂时不可训练，加进 `KNOWN_BROKEN` 并确认 xfail 生效（修复后必须删除条目）。模板/数据规格配置放 `TEMPLATE_CONFIGS` 或 `configs/datasets/`/`configs/examples/`。
+- **新增门禁**：优先写成 `tests/` 下的 pytest 门禁（CI 已跑全量），避免只交付独立脚本；确需独立 CI 步骤时改 `.github/workflows/ci.yml`，并同步本页、`AGENTS.md` 命令表与 `docs/todo/status.md`。
+- **改分层规则**：先改 `layers.yaml` + 检查器 + `tests/test_architecture`，再改代码；例外必须来自真实代码，`reason` 可评审。
+- **改发布流程**：同步本页、`ADR-0010`、`docs/todo/status.md` 与 `CHANGELOG`；发布属高风险，需人决策。
+
+## 5. 已知缺口
+
+- **GPU / DDP / AMP 零 CI 覆盖**（`TD-023`）：CI 只安装 CPU 版 torch，`cuda` 用例全部 skip，`test_ddp_smoke.py` 需 2+ CUDA 卡（永不执行），AMP 的 CUDA 用例在 CPU-only CI 被 skip、只跑 CPU 精度无关用例，release 也无 GPU。后果：P0 级多卡缺陷（`BUG-001`/`BUG-002`/`BUG-003`/`BUG-004` 等）无法由 CI 发现，只能在多卡机器上人工验证。
+- **E2E 只覆盖合成数据与 `configs/{classification,detection,segmentation}`**：`configs/examples/` 的外部真实数据模板被排除，DVX 真实数据链路（含 `BUG-007`/`BUG-008`/`BUG-048` 所在路径）在 CI 中零覆盖；真实数据验收用例在 CI 恒 skip（`TD-029`）。
+- **发布无测试门禁**（`TD-028`，见 [tech-debt.md](../todo/tech-debt.md)）：tag 直接发布、job 之间无 `needs`、无 tag-版本一致性校验、sdist 未校验内容；TestPyPI/PyPI environment 需人工预先登记。
+- **文档检查未接入**：`tools/check_docs.py` 已存在但 CI 无对应步骤，索引完整性/元信息头/ID 引用目前靠人工评审（P6 计划接入）。
+- **基线数字漂移风险**：`ci.yml` 注释、`pyproject.toml` 注释与根 `README.md` 都可能残留旧基线；唯一可信来源是 `docs/todo/status.md` 与 CI 产物，文档声称的历史数字不可复现时按 `BUG`/`TD` 处理。
+- **打包用例重复执行**：`test` job 全量已含 `test_packaging.py`，随后又单独执行一遍，属成本债。
+- **`skip` 不可见于绿色 CI**：CUDA/DDP/真实数据/可选依赖的 skip 让 CI 保持绿色，也掩盖了「这些路径从未在 CI 验证」的事实；新增 skip 必须写明原因并登记（`DR-TEST-08`）。
+- **指标数值无参考对拍**：mAP/MaskAP 缺少与 pycocotools/torchmetrics 的 CI 对拍（`TD-027`），decode 数值契约只覆盖部分检测器（`TD-026`）。
+
+## 6. 相关文档
+
+- `.github/workflows/ci.yml`、`.github/workflows/release.yml`、`pyproject.toml`（`[tool.pytest.ini_options]`、`[tool.coverage.*]`、打包配置）
+- [`layers.yaml`](layers.yaml)、[`tools/check_layering.py`](../../tools/check_layering.py)
+- `docs/domain/testing-rules.md`、`docs/contracts/09-tools-cli.md`
+- `ADR-0003`（分层与 AST 门禁）、`ADR-0010`（版本/打包/发布）、`ADR-0011`（基线/真相/归档）
+- [01-module-map.md](01-module-map.md)、[03-training-runtime.md](03-training-runtime.md)
+- `docs/todo/status.md`、`docs/todo/bugs.md`、`docs/todo/tech-debt.md`

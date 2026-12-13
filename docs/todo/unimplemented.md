@@ -1,0 +1,45 @@
+# 未实现能力与已知限制（LIM）
+
+> 状态: 生效（P2 建立；能力/限制变化时更新）
+> 受众: user / maintainer
+> 更新触发: 某项能力实现、移除或边界变化时；发布时与 `roadmap.md`/`CHANGELOG` 对齐；只追加 `LIM-xxx` 不复用
+> 相关: [README.md](README.md)、[bugs.md](bugs.md)、[roadmap.md](roadmap.md)、`docs/guides/`（P3 用户面）、各 `docs/*.md` 的「已知限制」段
+
+## 0. 使用说明
+
+- **LIM ≠ BUG**：LIM 是「明确没做/只做了一半」的能力边界，**不是算错**；若未实现导致静默错误或崩溃，则同时挂 BUG（见「关联」列）。
+- **写法**：现状（代码实际行为）→ 为什么/边界（范围取舍或依赖未满足）→ 临时绕过（用户现在能怎么做）→ 计划版本（`roadmap.md` 的 RM 条目）。
+- **证据**：`file:line` 或「文档已声明」的旧文档行号；能力缺失类条目以「全库无实现 + 入口处证据」为准。
+- **计划版本**：`v2.1` / `v2.2` / `v3` / `不做（ADR 决策）`；不作为承诺，最终以 `roadmap.md` 与发布记录为准。
+
+## 1. 能力缺口清单
+
+| ID | 现状 | 为何没做 / 边界 | 临时绕过 | 计划版本 | 关联证据 |
+|---|---|---|---|---|---|
+| LIM-001 | `DVXDataset` 未注册到 `DATASETS`，`build_dataset({"type": "dvx"})` 不可用 | 通过 `data.dataset: dvx` + `data.spec` 专用分支构建，属 P1/P2 接线取舍（见 `ADR-0004`）；注册需先定义 spec 参数的构建契约 | 只用 `tools/train.py` 的 `dvx` 分支；编程式直接 `DVXDataset(spec_path, split=...)` | v2.1 | `dvisionix/data/dvx_dataset.py`（无 `@DATASETS.register`）；`CHANGELOG.md:311-312` |
+| LIM-002 | 多任务分类无推理/导出：`build_predictor` 只认 classification/detection/segmentation | 路由模型输出 `{任务: logits}`，无统一「单 top-k」语义；P4/P5 范围只覆盖单任务 | 编程式 `model(images)` 拿 dict 自己处理；导出需自定义 wrapper | v2.2 | `dvisionix/inference/predictors.py:492-495,516-518`（`_PREDICTOR_TYPES`）；`docs/multi_task.md:46`；`docs/model_export.md:548` |
+| LIM-003 | TensorRT 导出恒 `NotImplementedError` | `TensorRTExporter` 只是扩展点占位，P5 只交付 ONNX；引擎构建/校准/序列化未做 | 导出 ONNX 后自行用 TensorRT 工具链转换 | v2.2（实现或经 ADR 明确移除） | `dvisionix/export/tensorrt.py`；`docs/model_export.md:529` |
+| LIM-004 | ONNX/TensorRT **运行时推理**缺失：只有 PyTorch 前向 | P4 只做 PyTorch predictor；ORT Session 封装未实现 | `onnxruntime` 自行加载，decode/NMS 需自写 | v2.2 | `dvisionix/inference/predictors.py`（仅 torch 前向）；`docs/inference.md:443-445` |
+| LIM-005 | letterbox/padding 反变换缺失（`PreprocessMeta` 无 offset，`BoxSyncPad` 不写 meta） | P4 预处理只记录 `original_size/processed_size/scale`；pad 变换未参与元信息 | 保证训练/推理管线只用纯 resize（不 pad）；或自行按 pad 参数修正 | v2.2（BUG-043） | `dvisionix/inference/preprocess.py:453-476`；`dvisionix/data/transforms/geometric.py:224-238` |
+| LIM-006 | `seg_mode: query` 仅 schema 保留值，数据层只实现 `semantic` | 为向前兼容接受该枚举；query 模式需要 query 标注与采样契约，未定义 | 用 `seg_mode: semantic`；实例/query 评估走 MaskFormer full 模式 | v2.1 评估口径批次 | `dvisionix/data/spec/schema.py:96,193`（枚举保留，默认 semantic）；`docs/dataset_spec.md:776-778` |
+| LIM-007 | DVX `spec.ignore_index` 未消费，栅格化背景固定 0 | spec 校验/展示有该字段，但 `DVXDataset._rasterize` 未使用；训练侧 `ignore_index` 与 spec 需人工保持一致 | 确保训练配置 `loss.ignore_index`/指标 `ignore_index` 与 spec 相同 | v2.1（BUG-014） | `dvisionix/data/dvx_dataset.py:255`；`docs/dataset_spec.md:170,757` |
+| LIM-008 | 公开数据集预设不可用（train/val 同源、collate 失效、类别 id 未重映射） | 预设是 v1 的早期能力，未随训练接线/契约升级；无 CI 数据 | 不用预设，统一用 DVX（`tools/init_dataset.py` 转换后训练） | v2.1 最小修复；v3 决定「adapter 或移除」 | `dvisionix/data/presets.py`（BUG-007、BUG-008、BUG-048） |
+| LIM-009 | 检索 / re-ID 未实现 | 无 embedding/检索评估/采样设计；CodePlan 第六章 B 项已降级（见 roadmap） | 用分类/SimCLR + 自写 Recall@K | v3（仅在真实需求出现时立项） | `docs/multi_task.md:44,455` |
+| LIM-010 | 多节点 DDP 未验证 | 只在单机多卡（`torchrun --nproc_per_node`）验证；多机网络/NCCL 拓扑未测 | 单机多卡；多机需自行验证环境变量与存储共享 | v3（工程门禁升级后） | `docs/training_contracts.md:445-446`；`CHANGELOG.md:316` |
+| LIM-011 | 切片 / 小目标训练推理缺失（无 tiling/sliding-window） | 真实工业小目标场景需要重叠切片、坐标拼接与跨片 NMS，未实现 | 先离线切图生成独立样本训练；推理按切片拼回 | v3（领域能力，RM-v3-01 相关） | 全库无 tiling 实现（grep 零命中）；`dvisionix/inference/predictors.py` 只有整图前向 |
+| LIM-012 | ONNX 导出不含 decode/NMS | 导出的是 `forward` 原始预测张量（含多尺度 dict），后处理留给部署端 | 部署端实现 decode/NMS；或导出包装后的端到端模型（自定义） | v2.2 | `docs/model_export.md:540`；`dvisionix/export/onnx_exporter.py`（导出 forward） |
+| LIM-013 | 分割结果 JSON 未压缩（mask 嵌套 list，高分辨率文件巨大） | `Results.to_json` 直接写嵌套 list，未做 RLE/base64 编码 | 自行保存 `.npy` 或 PNG；大批量结果避免 JSON | v2.2 | `docs/inference.md:455-456`；`dvisionix/inference/results.py:248-265` |
+| LIM-014 | 多任务 margin 头静默失效（ArcFace/CosFace/…/PartialFC） | 路由前向不向 head 透传 `labels`，margin/采样无法施加；无报错 | 多任务 head 只用 `cls_head`；margin 头用于单任务 | v3（检测+属性联合任务时一并设计） | `docs/multi_task.md:444-449`；`dvisionix/models/classifiers/multi_task.py:135` |
+| LIM-015 | 配置驱动仅 5 类训练任务；`multi_label`/`maskformer`/`linear_eval` 仅编程式/模板 | `schema.TASK_TYPES` 与 `tools/train.py::_TASK_MAPPING` 只登记 5 类；其余任务类存在但入口未接 | 写自定义训练脚本，编程式构建 Task + Trainer | v2.1 | `dvisionix/config/schema.py:76-83`；`tools/train.py:44-51` |
+| LIM-016 | `synthetic` 数据源不支持多任务分类 | 合成数据没有 `task` 字段，`build_synthetic_dataset` 对多任务直接抛错 | 用 DVX 多任务规格（`configs/examples/dvx_multi_task.yaml`） | v2.1 | `docs/multi_task.md:450-452`；`tools/train.py:137-140,180-192` |
+| LIM-017 | 批量推理 / 吞吐基准缺失：`predict_many()` 逐图执行，`tools/benchmark.py` 无推理场景 | P4 范围只做单图正确性；批处理需处理变尺寸与动态 batch | 多进程/多线程外挂；按固定尺寸自行堆 batch | v2.2 | `dvisionix/inference/predictors.py:259-271`；`tools/benchmark.py:133,197,220`（场景仅 ema/pq/map/matcher/assigner/dataloader/import，无推理）；`docs/inference.md:441-442` |
+| LIM-018 | 量化 / FP16 导出缺失（无 INT8/FP16 图、无校准流程） | P5 只交付 float32 ONNX；量化需校准数据与精度验收方法 | ONNX Runtime 端自做离线量化 | v2.2 | `docs/model_export.md:531-532` |
+| LIM-019 | TTA（test-time augmentation）缺失 | 推理链路无 TTA 开关/融合逻辑；翻转/多尺度 TTA 会影响延迟与指标口径 | 推理侧自行多次调用 + 后处理融合 | v3（领域评估方法学） | `tools/infer.py:184-207`（单次前向）；`dvisionix/inference/predictors.py:233-263` |
+| LIM-020 | ONNX dynamo 后端依赖未声明（`onnxscript` 不在 extras） | `export`/`full` extras 只有 onnx/onnxruntime；dynamo 路径运行时才 `ImportError` 提示 | 手动 `pip install onnxscript`；或改用 trace 后端 | v2.1 | `dvisionix/export/onnx_exporter.py:243-252`；`pyproject.toml:66-90`（TD-032） |
+
+## 2. 维护规则
+
+1. **新增限制**：能力未实现或边界收窄时，在对应 PR 追加 `LIM-xxx`，并在 `CHANGELOG.md`「尚未接线 / 已知边界」段登记（若有用户可见影响）。
+2. **移除限制**：能力实现后把条目移入 `bugs.md`/`roadmap.md` 的完成记录，或在本文保留一行「已实现（版本）」；**ID 不复用**。
+3. **与旧文档的关系**：P3 的 `docs/guides/12-inference.md`、`13-export-deployment.md`、`15-troubleshooting.md` 应引用本文件，而不是各自维护「已知限制」副本（避免 TD-030 类漂移）。
+4. **优先级**：本文件不排优先级；排期以 `roadmap.md` 为准。
