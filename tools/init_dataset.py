@@ -10,7 +10,8 @@
 - ``folder_per_class``：类别 = 一级子目录名（排除 ``train_data`` / ``train`` / ``val``
   等切片目录）；多任务时用 ``--task-dir`` 指定任务目录，类别取该目录的一级子目录。
 - ``labelme``：类别 = 所有 ``shapes[*].label`` 的并集（排序后写入），默认忽略
-  ``__ignore__`` / ``__background__``。
+  ``__ignore__`` / ``__background__``；``--data-type segmentation`` 时 0 号固定补
+  ``__background__``（栅格化背景填 0，BUG-009 / DR-DATA-01），labelme 中同名标签去重。
 - ``--out`` 未给时把 YAML 草稿打印到 stdout；给了才写文件，已存在且无 ``--force``
   时报错。**不会**自动写入数据目录。
 - 输出末尾提示"请人工确认 classes 顺序（顺序即 label id）"。
@@ -48,6 +49,7 @@ from dvisionix.data.spec.schema import (  # noqa: E402
     DATA_TYPE_LAYOUTS,
     DATA_TYPES,
     LAYOUTS,
+    SEGMENTATION_BACKGROUND_CLASS,
 )
 from dvisionix.errors import DatasetSpecError, DVisionixError  # noqa: E402
 
@@ -55,6 +57,20 @@ from dvisionix.errors import DatasetSpecError, DVisionixError  # noqa: E402
 IMAGE_EXTENSIONS = frozenset({".jpg", ".jpeg", ".png", ".bmp"})
 #: 默认忽略的 labelme 标签（与 ParseConfig 默认值一致）
 DEFAULT_IGNORE_LABELS = frozenset({"__ignore__", "__background__"})
+
+
+def _with_segmentation_background(classes: Sequence[str]) -> list[str]:
+    """分割草稿类别表：``__background__`` 固定在 0 号并去重（BUG-009 / DR-DATA-01）。
+
+    栅格化背景固定填 0，0 号必须是背景类；labelme 里若出现同名 label 只保留一个，
+    前景类保持原有（排序后的）相对顺序。
+    """
+    foreground = [name for name in classes if name != SEGMENTATION_BACKGROUND_CLASS]
+    if len(foreground) != len(classes):
+        _warn(f"labelme 中出现 {SEGMENTATION_BACKGROUND_CLASS} 标签已去重（背景由栅格化填充 0）")
+    return [SEGMENTATION_BACKGROUND_CLASS, *foreground]
+
+
 #: 视为"切片目录"而非类别目录的目录名（避免把 train_data 当成类别）
 SPLIT_DIR_NAMES = frozenset(
     {
@@ -191,12 +207,16 @@ def _run(args: argparse.Namespace) -> int:
             )
         if layout == "folder_per_class":
             classes = _discover_classes(root)
-            document["classes"] = classes
-            _print_class_stats("folder_per_class", classes, image_count)
+            source = "folder_per_class"
         else:
             classes, json_count, shape_types = _labelme_labels(root)
-            document["classes"] = classes
-            _print_class_stats("labelme", classes, image_count)
+            source = "labelme"
+        if args.data_type == "segmentation":
+            # BUG-009 / DR-DATA-01：分割 0 号必须是 __background__（栅格化背景填 0）
+            classes = _with_segmentation_background(classes)
+        document["classes"] = classes
+        _print_class_stats(source, classes, image_count)
+        if layout == "labelme":
             _warn_labelme_shape_types(args.data_type, shape_types, json_count, image_count)
 
     if args.data_type == "segmentation":

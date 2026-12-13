@@ -52,7 +52,10 @@ def _payload(
     root = tmp_path / "data"
     root.mkdir(exist_ok=True)
     if classes is _UNSET:
-        classes = ("cat", "dog")
+        # BUG-009 / DR-DATA-01：分割类别表 0 号必须是 __background__
+        classes = (
+            ("__background__", "cat", "dog") if data_type == "segmentation" else ("cat", "dog")
+        )
     if splits is None:
         splits = {"mode": "ratio", "ratio": {"train": 0.8, "val": 0.2}, "seed": 42}
     payload = {

@@ -430,6 +430,9 @@ def _labelme_dataset(tmp_path, shapes, data_type="detection", classes=("cat", "d
     root = tmp_path / "data"
     _write_image(root / "A" / "x.jpg")
     _write_labelme(root / "A" / "x.json", shapes, image_name="x.jpg", **kwargs)
+    if data_type == "segmentation" and "__background__" not in classes:
+        # BUG-009 / DR-DATA-01：分割类别表 0 号固定为 __background__
+        classes = ("__background__",) + tuple(classes)
     spec = _spec(tmp_path, data_type=data_type, classes=classes, root=root)
     return spec, ClassTable(list(classes))
 
@@ -477,7 +480,8 @@ def test_scan_labelme_segmentation_polygons(tmp_path):
     assert ref.segments[0].shape == (3, 2)
     assert ref.segments[1].shape == (4, 2)
     assert ref.segment_labels.dtype == np.int64
-    assert ref.segment_labels.tolist() == [0, 1]
+    # classes 0 号是 __background__，前景类从 1 开始（BUG-009）
+    assert ref.segment_labels.tolist() == [1, 2]
     assert ref.meta["shape_count"] == 2
 
 
@@ -499,7 +503,7 @@ def test_scan_labelme_segmentation_skips_rectangle(tmp_path):
     ref = scan_labelme(spec.root, spec, table)[0]
 
     assert len(ref.segments) == 1
-    assert ref.segment_labels.tolist() == [1]
+    assert ref.segment_labels.tolist() == [2]
     assert ref.meta["skipped_shapes"] == 1
 
 
@@ -655,7 +659,7 @@ def test_scan_labelme_ignore_labels_dropped(tmp_path):
     ref = scan_labelme(spec.root, spec, table)[0]
 
     assert len(ref.segments) == 1
-    assert ref.segment_labels.tolist() == [0]
+    assert ref.segment_labels.tolist() == [1]
     assert ref.meta["skipped_shapes"] == 0  # 忽略的标签不计入跳过数
 
 
@@ -1000,7 +1004,7 @@ def test_scan_samples_segmentation_layout(tmp_path):
 
     assert _image_refs(refs) == ["A/x.jpg"]
     assert len(refs[0].segments) == 1
-    assert refs[0].segment_labels.tolist() == [1]
+    assert refs[0].segment_labels.tolist() == [2]
 
 
 def test_scan_samples_does_not_infer_subdir_from_dir_map(tmp_path, capsys):

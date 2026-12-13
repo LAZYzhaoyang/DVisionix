@@ -42,6 +42,7 @@ __all__ = [
     "LABELME_SHAPE_TARGETS",
     "LAYOUTS",
     "RATIO_SUM_TOLERANCE",
+    "SEGMENTATION_BACKGROUND_CLASS",
     "SEG_MODES",
     "SPLIT_MODES",
     "SPLIT_NAMES",
@@ -54,6 +55,8 @@ __all__ = [
 
 #: 支持的数据类型
 DATA_TYPES = ("classification", "multi_task_classification", "detection", "segmentation")
+#: 分割数据集 0 号固定类别：栅格化背景固定填 0，0 号必须是背景（BUG-009 / DR-DATA-01）。
+SEGMENTATION_BACKGROUND_CLASS = "__background__"
 #: 支持的目录布局
 LAYOUTS = ("folder_per_class", "labelme")
 #: data_type 与 layout 的合法组合（契约 P1-2 校验规则 1）
@@ -405,6 +408,15 @@ class DVXDatasetSpec:
                 hint="至少声明 1 个类别；顺序即 label id，后续不可随意调整",
             )
         _ensure_unique(classes, "classes")
+        # BUG-009 / DR-DATA-01：分割掩码由 rasterize 生成，未覆盖像素固定填 0，
+        # 因此 0 号必须是背景类；否则背景像素会被当成 0 号前景类，标签语义错误。
+        if self.data_type == "segmentation" and classes[0] != SEGMENTATION_BACKGROUND_CLASS:
+            raise DatasetSpecError(
+                f"segmentation 数据集的 classes[0] 必须是 "
+                f"{SEGMENTATION_BACKGROUND_CLASS!r}（当前为 {classes[0]!r}）",
+                hint="栅格化时背景固定填 0：请把 __background__ 放在 classes 首位"
+                "（可用 tools/init_dataset.py --data-type segmentation 重新生成草稿）",
+            )
 
     def _validate_seg_mode(self) -> None:
         """校验 seg_mode 枚举与适用范围，以及 ignore_index 类型。"""
