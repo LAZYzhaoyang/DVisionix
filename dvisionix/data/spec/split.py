@@ -9,10 +9,14 @@
 三种模式：
 
 - ``ratio``：按 ``rel_path`` 排序后，用 ``random.Random(seed)`` 在稳定顺序上打乱，
-  可按类别分层；同一输入多次调用结果完全一致。
+  可按类别分层；同一输入多次调用结果完全一致。配置 ``splits.group_by`` 时改为
+  **按 group/session 聚合后整组分配**（``BUG-013``）：同 group 不跨 split，比例尽量
+  逼近目标，``stratify=class`` 时在 group 粒度按类别配额贪心分配。
 - ``dir``：按 ``dir_map``（相对 ``spec.root``，多任务时相对每个 ``task.path``）
   判定每个样本属于哪个 split。
 - ``list``：读 JSON/YAML 清单（``{split: [rel_path, ...]}``），显式指定归属。
+  ``dir``/``list`` 的归属是用户意图，配置 ``group_by`` 时**不改变归属**，只把
+  「同 group 跨 split」的审计结果写进 ``SplitResult.stats["groups"]`` 并产生 warning。
 
 所有模式最后都会做同一套硬校验：下标不重叠、且完整覆盖 ``[0, len(refs))``。
 
@@ -22,8 +26,10 @@
     from dvisionix.data.spec.scan import scan_samples
     from dvisionix.data.spec.split import build_splits
 
-    spec = load_spec("project/data/cls/dvx_dataset.yaml")
+    spec = load_spec("project/data/det/dvx_dataset.yaml")
     refs = scan_samples(spec)
+    # 同 group/session（同帧多相机、连续帧）不跨 split（BUG-013）
+    spec.splits.group_by = "filename"
     result = build_splits(refs, spec.splits, spec)
     print(result.summary())
     result.save("work/split.json")
@@ -44,6 +50,7 @@ import yaml
 
 from dvisionix.errors import SplitError
 
+from .grouping import compute_group_stats, resolve_group_keys
 from .schema import SplitConfig
 
 if TYPE_CHECKING:
@@ -284,6 +291,8 @@ def _build_ratio(
             f"splits.seed 必须是整数（当前为 {config.seed!r}）",
             hint="seed 决定切分可复现性，例如 seed: 42",
         )
+    if config.group_by is not None:
+        return _build_ratio_grouped(refs, config, spec, ratio=ratio, names=names)
     mode_seed: int | None = config.seed
 
     # 稳定基准：按 rel_path 排序，rng 只作用于排序后的位置，输入顺序不影响结果
@@ -347,6 +356,154 @@ def _build_ratio(
         warnings=warnings,
         spec=spec,
     )
+
+
+def _build_ratio_grouped(
+    refs: "list[SampleRef]",
+    config: SplitConfig,
+    spec: "DVXDatasetSpec",
+    *,
+    ratio: Mapping[str, float],
+    names: Sequence[str],
+) -> SplitResult:
+    """ratio + group_by：按 group/session 聚合后整组贪心分配（``BUG-013``）。
+
+    算法：
+
+    1. 按 ``rel_path`` 稳定排序，用 ``splits.group_by`` / ``group_regex`` 计算 group 键；
+    2. group 顺序 = 键排序 -> ``random.Random(seed)`` 打乱 -> 按 group 大小降序稳定排序
+       （同样大小保留随机顺序），保证同 seed 可复现、不同 seed 可变化；
+    3. 逐 group 选「让目标偏差平方和增加最小」的 split：
+       - ``stratify=none``：按 split 总样本数逼近 ``ratio`` 配额；
+       - ``stratify=class``：按 group 的类别直方图同时逼近各类别配额；
+    4. train 为空时**整组**从样本最多的 split 挪 1 个小 group（不得拆散 group）。
+    """
+    n = len(refs)
+    order = sorted(range(n), key=lambda index: _rel_path(refs[index]))
+    group_keys = resolve_group_keys(refs, config, spec)
+    groups: dict[str, list[int]] = {}
+    for index in order:
+        groups.setdefault(group_keys[index], []).append(index)
+    if not groups:
+        raise SplitError(
+            "没有可切分的 group",
+            hint="请检查 splits.group_by / group_regex 是否提取到 group 键",
+        )
+
+    group_order = sorted(groups)
+    rng = random.Random(config.seed)
+    rng.shuffle(group_order)
+    # 稳定排序：大 group 优先分配有助逼近比例；同大小保留 rng 打乱后的顺序
+    group_order.sort(key=lambda key: -len(groups[key]))
+
+    strat_keys: dict[int, Any] = {}
+    if config.stratify == "class":
+        for index in range(n):
+            strat_keys[index] = _stratify_key(refs[index])
+
+    assignment = _assign_groups(
+        groups,
+        group_order,
+        strat_keys,
+        names=names,
+        ratio=ratio,
+        stratified=config.stratify == "class",
+    )
+
+    splits: dict[str, list[int]] = {name: [] for name in names}
+    for sample_index, name in assignment.items():
+        splits[name].append(sample_index)
+
+    warnings: list[str] = []
+    if not splits["train"]:
+        donors = [name for name in names if name != "train" and splits[name]]
+        if not donors:
+            raise SplitError(
+                "无法保证 train 非空",
+                hint="请检查 ratio 配置是否给 train 留了正比例",
+            )
+        donor = max(donors, key=lambda name: (len(splits[name]), -names.index(name)))
+        candidates = [key for key in group_order if assignment.get(groups[key][0]) == donor]
+        moved_group = min(candidates, key=lambda key: (len(groups[key]), key))
+        for sample_index in groups[moved_group]:
+            splits[donor].remove(sample_index)
+            splits["train"].append(sample_index)
+        warnings.append(
+            f"train 切分为空，已从 {donor} 整组移动 group={moved_group!r}"
+            f"（{len(groups[moved_group])} 个样本）到 train；建议提高 train 比例"
+        )
+
+    return _finalize(
+        refs,
+        splits,
+        names,
+        mode="ratio",
+        seed=config.seed,
+        warnings=warnings,
+        spec=spec,
+        group_keys=group_keys,
+        group_mode=config.group_by,
+        group_regex=config.group_regex,
+        enforce_groups=True,
+    )
+
+
+def _assign_groups(
+    groups: Mapping[str, Sequence[int]],
+    group_order: Sequence[str],
+    strat_keys: Mapping[int, Any],
+    *,
+    names: Sequence[str],
+    ratio: Mapping[str, float],
+    stratified: bool,
+) -> dict[int, str]:
+    """把 group 逐个贪心分配到 split，返回 ``{样本下标: split 名}``。
+
+    ``stratified=False`` 时目标只有一个「总样本」类；``True`` 时按 ``strat_keys``
+    的每个类别分别设配额（每类用最大余数法，配额之和恒等于该类样本数）。
+    """
+    total = sum(len(groups[key]) for key in group_order)
+    if stratified:
+        class_totals: dict[Any, int] = {}
+        for key in group_order:
+            for index in groups[key]:
+                class_key = strat_keys[index]
+                class_totals[class_key] = class_totals.get(class_key, 0) + 1
+        targets: dict[Any, dict[str, float]] = {}
+        assigned: dict[Any, dict[str, int]] = {}
+        for class_key, class_total in class_totals.items():
+            quotas = _allocate_quotas(class_total, names, ratio)
+            targets[class_key] = dict(zip(names, quotas))
+            assigned[class_key] = {name: 0 for name in names}
+    else:
+        quotas = _allocate_quotas(total, names, ratio)
+        targets = {"__all__": dict(zip(names, quotas))}
+        assigned = {"__all__": {name: 0 for name in names}}
+
+    assignment: dict[int, str] = {}
+    for group in group_order:
+        indices = list(groups[group])
+        histogram: dict[Any, int] = {}
+        for index in indices:
+            class_key = strat_keys[index] if stratified else "__all__"
+            histogram[class_key] = histogram.get(class_key, 0) + 1
+        best_name = names[0]
+        best_increase: float | None = None
+        for name in names:
+            increase = 0.0
+            for class_key, count in histogram.items():
+                current = assigned[class_key][name]
+                target = targets[class_key][name]
+                # (current+count-target)^2 - (current-target)^2 = count^2 + 2*count*(current-target)
+                increase += float(count) * float(current - target)
+            if best_increase is None or increase < best_increase:
+                best_increase = increase
+                best_name = name
+        for index in indices:
+            assignment[index] = best_name
+        for class_key, count in histogram.items():
+            assigned[class_key][best_name] += count
+    return assignment
 
 
 def _build_dir(refs: "list[SampleRef]", config: SplitConfig, spec: "DVXDatasetSpec") -> SplitResult:
@@ -429,6 +586,10 @@ def _build_dir(refs: "list[SampleRef]", config: SplitConfig, spec: "DVXDatasetSp
         seed=None,
         warnings=warnings,
         spec=spec,
+        group_keys=_group_keys_if_configured(refs, config, spec),
+        group_mode=config.group_by,
+        group_regex=config.group_regex,
+        enforce_groups=False,
     )
 
 
@@ -515,6 +676,10 @@ def _build_list(
         seed=None,
         warnings=[],
         spec=spec,
+        group_keys=_group_keys_if_configured(refs, config, spec),
+        group_mode=config.group_by,
+        group_regex=config.group_regex,
+        enforce_groups=False,
     )
 
 
@@ -539,7 +704,8 @@ def _resolve_config(
         except TypeError as exc:
             raise SplitError(
                 f"非法的切分配置: {exc}",
-                hint="可用字段: mode / ratio / seed / stratify / list_file / dir_map",
+                hint="可用字段: mode / ratio / seed / stratify / list_file / dir_map"
+                " / group_by / group_regex",
             ) from exc
     if not isinstance(resolved, SplitConfig):
         raise SplitError(
@@ -547,6 +713,15 @@ def _resolve_config(
             hint="通常直接传 spec.splits",
         )
     return resolved
+
+
+def _group_keys_if_configured(
+    refs: "list[SampleRef]", config: SplitConfig, spec: "DVXDatasetSpec"
+) -> dict[int, str] | None:
+    """dir/list 模式下按配置计算 group 键（仅用于跨 split 审计，不改变归属）。"""
+    if config.group_by is None:
+        return None
+    return resolve_group_keys(refs, config, spec)
 
 
 def _checked_ratio(ratio: Any) -> dict[str, float]:
@@ -747,8 +922,17 @@ def _finalize(
     seed: int | None,
     warnings: list[str],
     spec: "DVXDatasetSpec",
+    group_keys: Mapping[int, str] | None = None,
+    group_mode: str | None = None,
+    group_regex: str | None = None,
+    enforce_groups: bool = False,
 ) -> SplitResult:
-    """统一做重叠/覆盖校验，排序下标，生成 stats 与 SplitResult。"""
+    """统一做重叠/覆盖校验，排序下标，生成 stats 与 SplitResult。
+
+    ``group_keys`` 给定时额外生成 ``stats["groups"]``（group 数、各 split 的 group
+    数、跨 split 泄漏）；``enforce_groups=True``（ratio + group_by）时跨 split 视为
+    实现缺陷直接抛 ``SplitError``，``False``（dir/list 审计）时只记 warning。
+    """
     total = len(refs)
     seen: set[int] = set()
     for name in names:
@@ -794,6 +978,25 @@ def _finalize(
     per_class_by_split = {name: _per_class_counts(refs, splits[name], spec) for name in names}
     stats_warnings.extend(_class_warnings(per_class_by_split, names, spec))
 
+    group_stats: dict[str, Any] | None = None
+    if group_keys is not None:
+        group_stats = compute_group_stats(refs, splits, group_keys, names)
+        group_stats["mode"] = group_mode
+        group_stats["regex"] = group_regex
+        if group_stats["cross_split"]:
+            message = (
+                f"{group_stats['cross_split']} 个 group 跨 split"
+                f"（{group_stats['cross_split_samples']} 个样本）；"
+                f"group_by={group_mode!r}，示例 group="
+                f"{[item['group'] for item in group_stats['examples'][:3]]}"
+            )
+            if enforce_groups:
+                raise SplitError(
+                    f"group 切分不变量被破坏: {message}",
+                    hint="这是切分实现缺陷，请报告；ratio + group_by 不允许同 group 跨 split",
+                )
+            stats_warnings.append(f"{message}（dir/list 模式不强制，仅审计报告）")
+
     stats = {
         "total": total,
         "splits": {
@@ -802,6 +1005,8 @@ def _finalize(
         },
         "warnings": stats_warnings,
     }
+    if group_stats is not None:
+        stats["groups"] = group_stats
     return SplitResult(splits=splits, stats=stats, mode=mode, seed=seed)
 
 

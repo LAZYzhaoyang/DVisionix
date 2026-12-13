@@ -17,6 +17,10 @@
 - 伪标签审计（``BUG-012``）：labelme 数据输出「带自动标注置信度的样本/形状比例」；
   ``--pred-score-min FLOAT`` 临时覆盖 ``parse.labelme.pred_score_min`` 做阈值审计
   （不改 spec 文件），并报告阈值过滤后的保留比例。
+- 近重复 / group 审计（``BUG-013``）：``--group-audit``（或 spec 已配置
+  ``splits.group_by`` 时自动启用）按 group/session 统计近重复组与「跨 split 的 group」。
+  未配置 ``splits.group_by`` 时用文件名启发式，**只报告不失败**；配置了
+  ``splits.group_by`` 时 ratio 模式断言 0 跨 split（违反计 error），dir/list 模式仅报告。
 - ``--json``：把同一份结果输出为 JSON（stdout 只有 JSON）。
 
 严重问题（spec/标注扫描失败、未知类别、类别表为空、切分为空 train 等）会以退出码 1 结束；
@@ -28,6 +32,7 @@
     python tools/check_dataset.py --spec project/data/cls/dvx_dataset.yaml --split-preview
     python tools/check_dataset.py --spec project/data/seg/dvx_dataset.yaml --json
     python tools/check_dataset.py --spec project/data/det/dvx_dataset.yaml --pred-score-min 0.5
+    python tools/check_dataset.py --spec project/data/det/dvx_dataset.yaml --group-audit
 """
 
 from __future__ import annotations
@@ -44,6 +49,12 @@ _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
+from dvisionix.data.spec.grouping import (  # noqa: E402
+    compute_group_stats,
+    heuristic_filename_group,
+    resolve_group_keys,
+    suggest_filename_regex,
+)
 from dvisionix.data.spec.scan import SampleRef, scan_samples  # noqa: E402
 from dvisionix.data.spec.schema import DVXDatasetSpec, load_spec  # noqa: E402
 from dvisionix.data.spec.split import build_splits  # noqa: E402
@@ -94,6 +105,11 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="FLOAT",
         help="临时覆盖 parse.labelme.pred_score_min 做伪标签阈值审计（不改 spec 文件）",
     )
+    parser.add_argument(
+        "--group-audit",
+        action="store_true",
+        help="按 group/session 审计近重复泄漏（未配置 splits.group_by 时用文件名启发式）",
+    )
     return parser
 
 
@@ -115,7 +131,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _report_fatal(args, spec.spec_path, exc, spec=spec)
 
     try:
-        report = _build_report(spec, refs, split_preview=args.split_preview)
+        report = _build_report(
+            spec,
+            refs,
+            split_preview=args.split_preview,
+            group_audit=args.group_audit,
+        )
     except DVisionixError as exc:
         return _report_fatal(args, spec.spec_path, exc, spec=spec)
     if args.json:
@@ -159,7 +180,12 @@ def _report_fatal(
 # ---------------------------------------------------------------------------
 
 
-def _build_report(spec: DVXDatasetSpec, refs: list[SampleRef], split_preview: bool) -> dict:
+def _build_report(
+    spec: DVXDatasetSpec,
+    refs: list[SampleRef],
+    split_preview: bool,
+    group_audit: bool = False,
+) -> dict:
     """组装完整报告（可 JSON 序列化）。"""
     errors: list[str] = []
     warnings: list[str] = []
@@ -186,7 +212,15 @@ def _build_report(spec: DVXDatasetSpec, refs: list[SampleRef], split_preview: bo
             if train_count == 0:
                 errors.append("切分产生的 train 为空")
 
-    return {
+    # 近重复 / group 审计：显式开关，或 spec 已配置 group_by 时自动启用（BUG-013）
+    configured_group = spec.splits is not None and spec.splits.group_by is not None
+    audit_report = None
+    if group_audit or configured_group:
+        audit_report = _group_audit(spec, refs)
+        warnings.extend(audit_report["warnings"])
+        errors.extend(audit_report["errors"])
+
+    report = {
         "ok": not errors,
         "spec_path": spec.spec_path,
         "root": spec.root,
@@ -202,6 +236,9 @@ def _build_report(spec: DVXDatasetSpec, refs: list[SampleRef], split_preview: bo
         "errors": errors,
         "warnings": _dedupe(warnings),
     }
+    if audit_report is not None:
+        report["group_audit"] = audit_report
+    return report
 
 
 def _classes_report(spec: DVXDatasetSpec, refs: list[SampleRef]) -> dict:
@@ -350,6 +387,105 @@ def _pseudo_label_report(spec: DVXDatasetSpec, refs: list[SampleRef]) -> dict:
         "shapes_kept": shapes_kept,
         "kept_ratio": _round(shapes_kept / shapes_with_score if shapes_with_score else 1.0),
     }
+
+
+def _group_audit(spec: DVXDatasetSpec, refs: list[SampleRef]) -> dict:
+    """近重复 / group 审计（``BUG-013``，只读）。
+
+    分组来源：
+
+    - spec 配置了 ``splits.group_by``：用配置的 dir/filename/meta 规则；并且
+      ratio 模式下切分器已强制「同 group 不跨 split」，这里做断言（违反计 error）；
+      dir/list 模式归属由用户决定，跨 split 只报告不失败。
+    - 未配置：用文件名启发式（:func:`heuristic_filename_group`），**只报告不失败**，
+      并给出 ``group_by: filename`` / 正则建议。
+
+    报告字段：``source`` / ``mode`` / ``regex`` / ``total_groups`` / ``group_size`` /
+    ``splits``（各 split 的样本数与 group 数）/ ``cross_split_groups`` /
+    ``cross_split_samples`` / ``examples`` / ``suggested_regex`` / ``errors`` / ``warnings``。
+    """
+    config = spec.splits
+    configured = config is not None and config.group_by is not None
+    report: dict[str, Any] = {
+        "source": "configured" if configured else "heuristic",
+        "mode": None,
+        "regex": None,
+        "total_samples": len(refs),
+        "total_groups": 0,
+        "group_size": {},
+        "splits": {},
+        "cross_split_groups": 0,
+        "cross_split_samples": 0,
+        "examples": [],
+        "suggested_regex": suggest_filename_regex([ref.rel_path for ref in refs]),
+        "errors": [],
+        "warnings": [],
+    }
+    if not refs:
+        report["warnings"].append("没有样本，跳过近重复 / group 审计")
+        return report
+
+    if configured:
+        report["mode"] = config.group_by
+        report["regex"] = config.group_regex
+        try:
+            keys = resolve_group_keys(refs, config, spec)
+        except SplitError as exc:
+            report["errors"].append(f"group 审计失败: {exc}")
+            return report
+    else:
+        report["mode"] = "filename（启发式，spec 未配置 splits.group_by）"
+        keys = {index: heuristic_filename_group(ref.rel_path) for index, ref in enumerate(refs)}
+
+    result = None
+    if config is not None:
+        try:
+            result = build_splits(refs, config, spec)
+        except SplitError as exc:
+            report["warnings"].append(f"切分构建失败，跳过跨 split 统计: {exc}")
+
+    if result is not None:
+        result_stats = result.stats if isinstance(result.stats, Mapping) else {}
+        group_stats = result_stats.get("groups")
+        if not isinstance(group_stats, Mapping):
+            group_stats = compute_group_stats(refs, result.splits, keys, list(result.splits))
+        report["total_groups"] = int(group_stats.get("total_groups", 0))
+        report["group_size"] = dict(group_stats.get("group_size") or {})
+        report["splits"] = dict(group_stats.get("splits") or {})
+        report["cross_split_groups"] = int(group_stats.get("cross_split", 0))
+        report["cross_split_samples"] = int(group_stats.get("cross_split_samples", 0))
+        report["examples"] = list(group_stats.get("examples") or [])
+    else:
+        size_values: dict[str, int] = {}
+        for key in keys.values():
+            size_values[key] = size_values.get(key, 0) + 1
+        report["total_groups"] = len(size_values)
+        distribution = _distribution(size_values.values(), as_int=True)
+        report["group_size"] = {
+            name: distribution[name] for name in ("min", "median", "mean", "max")
+        }
+
+    cross_groups = report["cross_split_groups"]
+    if cross_groups:
+        message = (
+            f"近重复分组下有 {cross_groups} 个 group 跨 split"
+            f"（涉及 {report['cross_split_samples']} 个样本）；"
+            f"示例 group={[item['group'] for item in report['examples'][:3]]}"
+        )
+        if configured and config is not None and config.mode == "ratio":
+            report["errors"].append(
+                f"{message}（splits.group_by={config.group_by!r} 断言 0 跨 split 失败）"
+            )
+        elif configured:
+            report["warnings"].append(
+                f"{message}（mode={config.mode!r}，dir/list 归属由用户决定，仅报告）"
+            )
+        else:
+            report["warnings"].append(
+                f"{message}；若确认同源，建议配置 splits.group_by: filename"
+                f"（可选 group_regex: {report['suggested_regex']}）强制同组不跨 split"
+            )
+    return report
 
 
 def _detection_quality(refs: list[SampleRef]) -> dict:
@@ -521,6 +657,7 @@ def _split_report(spec: DVXDatasetSpec, refs: list[SampleRef]) -> dict:
         "stratify": spec.splits.stratify,
         "total": len(refs),
         "splits": splits,
+        "groups": stats.get("groups"),
         "warnings": [str(item) for item in (stats.get("warnings") or [])],
         "error": None,
     }
@@ -561,6 +698,8 @@ def _print_report(report: dict) -> None:
     _print_quality(report["quality"], report["data_type"])
     if report["split_preview"] is not None:
         _print_split_preview(report["split_preview"])
+    if report.get("group_audit") is not None:
+        _print_group_audit(report["group_audit"])
 
     warnings = report["warnings"]
     if warnings:
@@ -665,6 +804,24 @@ def _print_split_preview(split: dict) -> None:
         if info["per_class"]:
             per_class = ", ".join(f"{key}={value}" for key, value in info["per_class"].items())
             print(f"    每类分布: {per_class}")
+    groups = split.get("groups")
+    if isinstance(groups, Mapping):
+        detail = f"  模式: {groups.get('mode')}"
+        if groups.get("regex"):
+            detail += f"（group_regex={groups['regex']}）"
+        print("  group 切分: " + detail)
+        print(f"    group 数: {groups.get('total_groups')}")
+        per_split = groups.get("splits") or {}
+        if per_split:
+            counts = ", ".join(f"{name}={info.get('groups')}" for name, info in per_split.items())
+            print(f"    各 split group 数: {counts}")
+        cross = int(groups.get("cross_split", 0) or 0)
+        if cross:
+            print(
+                f"    跨 split 的 group: {cross}" f"（{groups.get('cross_split_samples')} 个样本）"
+            )
+        else:
+            print("    跨 split 的 group: 0（断言通过）")
     warnings = split["warnings"]
     if warnings:
         print(f"  切分警告（{len(warnings)}）:")
@@ -672,6 +829,52 @@ def _print_split_preview(split: dict) -> None:
             print(f"    - {item}")
     else:
         print("  切分警告: 无")
+
+
+def _print_group_audit(audit: dict) -> None:
+    """打印近重复 / group 审计段落（``BUG-013``）。"""
+    print("近重复 / group 审计:")
+    print(
+        f"  分组来源: {'spec.splits.group_by' if audit['source'] == 'configured' else '文件名启发式'}"
+    )
+    detail = f"  分组依据: {audit['mode']}"
+    if audit.get("regex"):
+        detail += f"（group_regex={audit['regex']}）"
+    print(detail)
+    print(f"  样本数: {audit['total_samples']}    group 数: {audit['total_groups']}")
+    size = audit.get("group_size") or {}
+    if size:
+        print(
+            "  group 大小: "
+            f"min={size.get('min')} median={size.get('median')} "
+            f"mean={size.get('mean')} max={size.get('max')}"
+        )
+    per_split = audit.get("splits") or {}
+    if per_split:
+        counts = ", ".join(
+            f"{name}={info.get('samples')} 样本/{info.get('groups')} group"
+            for name, info in per_split.items()
+        )
+        print(f"  各 split: {counts}")
+        cross = int(audit.get("cross_split_groups", 0) or 0)
+        if cross:
+            print(
+                f"  跨 split 的 group: {cross}"
+                f"（涉及 {audit.get('cross_split_samples')} 个样本）"
+            )
+            examples = ", ".join(
+                f"{item['group']!r}->{item['splits']}" for item in audit.get("examples", [])[:3]
+            )
+            if examples:
+                print(f"    示例: {examples}")
+        else:
+            print("  跨 split 的 group: 0")
+    if audit["source"] != "configured":
+        print(f"  建议: splits.group_by: filename；可选 group_regex: {audit['suggested_regex']}")
+    for item in audit.get("warnings", []):
+        print(f"  审计警告: {item}")
+    for item in audit.get("errors", []):
+        print(f"  审计错误: {item}")
 
 
 # ---------------------------------------------------------------------------

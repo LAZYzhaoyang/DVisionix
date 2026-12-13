@@ -25,6 +25,7 @@
 from __future__ import annotations
 
 import os
+import re
 import warnings
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -44,6 +45,7 @@ __all__ = [
     "RATIO_SUM_TOLERANCE",
     "SEGMENTATION_BACKGROUND_CLASS",
     "SEG_MODES",
+    "SPLIT_GROUP_BY_MODES",
     "SPLIT_MODES",
     "SPLIT_NAMES",
     "DVXDatasetSpec",
@@ -72,6 +74,8 @@ CLASSIFICATION_TYPES = ("classification", "multi_task_classification")
 SPLIT_MODES = ("ratio", "list", "dir")
 #: 合法的 split 名字
 SPLIT_NAMES = ("train", "val", "test")
+#: ratio 模式下 group/session 感知切分的分组依据（``BUG-013``）
+SPLIT_GROUP_BY_MODES = ("dir", "filename", "meta")
 #: 分割任务模式（本期只实现 semantic）
 SEG_MODES = ("semantic", "query")
 #: labelme 内嵌图像数据的处理方式
@@ -100,7 +104,16 @@ _SPEC_KEYS = {
     "ignore_index",
 }
 _TASK_KEYS = {"name", "path", "classes"}
-_SPLIT_KEYS = {"mode", "ratio", "seed", "stratify", "list_file", "dir_map"}
+_SPLIT_KEYS = {
+    "mode",
+    "ratio",
+    "seed",
+    "stratify",
+    "list_file",
+    "dir_map",
+    "group_by",
+    "group_regex",
+}
 _PARSE_KEYS = {"recursive", "image_ext", "labelme"}
 _LABELME_KEYS = {
     "ignore_labels",
@@ -142,6 +155,10 @@ class SplitConfig:
         stratify: ``class`` / ``none`` / ``None``；``None`` 表示不启用分层。
         list_file: mode=list 时必填，JSON/YAML 相对路径清单。
         dir_map: mode=dir 时必填，``{split: 相对目录}``。
+        group_by: group/session 感知切分的分组依据（``BUG-013``）；``None``（默认）
+            表示不分组（保持旧行为），可选 ``dir`` / ``filename`` / ``meta``。
+        group_regex: 分组键提取规则；``filename``/``dir`` 模式是正则（取首个捕获组，
+            无捕获组取整段匹配），``meta`` 模式是 ``SampleRef.meta`` 的字段名。
     """
 
     mode: str = "ratio"
@@ -150,6 +167,8 @@ class SplitConfig:
     stratify: str | None = None
     list_file: str | None = None
     dir_map: dict[str, str] | None = None
+    group_by: str | None = None
+    group_regex: str | None = None
 
 
 @dataclass
@@ -551,12 +570,56 @@ class DVXDatasetSpec:
                 f"非法的 splits.stratify: {config.stratify!r}",
                 hint="可选值: class / none（不写则由 data_type 决定默认值）",
             )
+        self._validate_grouping(config)
         if config.mode == "ratio":
             self._validate_ratio(config.ratio)
         elif config.mode == "list":
             _ensure_non_empty_str(config.list_file, "splits.list_file")
         else:  # dir
             self._validate_dir_map(config.dir_map)
+
+    @staticmethod
+    def _validate_grouping(config: "SplitConfig") -> None:
+        """校验 ``group_by`` / ``group_regex``（BUG-013）。
+
+        - ``group_by`` 只能是 None / dir / filename / meta；
+        - ``group_regex`` 只允许与 ``group_by`` 一起出现：``meta`` 模式下它是
+          ``SampleRef.meta`` 的字段名，dir/filename 模式下必须是能编译的正则；
+        - 不带 ``group_by`` 却写 ``group_regex`` 视为配置错误（避免"配了没生效"）。
+        """
+        group_by = config.group_by
+        group_regex = config.group_regex
+        if group_by is not None and group_by not in SPLIT_GROUP_BY_MODES:
+            raise DatasetSpecError(
+                f"非法的 splits.group_by: {group_by!r}",
+                hint=f"可选值: None（默认，不分组）或 {list(SPLIT_GROUP_BY_MODES)}",
+            )
+        if group_regex is None:
+            if group_by == "meta":
+                raise DatasetSpecError(
+                    "splits.group_by=meta 时必须同时配置 splits.group_regex（meta 字段名）",
+                    hint="例如 group_regex: session_id；扫描器需要把该键写进 SampleRef.meta",
+                )
+            return
+        if not isinstance(group_regex, str) or not group_regex.strip():
+            raise DatasetSpecError(
+                f"splits.group_regex 必须是非空字符串（当前为 {group_regex!r}）",
+                hint="filename/dir 模式写正则（取首个捕获组），meta 模式写 meta 字段名",
+            )
+        if group_by is None:
+            raise DatasetSpecError(
+                "配置了 splits.group_regex 但没有 splits.group_by",
+                hint="请同时配置 group_by: dir / filename / meta，或删除 group_regex",
+            )
+        if group_by == "meta":
+            return
+        try:
+            re.compile(group_regex)
+        except re.error as exc:
+            raise DatasetSpecError(
+                f"splits.group_regex 不是合法正则: {group_regex!r}（{exc}）",
+                hint="例如 filename 模式可用 ^(\\d{4}-\\d{2}-\\d{2}_\\d{2}-\\d{2})",
+            ) from exc
 
     @staticmethod
     def _validate_ratio(ratio: Any) -> None:
@@ -739,6 +802,8 @@ def _parse_splits(raw: Any, data_type: str, spec_path: str) -> SplitConfig | Non
         stratify=stratify,
         list_file=list_file,
         dir_map=dir_map,
+        group_by=mapping.get("group_by"),
+        group_regex=mapping.get("group_regex"),
     )
 
 
