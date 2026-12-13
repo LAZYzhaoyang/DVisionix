@@ -296,12 +296,35 @@ def parse_devices(value):
     return [int(x) for x in str(value).split(",") if x.strip() != ""]
 
 
+def _is_rank0_process() -> bool:
+    """当前进程是否负责写全局唯一产物（非 DDP 或 DDP rank0）。
+
+    ``training.export_best_onnx`` 只允许 rank0 导出：DDP 下所有 rank 并发写同一
+    ``best.onnx`` / sidecar 会截断或损坏文件（BUG-010 / ``DR-ART-07``）。
+    未初始化 ``torch.distributed``（单进程/非 DDP）时照旧返回 True。
+    """
+    try:
+        import torch.distributed as dist
+    except ImportError:  # pragma: no cover - torch 为本项目硬依赖
+        return True
+    if not (dist.is_available() and dist.is_initialized()):
+        return True
+    return dist.get_rank() == 0
+
+
 def export_best_onnx(cfg, work_dir: str, logger=None):
     """把最优 checkpoint（work_dir/checkpoints/best.pt）导出为 ONNX（best-effort）。
 
     仅当 ``training.export_best_onnx`` 为 true 时调用；模型不可 trace 时告警降级，
     不影响训练主流程。
+
+    DDP 下**只有 rank0** 执行导出（BUG-010 / ``DR-ART-07``）：其它 rank 记录 info
+    后返回 None，避免多进程并发写同一 ONNX/sidecar。
     """
+    if not _is_rank0_process():
+        if logger:
+            logger.info("export_best_onnx: 非 rank0 进程跳过导出（best.onnx 仅由 rank0 写盘）")
+        return None
     best_pt = os.path.join(work_dir, "checkpoints", "best.pt")
     if not os.path.exists(best_pt):
         if logger:
