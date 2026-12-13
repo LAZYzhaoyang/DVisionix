@@ -5,6 +5,7 @@
 
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 
 from ....registry import HEADS, NECKS
 from ...base import BaseModel
@@ -18,7 +19,11 @@ class Mask2FormerHead(BaseModel):
 
     与 MaskFormerHead 的区别：
     - 解码器交叉注意力受**上一轮预测掩码**约束（mask attention），逐层细化掩码；
-    - 每层都预测类别与掩码（iterative refinement），输出取最后一层。
+    - 每层都预测类别与掩码（iterative refinement），输出取最后一层；
+    - **全部多尺度层都参与前向**：PixelDecoder 的每层输出既拼进交叉注意力的
+      memory，也各自预测掩码后上采样到最细分辨率融合（`BUG-024`）。只取最细层
+      会让其余层成为无梯度的死参数，DDP 默认 `find_unused_parameters=False` 时
+      第二个迭代报 unused parameters 中断。
 
     输出契约与 MaskFormerHead full 模式一致（pred_logits / pred_masks / semantic_logits），
     可复用 MaskFormerLoss（支持真实实例 GT）与 maskformer_decode / panoptic_decode。
@@ -68,9 +73,18 @@ class Mask2FormerHead(BaseModel):
         if not isinstance(feats, (list, tuple)):
             feats = [feats]
         feats_ms = self.pixel_decoder(feats)  # 多尺度，最精细在前
+        if not isinstance(feats_ms, (list, tuple)) or len(feats_ms) == 0:
+            raise ValueError(
+                "Mask2FormerHead 的 pixel_decoder 必须返回非空的多尺度特征列表"
+                f"（最精细在前），实际得到 {type(feats_ms).__name__}"
+            )
         pixel_feat = feats_ms[0]
         b, d, h, w = pixel_feat.shape
-        memory = pixel_feat.flatten(2).permute(0, 2, 1)  # (B, HW, d)
+        level_hw = [tuple(level.shape[-2:]) for level in feats_ms]
+        # 多尺度 memory：全部层各自 flatten 后沿 token 维拼接。mask attention 的
+        # 逐 query 掩码按同样顺序逐层拼接（_build_attn_mask），因此每一层输出都
+        # 参与交叉注意力 —— 只取最细层会让其余层参数没有梯度（`BUG-024`）。
+        memory = torch.cat([level.flatten(2).permute(0, 2, 1) for level in feats_ms], dim=1)
 
         tgt = torch.zeros(b, self.num_queries, d, device=pixel_feat.device)
         query = self.query_embed.weight.unsqueeze(0).expand(b, -1, -1)
@@ -80,12 +94,12 @@ class Mask2FormerHead(BaseModel):
                 tgt,
                 query + self.level_query_embed.weight[layer_idx],
                 memory,
-                pixel_feat,
+                level_hw,
                 mask_logits,
             )
             class_logits = self.class_embed(tgt)  # (B, Q, C+1)
             mask_embeds = self.mask_embed(tgt)
-            mask_logits = torch.einsum("bqd,bdhw->bqhw", mask_embeds, pixel_feat)
+            mask_logits = self._predict_masks(mask_embeds, feats_ms)
 
         probs = torch.softmax(class_logits, dim=-1)[:, :, : self.num_classes]  # (B, Q, C)
         semantic = torch.einsum("bqc,bqhw->bchw", probs, mask_logits.sigmoid())
@@ -96,6 +110,31 @@ class Mask2FormerHead(BaseModel):
                 "semantic_logits": semantic,
             }
         return semantic
+
+    @staticmethod
+    def _predict_masks(mask_embeds, feats_ms):
+        """逐尺度 mask 预测并上采样到最细分辨率求均值。
+
+        Mask2Former 的 mask 由 query 的 mask embedding 与像素解码器各尺度特征做点积
+        得到；每个尺度都做一次预测（共享同一个 mask embedding），再双线性上采样到最
+        细尺度求均值。这样每个尺度的特征都直接参与 mask 损失，`pred_masks` 分辨率
+        仍保持最细尺度（与修复前的输出契约一致）。
+
+        Args:
+            mask_embeds: 解码器 query 的 mask embedding，(B, Q, d_model)。
+            feats_ms: PixelDecoder 的多尺度输出，最精细在前。
+
+        Returns:
+            最细分辨率上的 mask logits，(B, Q, H0, W0)。
+        """
+        finest_hw = tuple(feats_ms[0].shape[-2:])
+        total = None
+        for level in feats_ms:
+            logits = torch.einsum("bqd,bdhw->bqhw", mask_embeds, level)
+            if tuple(logits.shape[-2:]) != finest_hw:
+                logits = F.interpolate(logits, size=finest_hw, mode="bilinear", align_corners=False)
+            total = logits if total is None else total + logits
+        return total / len(feats_ms)
 
     def decode(self, preds, image_hw, score_threshold=0.3, mask_threshold=0.5, max_detections=100):
         """full 模式推理解码，委托 maskformer_decode（契约一致）。"""
@@ -127,22 +166,60 @@ class _MaskAttentionDecoderLayer(nn.Module):
         )
         self.dropout = nn.Dropout(dropout)
 
-    def forward(self, tgt, query, memory, pixel_feat, mask_logits):
-        """Mask2Former 解码层前向：tgt query 序列 -> 同形状输出。"""
+    def forward(self, tgt, query, memory, level_hw, mask_logits):
+        """Mask2Former 解码层前向：tgt query 序列 -> 同形状输出。
+
+        Args:
+            tgt: 上一层 query 特征，(B, Q, d_model)。
+            query: 位置/层 query embedding，(B, Q, d_model) 或 (Q, d_model)。
+            memory: 全部尺度特征 flatten 后拼接的序列，(B, ΣHW, d_model)。
+            level_hw: 各尺度特征分辨率列表（与 memory 的拼接顺序一致）。
+            mask_logits: 上一轮预测的掩码 logits，(B, Q, H0, W0)；首层为 None（无 mask 约束）。
+        """
         q = self.norm1(tgt + query)
         tgt = tgt + self.dropout(self.self_attn(q, q, q)[0])
 
         q2 = self.norm2(tgt + query)
+        attn_mask = None
         if mask_logits is not None:
-            mask = (mask_logits.sigmoid() > 0.5).flatten(2).float()  # (B, Q, HW)
-            attn_mask = torch.where(
-                mask > 0, torch.zeros_like(mask), torch.full_like(mask, float("-inf"))
-            )
-        else:
-            attn_mask = None
+            attn_mask = _build_attn_mask(mask_logits, level_hw)
         tgt = tgt + self.dropout(self.cross_attn(q2, memory, memory, attn_mask=attn_mask))
         tgt = tgt + self.dropout(self.ffn(self.norm3(tgt)))
         return tgt
+
+
+def _build_attn_mask(mask_logits, level_hw):
+    """把上一轮 mask 预测转成多尺度拼接的加性注意力掩码。
+
+    逐 query 的语义与 Mask2Former 一致：上一轮预测为前景（``sigmoid > 0.5``）的位置
+    可被该 query 关注；背景位置加 ``-inf`` 屏蔽。多尺度 memory 的每个尺度都用同一条
+    最细尺度掩码概率插值到该尺度分辨率后再判定前景。
+
+    Args:
+        mask_logits: 上一轮 mask logits，(B, Q, H0, W0)。
+        level_hw: memory 各尺度的分辨率列表（最精细在前）。
+
+    Returns:
+        加性注意力掩码，(B, Q, ΣHW)，前景位置 0、背景位置 ``-inf``。
+    """
+    probs = mask_logits.sigmoid()
+    rows = []
+    for level_size in level_hw:
+        if tuple(probs.shape[-2:]) != tuple(level_size):
+            level_probs = F.interpolate(
+                probs, size=tuple(level_size), mode="bilinear", align_corners=False
+            )
+        else:
+            level_probs = probs
+        keep = level_probs.flatten(2) > 0.5
+        rows.append(
+            torch.where(
+                keep,
+                torch.zeros_like(keep, dtype=probs.dtype),
+                torch.full_like(keep, float("-inf"), dtype=probs.dtype),
+            )
+        )
+    return torch.cat(rows, dim=-1)
 
 
 class _MaskedCrossAttention(nn.Module):
