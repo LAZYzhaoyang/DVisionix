@@ -1,56 +1,203 @@
 # DVisionix 文档索引
 
-> **当前版本 v2.0.1**（2026-11-20）。v2 系列带来：DVX 标准数据集层、训练任务/模型/数据
-> 三级契约、路由式多任务分类、统一推理链路（`PreprocessSpec` / `Results` / `Predictor` /
-> `tools/infer.py`）与可扩展导出体系（`BaseExporter` / `EXPORTERS` / `tools/export.py`）。
-> 2.0.1 清理了废弃的 `use_giou`，接通 `training.early_stopping.restore_best_weights`，
-> 并让 `training.export_best_onnx` 复用导出体系（额外落盘 `best.onnx.json`）。
->
-> ⚠️ **升级提示**：v2.0.0 含接口与行为变更（`ONNXExporter.export/verify` 返回类型、
-> 训练前契约校验拦截错配、`ClsHead` 开始接受 `labels` 等），升级前请先读
-> [CHANGELOG 2.0.0](../CHANGELOG.md) 与 [2.0.1](../CHANGELOG.md) 章节。
+> 状态: 草稿（P0 骨架；内容文档由 P2–P7 填充）
+> 受众: agent / 维护者 / 使用者
+> 更新触发: 新增、移动、删除文档；修改文档职责或更新触发条件时
+> 相关: [AGENTS.md](../AGENTS.md)、`docs/decisions/0001-docs-system.md`（待写）
 
-## 快速开始
-- [快速开始](quick_start.md) - 安装、Config 驱动训练、编程式训练、训练工程增强
-- [配置系统](config_system.md) - Config 加载、继承、CLI 覆盖、schema 校验与 v2 配置要点
-- [训练契约与自适应训练](training_contracts.md) - 任务/模型/数据三级校验、8 个内置任务契约、自定义能力声明、`strategy: auto` / `device` / AMP
+本页是**全项目文档地图**：每份文档的受众、内容、更新触发条件都在表中。目标：agent 不需要通读仓库就能找到「该改哪里、不能碰什么」；维护者知道「改代码时同步哪篇文档」；使用者只读 `guides/`。
 
-## 数据与任务
-- [DVX 标准数据集](dataset_spec.md) - 一个根目录 + 一份 dvx_dataset.yaml；字段、三种切分、DVXDataset、训练接线与四套真实数据
-- [路由式多任务分类](multi_task.md) - 共享骨干 + 每任务一个分类头、`multi_task_classification` 数据、配置/训练/DDP 与已知限制
-- [目标检测任务](detection.md) - 组件化检测器、decode 契约、损失权重与 mAP 评估
-- [语义分割任务](segmentation.md) - 分割数据格式、DVX 真实数据与端到端训练
-- [数据模块](data.md) - Sample 协议、BaseDataset、原子变换与裁剪契约、公开数据集工具箱、DVX 数据集
+## 0. 文档分层与真相优先级
 
-## 模块参考
-- [推理链路](inference.md) - 预处理规格、统一 Results、三任务 Predictor、CLI 与已知限制
-- [模型导出 (ONNX)](model_export.md) - BaseExporter/EXPORTERS/ExportResult 导出体系、`tools/export.py` CLI 与 ONNX Runtime 一致性校验（TensorRT 仅扩展点）
-- [骨干网络](backbones.md) - 12 种内置骨干（CNN/Transformer/timm）与预训练加载
-- [自定义 Layer 与 Model](custom_models.md) - layers 模块、注册表、配置驱动组装与模型能力声明
-- [指标 (Metrics)](metrics.md) - 原子指标、组合容器、预设与自定义
-- [日志系统](logging.md) - 结构化日志 / JSONL / TensorBoard（TrainingLogger）
+| 优先级 | 层 | 回答什么问题 | 与代码冲突时 |
+|---|---|---|---|
+| ① | 代码 + 测试 | 实际行为是什么 | 最高裁决 |
+| ② | `docs/contracts/` + `docs/domain/` | 必须遵守什么；违反 = bug | 视为 bug：开 `BUG-xxx`，修代码或经 ADR 修契约 |
+| ③ | `docs/architecture/` | 系统怎么组成、数据怎么流 | 以 ② 为准；architecture 描述结构与设计意图 |
+| ④ | `docs/decisions/` | 为什么这样定（只增不改） | 解释历史，不推翻当前契约 |
+| ⑤ | `docs/guides/` | 使用者怎么做 | 以 ② 为准修 guides |
+| ⑥ | `docs/todo/` | 现在缺什么、做到哪了 | 以代码实际状态更新 |
+| ⑦ | `docs/archive/` | 历史快照 | 只读，**永远不作为当前依据** |
 
-## 工程工具
-- `tools/train.py` - 配置驱动统一训练入口（分类/检测/分割/多任务/自监督，支持 DVX 数据集、resume / DDP / work_dir / ONNX 导出）
-- `tools/infer.py` - 配置驱动推理入口（分类/检测/分割，输出 JSON 与可视化）
-- `tools/export.py` - 配置驱动导出入口（ONNX + `<output>.json` sidecar + 一致性校验；TensorRT 仅扩展点）
-- `tools/hparam_search.py` - 超参搜索（参数网格/随机采样，逐 trial 独立进程）
-- `tools/benchmark.py` - 性能基准（EMA / PQ / mAP / matcher / assigner / 数据加载 / 导入开销）
+## 1. 阅读路径
 
-## 架构与约束
-- [架构与分层规则](architecture.md) - R1-R3、layers.yaml、check_layering 用法、检查范围与例外登记流程
+- **Agent（改代码前）**：根 [AGENTS.md](../AGENTS.md) → 本索引 → `contracts/00-conventions.md` → `domain/README.md` → `todo/status.md` → 按第 3 节「改代码同步矩阵」读对应文档。
+- **新维护者**：`architecture/00-overview.md` → `01-module-map.md` → `02-data-flow.md` → `03-training-runtime.md` → `04-quality-gates.md` → 本索引。
+- **使用者**：`guides/01-installation.md` → `guides/02-quickstart.md` → 按任务读 `guides/04-datasets.md` / `05-training.md` / `08-10` / `12-inference.md` / `13-export-deployment.md`。
+- **查历史原因**：`decisions/README.md` 的 ADR 索引。
 
-## 历史归档
-> 以下为历史记录，**非当前使用文档**；其配置项与测试数字反映归档时的状态。
+## 2. 文档地图
 
-- [历史归档说明](history/README.md) - 目录用途、归档内容与使用方式
-- [v1.1 变更与迁移指南](history/v1.1_changes.md) - 20 项缺陷修复、行为变更、新配置项、API 变化
-- [v1.1 稳定性与工程优化计划](history/v1.1_plan.md) - 已完成的 v1.1 / v1.1.1 执行计划与验收记录
-- [v2 实现契约（P0–P5）](history/design/) - v2 各阶段的接口实现契约
+> 状态：`生效` = 内容已就绪；`草稿` = P0 骨架；`待写(Px)` = 计划在 Px 阶段产出；`保留` = 不参与本次重构；`只读` = 归档不再修改。
 
-## 说明
-- 项目规划与开发约束见 [CodePlan](../CodePlan.md)；当前使用文档以本目录为准。
-- 变更历史见 [CHANGELOG](../CHANGELOG.md)。
-- 运行任何脚本前请先激活 conda 环境 `dvisionix`（Windows 上尤其重要：
-  未激活时 `Library\bin` 不在 `PATH`，子进程 `import torch` 会报 `DLL load failed`）。
-- 测试：`pytest tests/`；只要快速反馈时用 `pytest tests -m "not slow"`。
+### 2.1 根级
+
+| 文档 | 受众 | 内容 | 更新触发 | 状态 |
+|---|---|---|---|---|
+| `AGENTS.md` | agent | agent 入口：环境/命令/目录/硬约束/停手条件/PR 清单 | 命令、目录结构、硬约束变化时 | 草稿 |
+| `README.md` | user | 人类门面：定位/能力/安装/三条命令/文档入口 | 能力清单、安装方式、版本变化时 | 待写(P3) |
+| `CHANGELOG.md` | all | 按版本的时间线变更记录 | 每次发布；影响用户行为的 PR | 保留 |
+| `CodePlan.md` | — | 已解散：内容拆分到 docs/，原文归档 `docs/archive/legacy-codeplan.md` | —（不再更新） | 归档(P4) |
+
+### 2.2 `docs/architecture/` — 架构（系统边界 / 模块 / 数据流 / 运行时 / 门禁）
+
+| 文档 | 受众 | 内容 | 更新触发 | 状态 |
+|---|---|---|---|---|
+| `00-overview.md` | maintainer/agent | 定位、目标、非目标、系统边界、运行形态、关键依赖、术语表、读者路径 | 项目目标、边界、依赖变化时 | 待写(P2) |
+| `01-module-map.md` | maintainer/agent | 分层图、模块职责、注册表全景、组件清单、依赖方向、扩展点 | 模块增删、分层或注册表变化时 | 待写(P2) |
+| `02-data-flow.md` | maintainer/agent | 端到端链路（mermaid）：config→构建→训练→评估→ckpt→推理→导出；4 任务路径与产物 | 链路或产物变化时 | 待写(P2) |
+| `03-training-runtime.md` | maintainer/agent | Trainer 生命周期、回调顺序、DDP/AMP/累积/resume/workdir | 训练运行时行为变化时 | 待写(P2) |
+| `04-quality-gates.md` | maintainer/agent | 测试分层与 markers、CI、分层检查器、打包发布、基线数字策略 | 门禁 / CI / 发布流程变化时 | 待写(P2) |
+| `layers.yaml` | 机器 | R1-R3 机器清单（`tools/check_layering.py` 消费） | 分层规则或例外变化时 | 保留 |
+
+### 2.3 `docs/contracts/` — API 契约（每模块的公开 API 与模块级规则）
+
+| 文档 | 受众 | 内容 | 更新触发 | 状态 |
+|---|---|---|---|---|
+| `README.md` | maintainer/agent | 契约体系、`C-xxx` ID、稳定性等级、修改流程、inventory 说明 | 契约规范变化时 | 待写(P2) |
+| `00-conventions.md` | agent | 命名、类型/形状、异常族、返回与副作用、设备/dtype、可选依赖降级、API 稳定性标签 | 全局约定变化时 | 草稿(P2 填充) |
+| `01-config.md` | agent | `Config` API、YAML 继承、CLI 覆盖、schema、默认值、配置哈希 | 配置 API / 键变化时 | 待写(P2) |
+| `02-registry.md` | agent | `Registry` / `build_from_cfg`、注册名规则、别名、错误行为 | 注册机制变化时 | 待写(P2) |
+| `03-data.md` | agent | `Sample`/`BaseDataset`/transforms/DVX schema/parsers/split/collate/presets | 数据 API 或 DVX schema 变化时 | 待写(P2) |
+| `04-models.md` | agent | `BaseModel`、`task_type`/`supported_tasks`/`input_style`/`needs_batch`、`decode`、backbone `out_channels`、head 参数、loss、检测器装配 | 模型 API / 契约变化时 | 待写(P2) |
+| `05-training.md` | agent | `BaseTask`/`Trainer`/`Callback`/checkpoint/optim/workdir/contract | 训练 API 变化时 | 待写(P2) |
+| `06-metrics.md` | agent | `BaseMetric`/`MetricCollection`/presets/命名/`per_class`/`ignore_index` | 指标 API 变化时 | 待写(P2) |
+| `07-inference.md` | agent | `PreprocessSpec`/`Pipeline`/`Results`/`Predictor`/CLI | 推理 API 变化时 | 待写(P2) |
+| `08-export.md` | agent | `BaseExporter`/`EXPORTERS`/`ExportResult`/`VerifyReport`/metadata/sidecar | 导出 API 变化时 | 待写(P2) |
+| `09-tools-cli.md` | agent | 8 个 CLI 的参数、退出码、产物、错误契约 | CLI 变化时 | 待写(P2) |
+| `_inventory.md` | agent | **自动生成**：注册表键、公开导出、CLI、异常、配置键（`check_docs.py --update-inventory`） | 代码变化时重新生成 | 待写(P6) |
+
+### 2.4 `docs/domain/` — 领域规则与隐性契约（`DR-xxx`）
+
+| 文档 | 受众 | 内容 | 更新触发 | 状态 |
+|---|---|---|---|---|
+| `README.md` | agent | DR 规则体系、编号、新增流程、代码引用格式 | 规则体系变化时 | 草稿 |
+| `coordinates-and-masks.md` | agent | box 格式分层约定、归一化 cxcywh、ltrb、mask dtype/背景/ignore、RGB vs BGR、几何同步 | 坐标/掩码语义变化时 | 待写(P2) |
+| `data-semantics.md` | agent | classes 顺序 = label id、`data_type` 语义、切分不变量与泄漏警告、`ignore_labels`、伪标签政策 | 数据语义变化时 | 待写(P2) |
+| `training-semantics.md` | agent | rank0 职责、`val_`/`train_` 前缀、monitor 键、早停/EMA/累积语义、seed/rank、workdir、ckpt schema | 训练语义变化时 | 待写(P2) |
+| `config-semantics.md` | agent | 加载优先级、未知键策略、别名、环境变量、配置哈希稳定性 | 配置语义变化时 | 待写(P2) |
+| `model-dev-rules.md` | agent | R1-R7、`decode` R4、`input_style`、`needs_batch`、`out_channels`、注册命名、toy 隔离 | 模型开发规则变化时 | 待写(P2) |
+| `artifact-contract.md` | agent | `history.csv` / `best_metrics.csv` / JSONL / TensorBoard tags / `ema_last.pt` / `best.onnx.json` / rank0 归属 | 产物格式变化时 | 待写(P2) |
+| `testing-rules.md` | agent | markers、fixtures、禁网络、GPU guard、E2E 门禁、seed、断言要求 | 测试规范变化时 | 待写(P2) |
+
+### 2.5 `docs/decisions/` — 决策记录（ADR，只增不改）
+
+| 文档 | 受众 | 内容 | 更新触发 | 状态 |
+|---|---|---|---|---|
+| `README.md` | maintainer | ADR 流程、模板、状态、索引；「什么才算决策」判定标准 | 流程变化时 | 草稿 |
+| `0001-docs-system.md` | maintainer | 文档分层、真相优先级、索引与稳定 ID 体系 | 决策记录 | 待写(P2) |
+| `0002-config-driven-registry.md` | maintainer | 配置驱动 + 注册表 + 惰性导入 | 决策记录 | 待写(P2) |
+| `0003-layering-rules-and-ast-gate.md` | maintainer | R1-R7 与 AST 分层检查器 | 决策记录 | 待写(P2) |
+| `0004-dvx-dataset-standard.md` | maintainer | DVX 标准数据集与非破坏切分 | 决策记录 | 待写(P2) |
+| `0005-task-trainer-and-contracts.md` | maintainer | Task/Trainer 解耦 + 三级契约 | 决策记录 | 待写(P2) |
+| `0006-routed-multi-task.md` | maintainer | 路由式多任务分类 | 决策记录 | 待写(P2) |
+| `0007-inference-protocol.md` | maintainer | 推理 `PreprocessSpec`/`Results` 协议 | 决策记录 | 待写(P2) |
+| `0008-export-system-and-return-types.md` | maintainer | 导出体系与 v2.0.0 返回类型变更 | 决策记录 | 待写(P2) |
+| `0009-v1.1-semantics-fixes.md` | maintainer | decode 索引/损失归一化/margin 生效及其历史可比性 | 决策记录 | 待写(P2) |
+| `0010-version-packaging-release.md` | maintainer | 版本单一来源、打包与发布门禁 | 决策记录 | 待写(P2) |
+| `0011-test-baseline-and-truth.md` | maintainer | 测试基线以 CI/生成物为准、文档真相优先级、归档策略 | 决策记录 | 待写(P2) |
+
+### 2.6 `docs/guides/` — 用户使用文档
+
+| 文档 | 受众 | 内容 | 更新触发 | 状态 |
+|---|---|---|---|---|
+| `01-installation.md` | user | 环境、安装、extras、平台注意事项 | 安装方式/依赖变化时 | 待写(P3) |
+| `02-quickstart.md` | user | 5 分钟：训练/推理/导出/编程式 API | 入口命令/API 变化时 | 待写(P3) |
+| `03-configuration.md` | user | YAML、继承、CLI 覆盖、schema、工作目录、resume | 配置系统变化时 | 待写(P3) |
+| `04-datasets.md` | user | DVX 概念、init/check 工具、切分、四套真实数据、自定义数据 | DVX/数据工具变化时 | 待写(P3) |
+| `05-training.md` | user | train.py 全参数、任务、DDP、AMP、EMA、早停、resume、产物 | 训练入口/行为变化时 | 待写(P3) |
+| `06-custom-components.md` | user | 自定义 layer/backbone/head/loss/metric/callback/transform/dataset | 扩展点变化时 | 待写(P3) |
+| `07-custom-tasks.md` | user | `BaseTask` 实现、配置接线、能力声明、契约校验 | Task 契约变化时 | 待写(P3) |
+| `08-task-detection.md` | user | 检测：组件、decode、损失权重、mAP | 检测链路变化时 | 待写(P3) |
+| `09-task-segmentation.md` | user | 分割：数据、训练、评估 | 分割链路变化时 | 待写(P3) |
+| `10-task-classification-multitask.md` | user | 分类 + margin 头 + 多任务 + SimCLR/线性评估 | 对应任务变化时 | 待写(P3) |
+| `11-model-zoo.md` | user | 骨干/颈部/头/检测器清单、选型建议、lite 标注 | 组件增删时 | 待写(P3) |
+| `12-inference.md` | user | Preprocess/Results/Predictor/CLI/已知限制 | 推理链路变化时 | 待写(P3) |
+| `13-export-deployment.md` | user | 导出体系、CLI、ONNX 校验、部署现状与缺口 | 导出/部署变化时 | 待写(P3) |
+| `14-metrics-and-logging.md` | user | 指标/组合/预设 + 日志/JSONL/TensorBoard/history | 指标或日志变化时 | 待写(P3) |
+| `15-troubleshooting.md` | user | 常见错误表、FAQ、口径陷阱（整合各文档「已知限制」） | 新问题沉淀时 | 待写(P3) |
+
+### 2.7 `docs/todo/` — 待办（每个 PR 必更；发布时更新 status/roadmap）
+
+| 文档 | 受众 | 内容 | 更新触发 | 状态 |
+|---|---|---|---|---|
+| `README.md` | agent/maintainer | 图例、ID、状态流转、同步规则、汇总统计 | 流程变化时 | 待写(P2) |
+| `bugs.md` | agent/maintainer | `BUG-xxx`：当前缺陷（P0/P1，含证据/触发/状态/目标版本） | 每个修复 PR；发现新缺陷时 | 待写(P2) |
+| `tech-debt.md` | maintainer | `TD-xxx`：P2/P3、死代码、未验证组件、性能、文档债 | 每次重构/清理时 | 待写(P2) |
+| `unimplemented.md` | user/maintainer | `LIM-xxx`：明确未实现/已知限制（现状/绕过/计划） | 能力或限制变化时 | 待写(P2) |
+| `roadmap.md` | maintainer | `RM-…`：v2.0.2 / v2.1 / v2.2 / v3（目标/范围/验收/优先级） | 每次发布或计划调整时 | 待写(P2) |
+| `status.md` | agent/maintainer | 版本、环境事实、基线数字来源与复现命令、门禁状态、已知阻塞（**全项目唯一「现状数字」来源**） | 每次发布；修复批次合并后；环境/门禁变化时 | 草稿 |
+
+### 2.8 `docs/archive/` — 归档（只读）
+
+| 文档 | 受众 | 内容 | 更新触发 | 状态 |
+|---|---|---|---|---|
+| `README.md` | maintainer | 归档规则 + 旧路径→新路径迁移表 | 新增归档批次时 | 草稿 |
+| `legacy-codeplan.md` | maintainer | 旧 CodePlan 原文快照 | 永不更新 | 待写(P4) |
+| `v1.1-changes.md` | maintainer | v1.1 迁移指南（原 `docs/history/v1.1_changes.md`） | 永不更新 | 待写(P4) |
+| `v1.1-plan.md` | maintainer | v1.1/v1.1.1 执行计划与验收（原 `docs/history/v1.1_plan.md`） | 永不更新 | 待写(P4) |
+| `v2-contracts/`（5 份） | maintainer | v2 P0–P5 实现契约（原 `docs/history/design/`） | 永不更新 | 待写(P4) |
+
+### 2.9 `docs/_templates/` — 文档模板（模板本身随流程变化维护）
+
+| 文件 | 用途 |
+|---|---|
+| `README.md` | 元信息头规范、写作要求、评审清单 |
+| `architecture.md` | 架构文档模板 |
+| `contract.md` | 契约文档模板（含 `C-xxx` 条目格式） |
+| `domain-rules.md` | 领域规则模板（含 `DR-xxx` 条目格式） |
+| `adr.md` | 决策记录模板 |
+| `guide.md` | 用户指南模板 |
+| `local-agents.md` | 目录局部导航（`AGENTS.md`）模板 |
+
+## 3. 维护规则
+
+### 3.1 改代码时的文档同步矩阵（**硬性**）
+
+| 改动类型 | 必须同步 |
+|---|---|
+| public API / 类签名 / 返回类型 | `contracts/*.md`（对应 `C-xxx`）+ `guides/*`（若用户可见）+ `CHANGELOG` |
+| 配置键 / schema / 默认值 | `contracts/01-config.md` + `domain/config-semantics.md` + `guides/03-configuration.md` + `CHANGELOG` |
+| 注册组件增删 / 改名 | `architecture/01-module-map.md` + `contracts/_inventory.md`（重生成）+ `guides/11-model-zoo.md` + `todo` |
+| 行为 / 指标 / loss / 标签语义 | 一条 ADR + `CHANGELOG` + `contracts/*` + `domain/*` + `todo/bugs.md`（若为修复） |
+| CLI 参数 / 退出码 / 产物 | `contracts/09-tools-cli.md` + `domain/artifact-contract.md` + `guides/*` + `CHANGELOG` |
+| 目录结构 / 分层 / 门禁 | `architecture/01|04` + `AGENTS.md` + `architecture/layers.yaml` + 根 `README.md` |
+| 修复缺陷 | `todo/bugs.md` 状态；若行为变化追加 ADR/CHANGELOG |
+| 发布 | `todo/status.md` + `todo/roadmap.md` + `CHANGELOG` + `README.md` 版本说明 |
+
+### 3.2 新增 / 移动 / 删除文档
+
+1. 新建文件必须套用 `_templates/` 对应模板（含元信息头四行）。
+2. 必须在本页第 2 节登记（受众 / 内容 / 更新触发 / 状态）。
+3. 引用统一用稳定 ID（`C-xxx` / `DR-xxx` / `ADR-xxxx` / `BUG-xxx` / `TD-xxx` / `LIM-xxx` / `RM-…`）；不得引用「第 X 章」。
+4. 删除文档前必须确认内容已被合并或归档，并在 `docs/archive/README.md` 登记。
+5. 移动文档必须同步更新所有引用（`tools/check_docs.py` 会检查）。
+
+### 3.3 冲突与数字规则
+
+- 代码/测试与文档冲突：以代码为准开 `BUG-xxx`，修文档或经 ADR 修代码；不得两边各说一套。
+- **数字类声明**（版本、测试数、覆盖率、文件数、组件数、性能值）只允许出现在 `todo/status.md`；其它文档只引用不复制。
+- 历史文档（`docs/archive/`）不修改正文；需要更正就新增当前文档并登记迁移信息。
+
+### 3.4 归档规则
+
+- 历史快照一律放 `docs/archive/`，文件名带版本/主题；`docs/archive/README.md` 维护迁移表。
+- 当前文档不得把 archive 作为权威依据；引用时标注「历史快照」。
+
+## 4. 文档模板
+
+见 `docs/_templates/`；模板使用要求见 `_templates/README.md`。
+
+## 5. 校验
+
+- 交付命令：`python tools/check_docs.py`（P6 交付）：检查相对链接与路径存在、索引完整性、元信息头四行、稳定 ID 唯一性与引用锚点、archive 隔离、`status.md` 版本与 `dvisionix/__init__.py` 一致、`AGENTS.md` 行数上限。
+- CI：P6 接入 quality job；未接入前由 PR 清单人工保证。
+- 本页自身也在索引中（`docs/README.md`）。
+
+## 6. 迁移状态
+
+- 旧文档 → 新文档的逐篇映射见 `docs/archive/README.md` 的「迁移表」。
+- 原 `docs/history/` 内容将在 P4 移入 `docs/archive/` 并加统一 banner。
+- 原根级 `CodePlan.md` 内容在 P2 拆分后删除根文件，原文归档 `docs/archive/legacy-codeplan.md`。
+- `docs/_plan/` 是 P1 事实抽取的临时工作区（P7 删除）；其可自动生成部分在 P6 固化为 `docs/contracts/_inventory.md`，规则部分沉淀到 `docs/domain/`。
+- `docs/_templates/` 是文档模板（属于文档体系的一部分，见 2.9）。

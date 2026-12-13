@@ -1,0 +1,103 @@
+# DVisionix — Agent 入口
+
+> 本文件是 agent 进入本仓库的**唯一入口**；人类请从 [README.md](README.md) 开始。
+> 项目版本：v2.0.1（唯一来源 `dvisionix/__init__.py`）；文档地图：[docs/README.md](docs/README.md)；当前状态与已知缺陷：[docs/todo/status.md](docs/todo/status.md)。
+> 本文件只放「每次进入仓库必须知道的事」，细节一律在 `docs/` 中，不在此重复。
+
+## 1. 一分钟认识项目
+
+- DVisionix 是**配置驱动 + 注册表插件化**的 PyTorch 视觉算法工具箱：分类 / 目标检测 / 语义分割 / 路由式多任务分类 / SimCLR / 线性评估；组件覆盖骨干-颈部-头-检测器-损失-指标-任务-回调。
+- 代码分层（依赖自上而下）：`config`+`registry` → `data` → `models` → `training` → `metrics` / `inference` / `export`；入口脚本在 `tools/`。
+- 真实使用场景：汽车外观工业检测（`/data/lzy/DVisionix/project/data` 下 4 套数据，**仓库外、只读**）。
+- 当前健康度：单卡训练链路可用；多卡与部分真实数据链路存在已知 P0/P1 缺陷（`docs/todo/bugs.md`，待 P2 建立），改动前先查 `docs/todo/`。
+
+## 2. 环境与常用命令
+
+> ⚠️ 本机默认 shell 的 `python` 可能不是项目环境（无 torch）。所有命令必须在项目 conda 环境内执行。
+
+```bash
+conda activate dvisionix       # 或：export PATH=/data/lzy/Env/condaEnvs/dvisionix/bin:$PATH
+python -V                      # 期望 3.10+；本机项目环境为 3.11.17 / torch 2.14.1+cu130
+pip install -e .[dev,full]     # 首次安装
+```
+
+| 目的 | 命令 |
+|---|---|
+| 冒烟训练（合成数据） | `python tools/train.py --config configs/classification/demo_synthetic.yaml --work-dir /tmp/dvx_smoke --force` |
+| 真实数据训练（DVX） | `python tools/train.py --config configs/examples/dvx_detection.yaml --cfg-options data.spec=/abs/path/dvx_dataset.yaml --work-dir /tmp/dvx_det --force` |
+| 多卡（torchrun） | `torchrun --nproc_per_node=2 tools/train.py --config <cfg> --devices 0,1` |
+| 推理 | `python tools/infer.py --config <cfg> --checkpoint <best.pt> --input <dir> --output <dir> --trusted` |
+| ONNX 导出 + 校验 | `python tools/export.py --config <cfg> --checkpoint <best.pt> --output /tmp/model.onnx --verify --trusted` |
+| 数据体检 | `python tools/check_dataset.py --spec <dvx_dataset.yaml> --split-preview` |
+| 全量测试 | `python -m pytest tests -q` |
+| 快速测试（跳过 slow） | `python -m pytest tests -q -m "not slow"` |
+| 门禁专项 | `python -m pytest tests/test_architecture tests/test_model_contracts.py tests/test_e2e_configs.py -q` |
+| 静态检查 | `ruff check dvisionix tools tests` 与 `black --check dvisionix tools tests` |
+| 类型检查（信息性） | `mypy`（基线见 `docs/todo/status.md`，当前非阻断） |
+| 分层检查 | `python tools/check_layering.py` |
+| 文档检查 | `python tools/check_docs.py`（P6 交付后可用） |
+| 打包契约 | `python -m pytest tests/test_packaging.py -q` |
+
+- 训练产物默认在代码库外：`~/dvisionix_runs/<experiment>/<时间戳>-<配置哈希>/`（可用 `--work-dir` / `DVISIONIX_WORK_DIR` 覆盖）。
+- 完整 Trainer checkpoint 含非张量状态，`infer.py` / `export.py` 必须显式 `--trusted`。
+
+## 3. 目录地图与必读文档
+
+| 路径 | 职责 | 局部导航 |
+|---|---|---|
+| `dvisionix/` | 库本体（config/registry/data/models/training/metrics/inference/export/utils） | `dvisionix/AGENTS.md`（P4） |
+| `tools/` | CLI：train / infer / export / init_dataset / check_dataset / benchmark / hparam_search / check_layering | `tools/AGENTS.md`（P4） |
+| `tests/` | pytest 用例与门禁 | `tests/AGENTS.md`（P4） |
+| `configs/` | 官方配置 / DVX 模板 | `configs/AGENTS.md`（P4） |
+| `docs/` | 文档体系（架构/契约/规则/决策/指南/待办/归档） | [docs/README.md](docs/README.md) |
+| `project/data/` | 真实数据（**只读、不入库**） | — |
+
+**必读顺序**（改代码前）：[docs/README.md](docs/README.md) → `docs/contracts/00-conventions.md` → `docs/domain/README.md` → `docs/todo/status.md`。
+按改动类型查文档（P2/P3 交付后）：
+
+| 你要改 | 先读 |
+|---|---|
+| 模型 / layer / loss / 检测器 | `docs/contracts/04-models.md` + `docs/domain/model-dev-rules.md` + `docs/domain/coordinates-and-masks.md` |
+| 数据 / DVX / transforms | `docs/contracts/03-data.md` + `docs/domain/data-semantics.md` |
+| 训练 / 回调 / DDP / checkpoint | `docs/contracts/05-training.md` + `docs/domain/training-semantics.md` |
+| 配置 / schema / CLI | `docs/contracts/01-config.md` + `docs/contracts/09-tools-cli.md` + `docs/domain/config-semantics.md` |
+| 指标 / 日志 / 产物 | `docs/contracts/06-metrics.md` + `docs/domain/artifact-contract.md` |
+| 推理 / 导出 | `docs/contracts/07-inference.md` + `docs/contracts/08-export.md` |
+| 文档体系 | [docs/README.md](docs/README.md) + `docs/_templates/` |
+| 历史决策 | `docs/decisions/README.md` |
+
+## 4. 硬性工程约束（违反 = 返工）
+
+1. **分层依赖 R1-R3** 由 `tools/check_layering.py` 机器检查；新增例外先登记 `docs/architecture/layers.yaml`，再改代码（规则：`DR-MODEL-01`）。
+2. **新组件必须成套交付**：注册（Registry）+ 可运行配置 + 测试 + 契约更新 + `docs/todo` 状态（`DR-MODEL-02`）。
+3. **public API / 行为 / 指标口径变更**必须同步：`CHANGELOG.md` + 一条 ADR + 对应 `docs/contracts/` + `docs/todo`（`DR-DOC-01`）。
+4. **版本号唯一来源** `dvisionix/__init__.py`；禁止手改 `pyproject.toml` 版本。
+5. **`project/data/` 只读**；数据、训练产物、大文件不入库；训练工作目录必须在代码库外。
+6. **不得绕过契约/schema 校验**；不得删除测试；新增 `skip/xfail` 必须在用例里写明原因并登记。
+7. **指标 / loss / 标签语义变更属高风险**（见第 5 节），必须先停手。
+8. 代码注释引用规则用稳定 ID（`DR-xxx` / `C-xxx` / `ADR-xxxx`），不得引用文档章节号。
+9. 新增 / 移动 / 删除文档必须登记 `docs/README.md` 索引并填写「更新触发」。
+10. 提交信息格式：`type(scope): 中文摘要`（与历史一致；type ∈ feat/fix/docs/test/chore/refactor/perf/release）。
+
+## 5. 高风险停手条件（必须由人决策，不得自行推进）
+
+- 破坏公开 API、checkpoint schema、ONNX 导出契约或配置格式；
+- 改变指标 / loss / 标签语义（历史实验不可比）；
+- 改动 DDP / AMP / resume / workdir 等训练核心路径；
+- 删除或改名注册组件、配置文件、DVX schema、数据目录布局；
+- 发布 / tag、PyPI、依赖大版本升级、新增重量级依赖；
+- 与 `docs/contracts/` 或 `docs/domain/` 冲突且无法用 ADR 解释；
+- 性能回归超过 10%，或测试基线下降；
+- 本机无法复现的失败（缺 GPU / 缺数据）需要改变验证策略；
+- 安全、隐私、许可证问题。
+
+## 6. PR 前检查清单
+
+- [ ] 在项目环境中 `ruff check dvisionix tools tests` 与 `black --check dvisionix tools tests` 全绿
+- [ ] 相关测试通过；能跑则跑全量 `pytest tests -q`
+- [ ] `python tools/check_layering.py` 通过；`python tools/check_docs.py` 通过（P6 后）
+- [ ] 契约 / 规则 / ADR / TODO / CHANGELOG 已同步（见第 4 节第 1–3、9 条）
+- [ ] 新增文档已登记索引并填「更新触发」
+- [ ] `git status` 无未跟踪产物 / 数据 / 大文件
+- [ ] 版本号未手改；提交信息合规
+- [ ] 若命中第 5 节任一条件：已停止并留下决策记录 / 待确认说明
