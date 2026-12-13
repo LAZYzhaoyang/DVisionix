@@ -16,6 +16,8 @@
 """
 
 import argparse
+import copy
+import inspect
 import os
 import sys
 
@@ -27,7 +29,9 @@ from torch.utils.data import DataLoader
 from dvisionix.config import Config
 from dvisionix.data import CustomDataset, DVXDataset, build_dataset
 from dvisionix.errors import ConfigError
+from dvisionix.metrics.collection import normalize_metric_specs
 from dvisionix.models import build_model
+from dvisionix.registry import LOSSES
 from dvisionix.training import (
     build_task,
     build_trainer,
@@ -255,9 +259,142 @@ def build_data(cfg, task, work_dir=None):
     return train_loader, val_loader
 
 
+def _copy_config_value(value):
+    """把配置片段深拷贝成可编辑的普通 Python 结构（不篡改原 ``cfg``）。"""
+    if isinstance(value, Config):
+        return copy.deepcopy(value.to_dict())
+    return copy.deepcopy(value)
+
+
+def _validate_loss_config(loss) -> None:
+    """校验 ``loss`` 配置形态（单条 dict/str 或多损失 list[dict|str]）。
+
+    Args:
+        loss: 已深拷贝的 ``cfg.loss`` 值。
+
+    Raises:
+        ConfigError: 顶层类型不受支持、列表为空或列表元素不是损失配置。
+    """
+    if isinstance(loss, (dict, str)):
+        return
+    if isinstance(loss, (list, tuple)):
+        if len(loss) == 0:
+            raise ConfigError(
+                "loss 配置为空列表：无法确定使用哪种损失",
+                hint="不写 loss（或写 null）表示使用任务默认损失；多损失组合至少写一项，"
+                "例如 loss: [{type: cross_entropy, weight: 1.0}, {type: focal, weight: 0.5}]",
+            )
+        for index, item in enumerate(loss):
+            if isinstance(item, (list, tuple)):
+                raise ConfigError(
+                    f"loss[{index}] 不能是嵌套 list（当前为 {type(item).__name__}）",
+                    hint="多损失列表的每一项都应是一份损失配置（dict 或注册名字符串）",
+                )
+            if isinstance(item, (dict, str)):
+                continue
+            raise ConfigError(
+                f"loss[{index}] 必须是损失配置字典或注册名字符串"
+                f"（当前为 {type(item).__name__}）",
+                hint="多损失写法：loss: [{type: cross_entropy, weight: 1.0}, "
+                "{type: focal, weight: 0.5}]（按 weight 加权求和）",
+            )
+        return
+    raise ConfigError(
+        f"loss 配置类型非法：{type(loss).__name__}",
+        hint="loss 支持单条损失配置（{type: cross_entropy, ...}）、注册名字符串，"
+        "或多损失列表（[{type: ..., weight: ...}, ...]）；"
+        "不写 loss（或写 null）表示使用任务默认损失",
+    )
+
+
+def _validate_metrics_config(metrics) -> None:
+    """校验 ``metrics`` 配置的顶层形态（完整语义由 ``MetricCollection`` 构建期校验）。
+
+    Raises:
+        ConfigError: 顶层类型不受支持（如数字 / 布尔 / 任意对象）。
+    """
+    if isinstance(metrics, (list, tuple, dict, str)):
+        return
+    raise ConfigError(
+        f"metrics 配置类型非法：{type(metrics).__name__}",
+        hint="metrics 支持：指标列表（[{type: accuracy}, {type: f1_score, average: macro}]）、"
+        "单条指标字典（{type: accuracy}）、{指标名: 参数} 映射（{accuracy: {}}）"
+        "或注册名字符串；不写 metrics（或写 null）表示使用任务默认预设",
+    )
+
+
+def _loss_target_accepts_num_classes(spec) -> bool:
+    """注册的损失类构造签名是否接受 ``num_classes``（检测组合损失注入用）。"""
+    if not isinstance(spec, dict):
+        return False
+    name = spec.get("type", spec.get("_name_"))
+    if not isinstance(name, str) or name not in LOSSES:
+        return False
+    try:
+        parameters = inspect.signature(LOSSES.get(name)).parameters
+    except (TypeError, ValueError):  # pragma: no cover - 理论上不会发生
+        return False
+    if "num_classes" in parameters:
+        return True
+    return any(p.kind is inspect.Parameter.VAR_KEYWORD for p in parameters.values())
+
+
+def _inject_detection_num_classes(loss, num_classes):
+    """检测任务：把 ``num_classes`` 注入未显式给出的损失配置。
+
+    单条 dict 保持历史行为（无条件补 ``num_classes``）；list 形式只注入注册类构造
+    签名真正接受 ``num_classes``（或含 ``**kwargs``）的子损失，避免给组合里的
+    box/giou 等无该参数的子损失塞进非法关键字参数。
+    """
+    if isinstance(loss, dict):
+        if "num_classes" not in loss:
+            loss["num_classes"] = num_classes
+        return loss
+    if isinstance(loss, (list, tuple)):
+        injected = []
+        for spec in loss:
+            if (
+                isinstance(spec, dict)
+                and "num_classes" not in spec
+                and _loss_target_accepts_num_classes(spec)
+            ):
+                spec = {**spec, "num_classes": num_classes}
+            injected.append(spec)
+        return injected
+    return loss
+
+
 def build_task_cfg(cfg):
-    """从配置组装 Task 构建参数（optimizer/scheduler/loss/metrics 全部配置驱动）。"""
-    task_cfg = dict(cfg.get("task", {}) or {})
+    """从配置组装 Task 构建参数（optimizer/scheduler/loss/metrics 全部配置驱动）。
+
+    本函数只做「配置形态校验 + 深拷贝 + 检测任务 ``num_classes`` 注入」，**不**在
+    入口里把配置转成组件实例：``loss`` / ``metrics`` 的构建统一由任务基类
+    （``build_losses`` / ``MetricCollection``）完成，因此 ``task`` 配置保持可编辑
+    （可继续被改写 / 落盘）。
+
+    ``loss`` 支持的形式（BUG-030）：
+
+    - 单条 dict：如 ``{type: cross_entropy, weight: 1.0}``（历史语义不变）；
+    - 注册名字符串：如 ``"cross_entropy"``；
+    - list[dict|str]：多损失组合，按各自 ``weight`` 加权求和（``LossComposer``）；
+      只有一个元素时等价于单条损失。
+
+    ``metrics`` 支持的形式（BUG-030）：
+
+    - list[dict|str]：逐项构建为 ``MetricCollection``；
+    - 单 dict 含 ``type`` / ``_name_``：单个自定义指标；
+    - 无选择键的 dict：``{指标名: 参数}`` 映射形式（逐项转 ``{"type": 名称, **参数}``，
+      参数保留）；
+    - 注册名字符串：单个指标。
+
+    显式给出的 ``metrics`` / ``loss`` **覆盖**任务默认值（任务只在未显式给出时使用
+    默认预设 / 默认损失），不是叠加。多任务分类的 ``metrics`` 映射形式是「任务名 →
+    指标模板」，语义由 ``MultiTaskClassificationTask`` 自行解释（此处只校验顶层类型）。
+
+    Raises:
+        ConfigError: ``loss`` / ``metrics`` 顶层类型、形态或取值不受支持。
+    """
+    task_cfg = copy.deepcopy(dict(cfg.get("task", {}) or {}))
     if "type" not in task_cfg:
         task_cfg["type"] = _TASK_MAPPING[cfg.task_type]
     # 多任务分类没有全局类别数：模型 num_classes 是 {task: C} 的 dict，且由 heads 自带，
@@ -276,14 +413,20 @@ def build_task_cfg(cfg):
 
     loss = cfg.get("loss")
     if loss is not None:
-        loss = loss.to_dict() if isinstance(loss, Config) else dict(loss)
-        if cfg.task_type == "detection" and "num_classes" not in loss:
-            loss["num_classes"] = cfg.model.num_classes
+        loss = _copy_config_value(loss)
+        _validate_loss_config(loss)
+        if cfg.task_type == "detection":
+            loss = _inject_detection_num_classes(loss, cfg.model.num_classes)
         task_cfg.setdefault("loss", loss)
 
     metrics = cfg.get("metrics")
     if metrics is not None:
-        metrics = metrics.to_dict() if isinstance(metrics, Config) else dict(metrics)
+        metrics = _copy_config_value(metrics)
+        _validate_metrics_config(metrics)
+        # 单任务任务的 metrics 语义只有一种（指标组合），提前做完整语义校验，
+        # 让配置错误在装配期就带 hint 暴露；多任务分类的映射形式另有语义，跳过。
+        if cfg.task_type != _MULTI_TASK_CLASSIFICATION:
+            normalize_metric_specs(metrics)
         task_cfg.setdefault("metrics", metrics)
 
     return task_cfg
