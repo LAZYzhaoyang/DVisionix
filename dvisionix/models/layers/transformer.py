@@ -62,10 +62,21 @@ class DeformableDecoderLayer(nn.Module):
         )
         self.dropout = nn.Dropout(dropout)
 
-    def forward(self, tgt, query, proj, ref_q):
-        """可变形解码器层前向：tgt query 序列 -> 同形状输出。"""
+    def forward(self, tgt, query, proj, ref_q, attn_mask=None):
+        """可变形解码器层前向：tgt query 序列 -> 同形状输出。
+
+        Args:
+            tgt: (B, L, d) decoder query 序列（可含去噪 query）。
+            query: (B, L, d) query 位置/内容嵌入。
+            proj: 多尺度投影特征列表（交叉注意力 KV）。
+            ref_q: (B, L, 2) 归一化参考点。
+            attn_mask: 可选自注意力隔离 mask，语义与 ``nn.MultiheadAttention`` 的
+                ``attn_mask`` 一致（``True`` 表示**禁止** attend；3D 形状需为
+                ``(B*num_heads, L, S)``）。默认 ``None`` 时行为与旧版完全一致（RT-DETR /
+                Deformable-DETR 等无去噪分支的调用方不受影响）。
+        """
         q = self.norm1(tgt + query)
-        tgt = tgt + self.dropout(self.self_attn(q, q, q)[0])
+        tgt = tgt + self.dropout(self.self_attn(q, q, q, attn_mask=attn_mask)[0])
         tgt = tgt + self.dropout(self.cross_attn(self.norm2(tgt + query), proj, ref_q))
         tgt = tgt + self.dropout(self.ffn(self.norm3(tgt)))
         return tgt
