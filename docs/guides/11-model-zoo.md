@@ -101,7 +101,7 @@ loss: {type: "yolo_detection"}      # LOSSES
 | `detr_head` | DETR（单尺度特征 + transformer） |
 | `deformable_detr_head` | Deformable DETR-lite（多尺度可变形编码器 + query 解码器） |
 | `rtdetr_head` / `rtdetr_full_head` | RT-DETR-lite / 增强版（混合编码器 + query 选择；均为 compact 实现） |
-| `dino_head` | DINO-lite（可变形编码器 + 去噪分支；对应检测器 `dino` 声明 `needs_batch=True`，去噪目标有缺陷 BUG-005） |
+| `dino_head` | DINO-lite（可变形编码器 + 去噪分支；对应检测器 `dino` 声明 `needs_batch=True`）；去噪目标/负样本/注意力隔离已修复（P0，`BUG-005`）→ **训练语义变化、历史 DINO 结果不可比**、推理契约不变（[ADR-0012](../decisions/0012-v2.0.2-correctness-fixes.md)） |
 
 ### 4.5 分割头（`HEADS`）
 
@@ -121,7 +121,7 @@ loss: {type: "yolo_detection"}      # LOSSES
 
 | 注册名 | 说明 |
 |---|---|
-| `fcos` | FCOS detector（配 `fcos_head` + `fcos_detection`）；assigner 尺度语义有缺陷 → BUG-006 |
+| `fcos` | FCOS detector（配 `fcos_head` + `fcos_detection`）；assigner `scales` 已改为**边长**语义（P0，`BUG-006`）→ 配置数值不变、**历史 FCOS 结果不可比** |
 | `retinanet` | RetinaNet detector（构造期校验 head/anchor 层数） |
 | `yolo` | YOLOv8 风格 detector；**YOLOv5/7/11 也用它** + 对应骨干层（`csp_layer`/`eelan_layer`/`c3k2_block`/`psa_block`）复现，官方配置见 `configs/detection/yolov{5,7,11}_synthetic.yaml` |
 | `yolo_v9` | YOLOv9-lite（E-ELAN/可逆骨干 + PGI 辅助头）；辅助头 stride 有缺陷 → BUG-011 |
@@ -162,7 +162,7 @@ loss: {type: "yolo_detection"}      # LOSSES
 
 ### 4.10 数据集（`DATASETS`）与变换（`TRANSFORMS`）
 
-- 数据集注册代表项：`base_dataset`、`custom`、`imagefolder`，以及公开预设（`cifar10`/`cifar100`/`imagenet`/`coco`/`voc_detection`/`cityscapes`/`ade20k`/`voc_segmentation` 等）。**公开预设当前不可用**（train/val 泄漏、collate 失效、类别 id 未重映射 → BUG-007/008/048，LIM-008）；DVX 数据只能经 `data.dataset: dvx` + `data.spec` 构建（`DVXDataset` 未注册 `DATASETS`，LIM-001）。
+- 数据集注册代表项：`base_dataset`、`custom`、`imagefolder`，以及公开预设（`cifar10`/`cifar100`/`imagenet`/`coco`/`voc_detection`/`cityscapes`/`ade20k`/`voc_segmentation` 等）。公开预设的 **split/collate 已修复**（`BUG-007`/`BUG-008` fixed），**仅剩类别 id 未重映射**（`BUG-048`，`LIM-008`）→ 真实训练仍建议统一转 DVX；DVX 数据只能经 `data.dataset: dvx` + `data.spec` 构建（`DVXDataset` 未注册 `DATASETS`，LIM-001）。
 - 变换注册代表项：原子图像变换（`image_resize`、`random_hflip`、`random_crop`、`center_crop`、`color_jitter`、`normalize`、`to_tensor`）、几何同步（`box_sync_resize`、`box_sync_random_hflip`、`box_sync_random_crop`、`box_sync_pad`）、标签张量化（`label_to_tensor`/`boxes_to_tensor`/`mask_to_tensor`）、任务预设（`classification_transforms`/`detection_transforms`/`segmentation_transforms`/`simclr_transforms`）、第三方适配（`albumentations`）。
 
 ### 4.11 任务 / 回调 / 优化器 / 调度器
@@ -178,7 +178,7 @@ loss: {type: "yolo_detection"}      # LOSSES
 | 分类（通用） | `linear_classifier` + `mobilenetv3_backbone`/`efficientnet_lite_backbone` + `cls_head` | 轻量、CPU 也可跑；度量学习换 margin 头（见 10 指南） |
 | 分类（大模型/迁移学习） | `timm_backbone(pretrained=True)` + `cls_head` | timm 权重联网下载；需 `[models]` extra |
 | 检测（官方合成配置基线） | `yolo` + `timm_backbone`/`cspdarknet_backbone` + `fpn` + `yolo_head` | `configs/detection/yolo_synthetic.yaml` 等 E2E 覆盖 |
-| 检测（anchor-free / DETR 系） | `fcos`+`fpn`+`fcos_head`；`detr`/`rtdetr` 家族 | DETR 家族为 lite 实现；FCOS assigner 有缺陷（BUG-006），FCOS 真实精度需谨慎 |
+| 检测（anchor-free / DETR 系） | `fcos`+`fpn`+`fcos_head`；`detr`/`rtdetr` 家族 | DETR 家族为 lite 实现；FCOS `scales` 边长语义已修复（P0），历史 FCOS 结果不可比 |
 | 分割（语义） | `mit_backbone` + `segformer_head`；`convnext_backbone` + `upernet_head`/`unet_decoder` | SegFormer 系是主流路径（官方 `segformer_mit_synthetic.yaml`） |
 | 分割（full/实例/全景） | `segmentation_model` + `maskformer_head`/`mask2former_head` | full 模式推理经 `tools/infer.py` 会崩（BUG-044）；Mask2Former 有死参数（BUG-024） |
 | 部署/低算力 | `mobilenetv3_backbone`、`efficientnet_lite_backbone`；导出 forward 见 13 指南 | 无量化/FP16；导出图不含 decode/NMS（LIM-012、LIM-018） |
@@ -195,7 +195,7 @@ loss: {type: "yolo_detection"}      # LOSSES
 | `mobilenetv3_backbone` / `efficientnet_lite_backbone` | 结构特殊 | **每个 block 是一个 stage**（不是常规 4~5 stage），stride 与层数需按 `out_indices` 选；与 FPN/PANet/检测头的 strides 对齐更易踩 BUG-023 |
 | `feature_backbone_base` | 内部基类 | 供自定义骨干继承，不建议在配置里直接选 |
 | `timm_classifier` | 放错注册表 | 是「骨干 + 线性头」的完整分类模型（输出 logits），**不能当 backbone** 塞进检测器/分割组合器；且只注册在 `BACKBONES`，`build_model` 的 `MODELS` 表取不到，配置驱动不可用，只可编程式 `from dvisionix.models import TimmClassifier` |
-| RT-DETR / DINO / Deformable-DETR / DETR 家族 | lite/compact | 命名带 `-lite`/`compact`，与官方实现不等价（DINO 去噪目标错 BUG-005、多尺度可变形注意力权重 BUG-016） |
+| RT-DETR / DINO / Deformable-DETR / DETR 家族 | lite/compact | 命名带 `-lite`/`compact`，与官方实现不等价（DINO 去噪已修复（P0，`BUG-005`），训练语义变化、历史不可比；多尺度可变形注意力权重 `BUG-016` 仍 open） |
 | MaskFormer / Mask2Former full | 部分不可用 | `semantic_logits` 语义不一致（BUG-027）、全背景 mask NaN（BUG-026）；推理崩溃见 BUG-044 |
 
 ### 6.2 组合性约束（建模前先查）

@@ -239,7 +239,7 @@ training:
 
 - **不要写 `model.num_classes`**：没有全局类别数，模型 `num_classes` 是只读字典 `{任务: 类别数}`，由 heads 自带；写了会被 `MultiTaskClassifier(**kwargs)` 静默忽略（不报错），容易误以为生效。`task.num_classes` 只有「模型没有类别数字典、又需要为未出现任务定宽」时才需要，正常用 `MultiTaskClassifier` 时留空。
 - **一次骨干前向 + 按样本路由**：`batch["task"]` 是 `list[str]`，每个样本走自己的头；模型 `task=None` 时对整批跑全部头（推理用，但本项目的推理入口不支持多任务，见下）。
-- **DDP 必须 `training.find_unused_parameters: true`**：每个 batch 未必覆盖全部任务，未参与前向的头在反向时被 DDP 判为未使用参数，不开启会在下一个 iteration 报 `Expected to have finished reduction ...`。这是多任务独有的硬性 DDP 配置要求（DDP 的其他已知缺陷如验证标量 loss 非全局见 BUG-002，对所有任务生效）；**DDP 不要求「必须 2 卡」**——`torchrun --nproc_per_node=N`（N≥2 才是多卡）或 CPU gloo（测试用）都可以，单卡 `strategy: none` 不构造 DDP。
+- **DDP 必须 `training.find_unused_parameters: true`**：每个 batch 未必覆盖全部任务，未参与前向的头在反向时被 DDP 判为未使用参数，不开启会在下一个 iteration 报 `Expected to have finished reduction ...`。这是多任务独有的硬性 DDP 配置要求（其它任务共性语义见 [05-training.md](05-training.md) §4.4：验证标量已全局加权（`BUG-002` 已修复），`train_*` 仍为各 rank 本地分片（`TD-034`））；**DDP 不要求「必须 2 卡」**——`torchrun --nproc_per_node=N`（N≥2 才是多卡）或 CPU gloo（测试用）都可以，单卡 `strategy: none` 不构造 DDP。
 - **指标命名**：训练 batch 返回 `loss`、`<task>_loss`（未加权 CE）、`<task>_acc`；验证 epoch 返回 `<task>_<metric>`（如 `licence_accuracy`、`logo_f1`），加 `val_` 前缀后写入 `history.csv`（如 `val_licence_accuracy`）。验证 split 中从未出现的任务不会产生该列。
 - 训练 batch 没有任何可识别任务时，任务发一次 `UserWarning` 并返回可反传的零损失（`loss` 恒 0 即是信号）；正常路径下任务名/类别数不一致会先被契约校验拦下。
 

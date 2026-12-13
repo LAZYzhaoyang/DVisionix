@@ -7,7 +7,7 @@
 
 ## 1. 你能做什么
 
-用 `tools/train.py` 跑配置驱动的单卡 / 单机多卡训练，并知道产物在哪、断点续训怎么用、多卡有哪些已知缺陷。适用于分类、检测、分割、路由式多任务分类、SimCLR 五类配置驱动任务；自定义任务 / 回调 / 组件编程式接入见 [../contracts/05-training.md](../contracts/05-training.md)。
+用 `tools/train.py` 跑配置驱动的单卡 / 单机多卡训练，并知道产物在哪、断点续训怎么用、多卡当前语义与已知限制。适用于分类、检测、分割、路由式多任务分类、SimCLR 五类配置驱动任务；自定义任务 / 回调 / 组件编程式接入见 [../contracts/05-training.md](../contracts/05-training.md)。
 
 ## 2. 前置条件
 
@@ -73,10 +73,10 @@ python tools/train.py --config configs/classification/demo_synthetic.yaml --work
 | AMP | `training.amp: true` | 仅 CUDA 生效；CPU/MPS 静默关闭 |
 | 梯度累积 | `training.accumulate_grad_batches: N` | 分母是当前累积窗口的**实际长度**（尾窗不按 N 除） |
 | 梯度裁剪 | `training.gradient_clip_val: 1.0` | 范数裁剪（`clip_grad_norm_`）；**没有** `gradient_clip_value`（`BUG-054`） |
-| EMA | `training.ema: {enabled, decay, decay_warmup_epochs, swap_for_validation, save_final}` | 验证期换入 EMA 权重；`save_final: true` 导出 `ema_last.pt`。**不是** `training.callbacks` |
+| EMA | `training.ema: {enabled, decay, decay_warmup_epochs, swap_for_validation, save_final}` | 验证期换入 EMA 权重；`save_final: true` 导出 `ema_last.pt`。**不是** `training.callbacks`。GPU + `--resume` 的设备不匹配已修复（`BUG-004`），恢复后的影子随模型设备、`ema_last.pt` 恒为 CPU float |
 | 早停 | `training.early_stopping: {enabled, monitor, mode, patience, min_delta, restore_best_weights}` | 配置驱动的 patience 默认 10；`restore_best_weights` 当前版本起真正生效 |
 | checkpoint | `checkpoint: {save_dir, monitor, mode, save_best_only, save_last}` | `best.pt` 由 `monitor`/`mode` 选出 |
-| 性能开关 | `training.compile` / `channels_last` / `log_interval` / `export_best_onnx` | compile 失败降级；channels_last 失败忽略；`export_best_onnx` 训练后导出 `best.onnx`+sidecar（DDP 下多 rank 竞争写，`BUG-010`） |
+| 性能开关 | `training.compile` / `channels_last` / `log_interval` / `export_best_onnx` | compile 失败降级；channels_last 失败忽略；`export_best_onnx` 训练后导出 `best.onnx`+sidecar（DDP 下**仅 rank0** 写盘，产物唯一） |
 | 数据加载 | `training.num_workers` / `pin_memory` / `persistent_workers` / `prefetch_factor` / `non_blocking` | `persistent_workers` / `prefetch_factor` 仅在 `num_workers>0` 时传入；`non_blocking` 写入 Task 搬运 |
 | 多任务 DDP | `training.find_unused_parameters: true` | 路由式多任务一个 batch 未必覆盖全部 head，必须开启 |
 
@@ -98,9 +98,12 @@ torchrun --nproc_per_node=2 tools/train.py --config <cfg> --devices 0,1
 
 - `training.strategy` / `--strategy` 取 `auto` / `ddp` / `none`；显式 `ddp` 但未初始化进程组会抛 `RuntimeError`（单卡请用 `python tools/train.py` 而不是 torchrun）。
 - DDP 下写盘/早停决策/epoch 末广播只由 rank0 做；验证指标经 all-gather 全局汇总。
-- **rank≠0 的 `val_*` 恒为 0 只对任务指标成立**：`val_loss` 等标量是各 rank 本地分片，不是全局值，也不是 0（`BUG-002`、`BUG-054`）。best/早停当前基于 rank0 分片。
+- **验证标量是全局值（v2.0.2 起）**：`val_loss` 等验证标量按**样本数加权** all-gather 后求均值，DDP 的 history / best / 早停 / plateau 与单卡同口径；单卡结果不变，但**历史多卡曲线不可比**（旧版是各 rank 本地分片，`BUG-002` 已修复）。rank≠0 的**任务指标**（`val_accuracy` 等）仍为 0/不完整（`BUG-054`），跨 rank 消费请以 rank0 的 `history.csv` 为准。
+- **scheduler 仅 rank0 step + 广播 LR/状态**（`BUG-003` 已修复）：基于 monitor 的 scheduler（如 `reduce_on_plateau`）不再因各 rank 指标不一致而 LR 静默分叉。
+- **检测 / MaskFormer 的 DDP 验证可用**：任务在调用 `decode` / 读取 `needs_batch` 前会自动剥掉 DDP / `torch.compile` 包装（`BUG-001` 已修复），单卡行为不变。
+- **训练结束自动导出仅 rank0 写盘**（`training.export_best_onnx`，`BUG-010` 已修复），不会再多 rank 竞争写同一 ONNX/sidecar。
 - 每个 rank 分不到任何 val batch 时直接 `RuntimeError`（val 数据量太小），需增大数据或减小 batch。
-- DDP 已知 P0：验证标量非全局（`BUG-002`）、scheduler 各 rank 独立 step（`BUG-003`）、检测/MaskFormer 验证步对包装模型调 `decode` 崩溃（`BUG-001`）、EMA+GPU+resume 设备不匹配（`BUG-004`）。**多卡训练前必读 [../todo/bugs.md](../todo/bugs.md)。**
+- 仍未修的 DDP 工程项（影响复现/口径，不影响「能跑」）：`DistributedSampler` 未 `drop_last`（`BUG-032`）、resume RNG（`BUG-033`）、EMA 按 micro-batch 更新（`BUG-034`）、`train_*` 仍为各 rank 本地分片（`TD-034`）、EarlyStopping 磁盘恢复（`BUG-029`）。**多卡训练前先读 [../todo/bugs.md](../todo/bugs.md)。**
 
 ### 4.5 resume 与 checkpoint 契约
 
@@ -132,16 +135,16 @@ python tools/train.py --config <cfg> --force                             # 忽�
 | `checkpoints/last.pt` | `checkpoint.save_last: true`（默认） | resume auto 的默认目标 |
 | `logs/` | 总是 | 文本日志 `<logger>_<timestamp>.log` + `events.jsonl` |
 | `tb/` | 有 epoch 日志（tensorboard 缺失时写入 no-op） | tag 形如 `epoch/<metric>`，step = epoch |
-| `ema_last.pt` | `training.ema.enabled` 且 `save_final` | 纯 float state_dict；DDP 无 rank0 守卫（`BUG-055`） |
-| `best.onnx` + `.json` | `training.export_best_onnx: true` 且存在 `best.pt` | sidecar 含输入输出/opset/preprocess/校验误差；DDP 竞争写（`BUG-010`） |
+| `ema_last.pt` | `training.ema.enabled` 且 `save_final` | 纯 float state_dict（恒为 CPU）；仍无 rank0 守卫（`BUG-055`，P2 未修） |
+| `best.onnx` + `.json` | `training.export_best_onnx: true` 且存在 `best.pt` | sidecar 含输入输出/opset/preprocess/校验误差；DDP 下**仅 rank0** 导出（产物唯一） |
 
 「为什么没有 X」先查上表条件：没有 val_loader、monitor 拼错、开关未开是最常见原因。
 
 ## 6. 常见问题与限制
 
 - **best.pt 不产出**：monitor 键写错或不存在（如写 `accuracy` 而非 `val_accuracy`），best/早停/plateau 全部静默失效；先查 `history.csv` 列名。
-- **训练能跑但指标不可信（多卡）**：`val_loss` 是 rank0 分片、scheduler 各 rank 独立 step、检测验证 decode 崩溃等已知缺陷；见 4.4 与 [../todo/bugs.md](../todo/bugs.md)。
-- **EMA 相关**：必须配 `training.ema`；GPU + resume 组合会崩（`BUG-004`），累积窗口内按 micro-batch 更新（`BUG-034`），`ema_last.pt` 无 rank0 守卫（`BUG-055`）。
+- **训练能跑但多卡结论要谨慎**：验证标量已全局加权（`val_loss` 与单卡同口径，`BUG-002` 已修复），但 sampler 未 `drop_last`（`BUG-032`）、`train_*` 仍是本地分片（`TD-034`）、resume RNG 不完整（`BUG-033`）等仍会影响口径与复现；历史多卡曲线与当前实现不可比。
+- **EMA 相关**：必须配 `training.ema`；GPU + resume 设备不匹配已修复（`BUG-004`），累积窗口内仍按 micro-batch 更新（`BUG-034`），`ema_last.pt` 无 rank0 守卫（`BUG-055`）。
 - **续训后指标/历史不连续**：`BUG-028` 已知，重要实验建议从 checkpoint 重新评估而不是直接续训。
 - **调度器语义**：`one_cycle` 内部按 per-batch 语义构造但 Trainer 每 epoch 才 step，曲线不符合预期（`BUG-035`）；plateau 的 monitor 缺失会静默不 step。
 - **CPU 上 AMP 无效**：AMP 仅 CUDA 生效，CPU 训练保持 `amp: false` 即可。

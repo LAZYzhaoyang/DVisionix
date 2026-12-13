@@ -3,7 +3,7 @@
 > 状态: 生效
 > 受众: user
 > 更新触发: 修改导出接口（`BaseExporter`/`EXPORTERS`/`ExportResult`/`VerifyReport`）、`tools/export.py` 参数/产物/退出码、sidecar 或 ONNX metadata 格式、后端与校验语义、部署能力边界时（改 `dvisionix/export/**`、`tools/export.py`、`tools/train.py::export_best_onnx` 必须同步本页）
-> 相关: [contracts/08-export.md](../contracts/08-export.md)（C-EXP-01–C-EXP-12）、[contracts/07-inference.md](../contracts/07-inference.md)（`PreprocessSpec`）、[decisions/0008-export-system-and-return-types.md](../decisions/0008-export-system-and-return-types.md)、[domain/artifact-contract.md](../domain/artifact-contract.md)、BUG-010、BUG-042、BUG-045、BUG-046、LIM-003、LIM-004、LIM-012、LIM-017、LIM-018、LIM-020、[todo/bugs.md](../todo/bugs.md)、[todo/unimplemented.md](../todo/unimplemented.md)
+> 相关: [contracts/08-export.md](../contracts/08-export.md)（C-EXP-01–C-EXP-12）、[contracts/07-inference.md](../contracts/07-inference.md)（`PreprocessSpec`）、[decisions/0008-export-system-and-return-types.md](../decisions/0008-export-system-and-return-types.md)、[domain/artifact-contract.md](../domain/artifact-contract.md)、BUG-042、BUG-045、BUG-046、LIM-003、LIM-004、LIM-012、LIM-017、LIM-018、LIM-020、[todo/bugs.md](../todo/bugs.md)、[todo/unimplemented.md](../todo/unimplemented.md)
 
 本页讲 ONNX 导出、一致性校验与**当前真实的部署边界**。请先读一句话结论：**导出的是 `forward` 的原始输出，不含 decode/NMS/阈值；本项目不提供 ONNX/TensorRT 运行时推理、量化与 FP16**（LIM-004、LIM-012、LIM-018）。部署端要自己实现后处理。
 
@@ -185,7 +185,7 @@ for item in report.outputs:
 > 上例为 CLI `--dynamic-batch` 场景；静态导出时 `dynamic_axes` 为 `null`。`parity_max_abs_diff` 为 `null` 表示未做 `--verify`，做了校验会回填为实际全局最大误差。
 
 - ONNX `metadata_props`：`dvisionix_export`（完整 `ExportResult.to_dict()` JSON）、`normalize_mean`/`normalize_std`/`normalize_scale`（JSON 字符串）、`output_path_map`、以及 `metadata` 参数键。`dvisionix_export` 里的 `parity_max_abs_diff` 通常为 `null`（校验不回写文件）。
-- **训练结束自动导出**（`training.export_best_onnx: true`，`tools/train.py::export_best_onnx`）：读取 `checkpoints/best.pt` → 固定用 `onnx` 导出为 `<work_dir>/best.onnx` + `<work_dir>/best.onnx.json`；`dynamic_batch=True`、**不做 verify**（sidecar 的 `parity_max_abs_diff` 为 `null`）、失败只告警不影响训练。DDP 下所有 rank 都会执行 → 并发写同一文件（BUG-010），多卡训练时慎开。
+- **训练结束自动导出**（`training.export_best_onnx: true`，`tools/train.py::export_best_onnx`）：读取 `checkpoints/best.pt` → 固定用 `onnx` 导出为 `<work_dir>/best.onnx` + `<work_dir>/best.onnx.json`；`dynamic_batch=True`、**不做 verify**（sidecar 的 `parity_max_abs_diff` 为 `null`）、失败只告警不影响训练。**DDP 下仅 rank0 执行导出**（`BUG-010` 已修复），非 rank0 记录 info 后跳过，产物唯一、不会互相截断。
 - 产物布局与「产物缺失原因」速查见 [domain/artifact-contract.md](../domain/artifact-contract.md)（DR-ART-07）。
 
 ## 6. 部署现状与已知限制（务必先读）

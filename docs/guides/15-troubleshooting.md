@@ -56,7 +56,10 @@ python tools/train.py --config configs/classification/demo_synthetic.yaml \
 | `SplitError: N 个样本未被 dir_map 覆盖` | 扁平目录与切片目录同时存在，同一图片被扫成两个 `rel_path` | 让 `dir_map` 覆盖全部扫描结果，或只保留切片目录 | [04-datasets.md](04-datasets.md) |
 | `SplitError: 样本同时出现在 ...` | `list` 清单里同一路径写了两次或跨 split 重复 | 删除重复条目；每个样本只能出现一次 | [data-semantics.md](../domain/data-semantics.md) §DR-DATA-06 |
 | `check_dataset` 报「切分产生的 train 为空」/ `SplitError` | train 比例为 0、样本太少或数据没扫到 | 提高 train 比例/补样本；用 `--split-preview` 先看切分；核对 `parse.image_ext` 与目录名 | [09-tools-cli.md](../contracts/09-tools-cli.md) |
-| 验证指标异常偏高、val 表现好得不可信 | 数据泄漏风险：公开数据集预设不可依赖（`train` 参数被忽略导致 val==train，`BUG-007`；collate 失效 `BUG-008`；类别 id 未重映射 `BUG-048`）；真实数据近重复跨 split（`BUG-013`）或 GT 含自动标注伪标签（`BUG-012`） | 不用公开数据集预设，统一转 DVX；真实数据先在数据准备阶段做去重/伪标签过滤，报告里注明泄漏风险 | [data-semantics.md](../domain/data-semantics.md) §DR-DATA-10 |
+| 验证指标异常偏高、val 表现好得不可信 | 真实数据近重复跨 split（`BUG-013`）或 GT 含自动标注伪标签（`BUG-012`）；公开预设的 train/val 同源与 collate 失效已在 v2.0.2 修复（`BUG-007`/`BUG-008`），但类别 id 仍未重映射（`BUG-048`，`LIM-008`） | 真实数据在数据准备阶段做去重/伪标签过滤；公开预设只用于冒烟，真实训练统一转 DVX；报告里注明泄漏风险 | [data-semantics.md](../domain/data-semantics.md) §DR-DATA-10 |
+| `ConfigError: data.split 不能与公开数据集预设同时使用`（`image_set` 同理） | v2.0.2 起训练入口为 train/val 自动选择不同 split，再显式指定会把两侧强制成同一子集（防泄漏），因此直接报错（`BUG-007`） | 删除 `data.split` / `data.image_set`；需要自定义划分时改用 DVX（`data.dataset: dvx` + `data.spec`） | [04-datasets.md](04-datasets.md) §4.6 |
+| `FileNotFoundError: ImageFolder split 目录不存在` | ImageFolder 风格预设现在要求 `root/<split>/<class>/*`；扁平布局 `root/<class>/*` 只在训练侧兼容，验证侧不再静默回退到训练数据（`BUG-007`） | 把数据整理成 `root/{train,val}/<class>/*`；或改用 DVX / `CustomDataset` | [04-datasets.md](04-datasets.md) §4.6 |
+| `DatasetSpecError: segmentation 数据集的 classes[0] 必须是 '__background__'` | v2.0.2 起分割 spec 强制 0 号背景类（栅格化背景填 0），存量外部 spec 未迁移（`BUG-009` 已修复） | 把 `__background__` 移到 `classes` 首位（其余类别相对顺序不变），或用 `tools/init_dataset.py --data-type segmentation` 重新生成草稿 | [09-task-segmentation.md](09-task-segmentation.md) §2.1 |
 
 ### 4.3 配置
 
@@ -74,9 +77,10 @@ python tools/train.py --config configs/classification/demo_synthetic.yaml \
 |---|---|---|---|
 | 训练「成功」但没有 `best.pt` / `best_metrics.csv` | `monitor` 键不存在（拼错大小写、任务没产出该指标），实现静默跳过、不报错（`DR-TRAIN-03`）；`LinearEvalTask` 默认无指标导致 `val_accuracy` 不存在（`BUG-036`） | 先训 1 epoch 看 `history.csv` 表头，把 monitor 改成真实键（如 `val_loss`/`val_accuracy`/`val_mIoU`/`val_mAP`） | [14-metrics-and-logging.md](14-metrics-and-logging.md) §4.6 |
 | 早停/ReduceLROnPlateau 从不触发 | 与上一行同根因：monitor 键不存在时 .get 返回 None 直接跳过；scheduler 侧另有 `BUG-035` | 同上；scheduler 的 `monitor` 必须与 checkpoint 对齐 | [training-semantics.md](../domain/training-semantics.md) §DR-TRAIN-03 |
-| DDP 下 `val_loss` 与单卡不可比、各 rank 指标不同 | 标量 loss 是各 rank 本地分片、无 all-reduce，best/早停基于 rank0 分片（`BUG-002`）；scheduler 各 rank 独立 step（`BUG-003`） | DDP 结论只用**全局任务指标**（已 all-gather）；曲线对比时注明 DDP 环境 | [bugs.md](../todo/bugs.md) |
-| 检测/MaskFormer 多卡训练进验证步崩溃（`AttributeError: decode`） | DDP 包装模型上直接调 `model.decode`，未 unwrap（`BUG-001`） | 单卡训练/评估；多卡等修复后使用 | [bugs.md](../todo/bugs.md) |
-| `training.ema.enabled=true` + GPU + `--resume` 崩溃 | EMA 影子恢复后与模型设备不一致（`BUG-004`） | 该组合暂不可用；新实验重训或等修复 | [bugs.md](../todo/bugs.md) |
+| DDP 曲线/最佳 epoch 与历史多卡实验对不上 | v2.0.2 起验证标量（`val_loss` 等）改为**全局按样本加权**，best/早停/plateau 不再基于 rank0 分片（`BUG-002` 已修复）；旧版本历史曲线是分片口径 | 历史多卡结果标注「旧口径、不可比」；新实验用当前版本重跑；单卡不受影响 | [14-metrics-and-logging.md](14-metrics-and-logging.md) §4.7 |
+| DDP 各 rank 日志里任务指标不同/rank≠0 的 `val_accuracy` 为 0 | 任务指标只在 rank0 聚合后写 `history.csv`，非 rank0 本地值本就不完整（`BUG-054`、`DR-TRAIN-13`）；验证标量已全局（`BUG-002` 已修复） | 一律以 rank0 的 `history.csv`/`best_metrics.csv` 为准，不要按单 rank 日志下结论 | [14-metrics-and-logging.md](14-metrics-and-logging.md) §4.7 |
+| 多卡结论仍难以完全复现 | 剩余 DDP 工程项：sampler 未 `drop_last`（`BUG-032`）、resume RNG（`BUG-033`）、EMA 按 micro-batch 更新（`BUG-034`）、`train_*` 仍为本地分片（`TD-034`） | 实验记录 DDP 环境与 batch 配置；复现实验优先单卡 | [bugs.md](../todo/bugs.md) |
+| DINO/FCOS 旧权重或指标与当前代码对不上 | P0 修复改变训练语义：DINO 去噪目标/负样本/注意力隔离（`BUG-005`）、FCOS `scales` 面积→边长（`BUG-006`）；推理契约不变 | 旧实验结论标注不可比并在新版重训；不要跨版本混比 | [08-task-detection.md](08-task-detection.md) §9、[ADR-0012](../decisions/0012-v2.0.2-correctness-fixes.md) |
 | 续训后 `history.csv` 只剩续训后的行、`best_epoch` 变小数 | checkpoint 不保存 history，resume 后重写 CSV（`BUG-028`） | 续训前备份旧 `history.csv`；跨阶段实验按 run 目录留存 | [artifact-contract.md](../domain/artifact-contract.md) §DR-ART-02 |
 | 早停恢复 best 权重后模型没变好/各 rank 权重不一致 | 从磁盘恢复在 DDP/compile 下静默零加载；非 rank0 不恢复（`BUG-029`） | 不依赖 `restore_best_weights` 的续训恢复；用 `best.pt` 单独评估 | [bugs.md](../todo/bugs.md) |
 
@@ -109,6 +113,18 @@ python tools/train.py --config configs/classification/demo_synthetic.yaml \
 | E2E 只跑合成数据，真实数据链路没被门禁覆盖 | `configs/examples/` 真实数据模板被 E2E 排除；真实数据验收用例在 CI 恒 skip（`TD-029`） | 真实数据改动手工跑 `check_dataset` + 1 epoch 冒烟并留记录 | [04-quality-gates.md](../architecture/04-quality-gates.md) §5 |
 | 发布/打包可能未过测试 | release 无测试步骤、无 tag-版本一致性校验（`TD-028`） | 发布前人工跑全量测试与打包契约 | [04-quality-gates.md](../architecture/04-quality-gates.md) §2.7 |
 | 分层检查说没违规，但依赖明显越层 | `check_layering` 只扫 `models/` 等子树，`data/training/metrics/...` 不在约束内（`TD-024`） | 不把「检查通过」当分层正确的充分条件 | [04-quality-gates.md](../architecture/04-quality-gates.md) §2.6 |
+
+### 4.8 升级提示：v2.0.2 P0 修复后的行为变化
+
+以下条目 v2.0.2 起**已修复，不需要再按旧规避方式操作**（历史记录见 [bugs.md](../todo/bugs.md) 的 `fixed` 条目与 [CHANGELOG.md](../../CHANGELOG.md)）：
+
+| 变化 | 原因（已修复） | 现在怎么用 |
+|---|---|---|
+| 检测/MaskFormer 多卡验证不再 `AttributeError: decode` | 任务在 `decode` / `needs_batch` 前自动 unwrap DDP/compile 包装（`BUG-001`） | 直接用 DDP 训练；无需单卡规避或手写 unwrap |
+| DDP scheduler 不再各 rank LR 静默分叉 | 仅 rank0 `step()` + 广播 LR/scheduler 状态（`BUG-003`） | 无需手工对齐各 rank LR |
+| `training.ema.enabled` + GPU + `--resume` 不再崩 | 影子随模型设备、`ema_last.pt` 恒为 CPU float（`BUG-004`） | 可直接续训；`ema_last.pt` 可跨设备加载 |
+| 自定义/预设 dataset 的类级 `collate_fn` 生效 | `BaseDataset` 显式参数为 `None` 时回退类级属性（`BUG-008`） | 构造可不传 `collate_fn`；`DataLoader` 侧仍要显式 `collate_fn=ds.collate_fn` |
+| DDP 训练结束只有 rank0 写 `best.onnx` | 非 rank0 跳过导出，避免并发写坏文件（`BUG-010`） | 产物唯一；非 rank0 日志会记录跳过，属正常 |
 
 ## 5. 输出与产物（求助时提供什么）
 

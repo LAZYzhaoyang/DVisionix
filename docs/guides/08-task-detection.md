@@ -3,7 +3,7 @@
 > 状态: 生效
 > 受众: user
 > 更新触发: 修改检测数据字段、检测器/头/损失装配、`decode()` 契约、检测损失权重或 mAP 口径时（改 `dvisionix/models/detectors/`、`dvisionix/models/heads/detection/`、`dvisionix/models/losses/detection/`、`dvisionix/metrics/detection.py`、`configs/detection/` 必须同步本页）
-> 相关: [contracts/04-models.md](../contracts/04-models.md)（`C-MOD-05/06/07/14/15`）、[contracts/03-data.md](../contracts/03-data.md)、[domain/coordinates-and-masks.md](../domain/coordinates-and-masks.md)、`DR-BOX-01`、`DR-BOX-04`、`DR-BOX-05`、`DR-MODEL-03`、`BUG-001`、`BUG-005`、`BUG-006`、`BUG-011`、`BUG-015`、`BUG-022`、`BUG-023`、[todo/bugs.md](../todo/bugs.md)、[todo/status.md](../todo/status.md)
+> 相关: [contracts/04-models.md](../contracts/04-models.md)（`C-MOD-05/06/07/14/15`）、[contracts/03-data.md](../contracts/03-data.md)、[domain/coordinates-and-masks.md](../domain/coordinates-and-masks.md)、`DR-BOX-01`、`DR-BOX-04`、`DR-BOX-05`、`DR-MODEL-03`、`BUG-011`、`BUG-015`、`BUG-022`、`BUG-023`、[todo/bugs.md](../todo/bugs.md)、[todo/status.md](../todo/status.md)
 
 本页覆盖组件化检测器的**数据 → 装配 → 训练 → decode → mAP → 推理/导出**全链路。检测坐标三层语义（数据层像素 xyxy / 头内部格式 / decode 输出像素 xyxy）以 [domain/coordinates-and-masks.md](../domain/coordinates-and-masks.md) 为权威；本页只讲“怎么配、怎么不踩坑”。
 
@@ -40,7 +40,7 @@ python tools/train.py --config configs/examples/dvx_detection.yaml \
 | `labels` | int64 `(N,)` | 类别 id，与 `boxes` 一一对应 |
 | 空标注 | `boxes (0,4)` + `labels (0,)` | **合法负样本**，不得丢弃（`DR-DATA-09`） |
 
-collate 必须用 `detection_collate`：`image` stack，`boxes`/`labels` 保留**变长 list**；`DataLoader` 不会自动读 `dataset.collate_fn`，编程式必须显式传（`tools/train.py` 会代传；`BUG-008` 是预设数据集类属性被遮蔽的另一问题）。
+collate 必须用 `detection_collate`：`image` stack，`boxes`/`labels` 保留**变长 list**；`DataLoader` 不会自动读 `dataset.collate_fn`，编程式必须显式传（`tools/train.py` 会代传；预设类级 `collate_fn` 的缺省回退已修复，`BUG-008`）。
 
 ### 3.2 labelme 检测数据（DVX）
 
@@ -152,7 +152,7 @@ model.decode(preds, image_hw, score_threshold=..., iou_threshold=0.5, max_detect
 
 - 各检测器默认阈值不同（DETR 系/FCOS/YOLO 系 `score_threshold=0.05`；CenterNet/NMS-free/MaskFormer 系 `0.3`），`DetectionTask` 默认 `0.3`；验证/推理调用方**总是显式传阈值**才能跨模型统一口径。
 - 共享后处理原语：`nms` / `batched_nms`（类间不抑制）/ `box_iou`，都可从 `dvisionix.models` 顶层导入。
-- **DDP 包装后模型没有 `decode` 属性**：`DetectionTask`/`MaskFormerTask` 验证步直接调 `model.decode` 会 `AttributeError`（`BUG-001`，单卡不触发）。当前规避：检测任务不要用 DDP 训练，或自行在验证前 unwrap（参照 `MultiTaskClassificationTask` 的 unwrap 写法）。
+- **DDP 包装已自动 unwrap（v2.0.2 起）**：`DetectionTask` / `MaskFormerTask` 在验证/训练步调用 `decode`、读取 `needs_batch` 前会剥掉 DDP / `torch.compile` 包装，所以 DDP 下检测/MaskFormer 验证可用（`BUG-001` 已修复）；单卡行为不变。
 
 ## 7. 损失权重与迁移（`giou_weight` / `l1_weight`）
 
@@ -165,7 +165,7 @@ model.decode(preds, image_hw, score_threshold=..., iou_threshold=0.5, max_detect
 | `use_giou: false`（v1.0.0 实为 2×L1） | `giou_weight: 0.0, l1_weight: 1.0` |
 
 - RetinaNet 是 anchor-based：`cls_weight` + `reg_weight`（SmoothL1，无 `giou_weight`/`l1_weight`）；DETR 系是 `cls_weight` + `bbox_weight`（L1）+ `giou_weight`。
-- assigner/matcher 内置（FCOS assigner、TaskAligned、Hungarian 等），无需手配正负样本；但 FCOS 的 `scales` 当前被当**面积**使用，与官方配置的边长语义不一致，大框可能拿不到正样本（`BUG-006`）。
+- assigner/matcher 内置（FCOS assigner、TaskAligned、Hungarian 等），无需手配正负样本；FCOS 的 `scales` 按**边长**语义解释（v2.0.2 起，`BUG-006` 已修复）：配置数值不变，但层级分配/正样本数/loss 与旧版不同，**历史 FCOS 结果不可比**。
 
 ## 8. 评估 mAP 口径
 
@@ -181,13 +181,18 @@ metrics = evaluate_detection(model, loader, num_classes=3, device=torch.device("
 print(metrics)   # {"mAP":..., "mAP_50":..., "mAP_75":...}
 ```
 
-## 9. 已知缺陷（v2.0.1，引用冻结 ID）
+## 9. 已修复（P0，v2.0.2 批次）与仍存在的缺陷
+
+**v2.0.2 已修复**（训练语义变化、历史结果不可比，详见 [ADR-0012](../decisions/0012-v2.0.2-correctness-fixes.md) 与 [../todo/bugs.md](../todo/bugs.md) 的 fixed 记录）：
+
+- `BUG-005` DINO 去噪：回归目标改为干净 GT、负样本目标改为背景类、主/DN 自注意力隔离 → **训练语义变化，历史 DINO 结果不可比；推理契约不变**。
+- `BUG-006` FCOS assigner：`scales` 由面积语义改为**边长**语义 → 配置数值不变，但层级分配/正样本数/loss 变化，**历史 FCOS 结果不可比**。
+- `BUG-001` DDP 验证步 `decode` 崩溃：任务自动 unwrap 包装模型 → DDP 检测/MaskFormer 训练可用。
+
+仍 open 的检测缺陷：
 
 | ID | 影响 | 当前规避 |
 |---|---|---|
-| `BUG-001` | DDP 验证步对包装模型调 `decode` 崩溃 | 检测任务单卡训练；或自行 unwrap 后再 decode |
-| `BUG-005` | DINO 去噪目标错误（回归目标=噪声框、负样本类别随机、主/DN 无隔离 mask）；旧文档称“已修复”不成立 | DINO 只当结构样例，不要用去噪分支结论 |
-| `BUG-006` | FCOS assigner 把 `scales` 当面积，大框无正样本 | FCOS 精度结论需保守；先修 assigner |
 | `BUG-011` | YOLOv9 PGI 辅助头在 stride 8 特征上按 stride 4 监督 | 关闭 `aux_head`（去掉辅助损失）再训练 |
 | `BUG-015` | DETR/DINO/YOLOv10/CenterNet 损失未按 batch 归一化 | 固定 batch size；`val_loss` 不跨 batch 比较，以 mAP 为准 |
 | `BUG-022` | PANet 相邻层同 stride 组合崩溃 | 与 Swin 等同 stride 骨干组合时改用 FPN |
@@ -206,7 +211,7 @@ python tools/export.py --config configs/detection/yolo_synthetic.yaml \
 
 - 推理会把 decode 框按 `PreprocessSpec` 反变换回**原图坐标**；但 letterbox/padding 无 offset 元数据，反变换会整体偏移（`BUG-043`），需要 padding 时请只用纯 resize 管线。
 - `tools/infer.py` 不读 `cfg.task` 的阈值（用固定默认，`BUG-047`），输出按 `<stem>.json` 平铺、同名图会互相覆盖；生产批量推理需自行包装。
-- 导出只含 `forward` 原始输出（多尺度按 `cls_i`/`reg_i` 命名），decode/NMS 留给部署端（`LIM-012`）；DDP 训练末尾自动导出会多 rank 竞争写同一文件（`BUG-010`）。
+- 导出只含 `forward` 原始输出（多尺度按 `cls_i`/`reg_i` 命名），decode/NMS 留给部署端（`LIM-012`）；DDP 训练末尾自动导出仅 rank0 写盘，产物唯一（`BUG-010` 已修复）。
 - 完整推理/导出协议见 [12-inference.md](12-inference.md)、[13-export-deployment.md](13-export-deployment.md)。
 
 ## 11. 相关文档

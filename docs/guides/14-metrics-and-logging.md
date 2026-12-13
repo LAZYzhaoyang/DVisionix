@@ -177,8 +177,8 @@ MetricCollection(metrics=None, *, task_type=None, num_classes=None, **kwargs)
 
 要点与坑：
 
-- **rank0 归属**：`history.csv` / `best_metrics.csv` / JSONL / TensorBoard 只由 rank0 写；但 `ema_last.pt`（`BUG-055`）与训练结束自动导出的 `best.onnx`（`BUG-010`）**没有 rank0 守卫**，DDP 下会多 rank 竞争写文件。
-- **DDP 下 `val_*` 的旧说法只对一半**：rank≠0 的**任务指标**（`val_accuracy` 等）为 0/不完整；`val_loss` 等标量是各 rank 的**本地分片值**，不是 0（`BUG-054`、`DR-TRAIN-13`）。DDP 的 best/早停因此有已知偏差（`BUG-002`）。
+- **rank0 归属**：`history.csv` / `best_metrics.csv` / JSONL / TensorBoard 只由 rank0 写；训练结束自动导出的 `best.onnx` 也**仅 rank0 写盘**（`BUG-010` 已修复）；但 `ema_last.pt`（`BUG-055`）仍无 rank0 守卫，DDP 下会多 rank 竞争写文件。
+- **DDP 验证标量已是全局值（v2.0.2 起）**：`val_loss` 等验证标量按**样本数加权** all-gather 后求均值，日志 / best / 早停 / plateau 与单卡同口径；**历史多卡实验（旧版各 rank 分片口径）不可比**（`BUG-002` 已修复）。rank≠0 的**任务指标**（`val_accuracy` 等）仍为 0/不完整（`BUG-054`、`DR-TRAIN-13`），跨 rank 消费请以 rank0 的 `history.csv` 为准。
 - **`logger.close()` 当前无人调用**：`TrainingLogger.close()` 会关闭 TB writer 与文件句柄，但 `Trainer` 训练结束后没有调用它（`TD-008`）。单进程训练靠进程退出回收；同一进程内连续多次训练/长驻服务请显式 `trainer.logger.close()`，否则句柄与 TB 事件可能滞留。
 - **分布式评估通信统计**：每次分布式验证会打印一次，也可 `trainer.gather_report()` 读取 `{calls, ms_total, ms_per_call, local_samples, ms_per_sample}`（只统计评估 gather，不含训练通信）。
 - 回调与库代码统一走 `trainer.logger`，不直接 `print`；手工记录指标可用 `from dvisionix.utils import get_logger, log_metrics`（`log_metrics(logger, {...}, step=..., stage="val")`）。
@@ -197,7 +197,7 @@ MetricCollection(metrics=None, *, task_type=None, num_classes=None, **kwargs)
 | `tb/` | 安装 `tensorboard` 且有 epoch 日志 | tag=`epoch/<metric>`，step=epoch；缺失依赖时目录存在但无事件 |
 | `checkpoints/best.pt`、`last.pt` | monitor 改善 / 每 epoch | best 与 `best_metrics.csv` 同源；`--trusted` 才能被 infer/export 加载 |
 | `ema_last.pt` | `training.ema.enabled=true` 且 `save_final=true` | 纯 float state_dict；无 rank0 守卫（`BUG-055`） |
-| `best.onnx` + `best.onnx.json` | `training.export_best_onnx=true` 且存在 best.pt | 训练结束自动导出；无 rank0 守卫（`BUG-010`） |
+| `best.onnx` + `best.onnx.json` | `training.export_best_onnx=true` 且存在 best.pt | 训练结束自动导出；**仅 rank0 写盘**（`BUG-010` 已修复） |
 
 「为什么我的 work_dir 没有 X」先查 [artifact-contract.md](../domain/artifact-contract.md) §1.1 的开关速查表：`best.pt` / `best_metrics.csv` 缺失最常见原因是 monitor 拼错；`ema_last.pt` / `best.onnx` 默认关闭。
 
@@ -217,8 +217,8 @@ MetricCollection(metrics=None, *, task_type=None, num_classes=None, **kwargs)
 **日志/汇总常见误解**：
 
 - 「所有原子指标都返回标量」——错，mAP/MaskAP/PQ 返回 dict；`per_class`/`average="none"` 返回 list。
-- 「rank≠0 的 `val_*` 恒为 0」——只对任务指标成立，标量 loss 是分片值（§4.7）。
-- 「产物都已 rank0 化」——`ema_last.pt` 与 `best.onnx` 尚未（§4.7）。
+- 「rank≠0 的 `val_*` 恒为 0」——只对任务指标成立；验证标量（`val_loss` 等）自 v2.0.2 起是**全局按样本加权值**，与单卡同口径（§4.7）。
+- 「产物都已 rank0 化」——`ema_last.pt` 尚未（`BUG-055`）；`best.onnx` 自 v2.0.2 起仅 rank0 写盘（`BUG-010` 已修复）（§4.7）。
 - 「`logger.close` 会自动调用」——当前没有（`TD-008`），同一进程多次训练请手动关闭。
 
 更多排障（指标为 0、best 不产出、DDP 指标异常）见 [15-troubleshooting.md](15-troubleshooting.md)。

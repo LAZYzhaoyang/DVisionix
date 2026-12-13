@@ -85,7 +85,7 @@ my_det/
 | `data_type` | 必填 | `classification` / `multi_task_classification` / `detection` / `segmentation` |
 | `layout` | 必填 | `folder_per_class` / `labelme`；与 `data_type` 组合必须合法 |
 | `root` | 默认 `.` | 相对**规格文件所在目录**解析（也支持绝对路径），必须存在 |
-| `classes` | 非多任务必填 | 非空、不重名、顺序即 label id；多任务**不得**出现 |
+| `classes` | 非多任务必填 | 非空、不重名、顺序即 label id；**分割** `classes[0]` 必须为 `__background__`（`load_spec` 强制）；多任务**不得**出现 |
 | `tasks` | 仅多任务必填 | 每项 `{name, path, classes}`；任务名唯一、目录不重叠 |
 | `splits` | 不配置则不能自动切分 | `mode`/`ratio`/`seed`/`stratify`/`list_file`/`dir_map`，见 4.4 |
 | `parse` | 见上 | `recursive`/`image_ext`/`labelme.*`（`ignore_labels`/`image_data`/`shape_types`） |
@@ -93,6 +93,8 @@ my_det/
 | `ignore_index` | 默认 `255` | 只校验/展示，`DVXDataset` **尚未消费**（`LIM-007`，见 4.7） |
 
 字段类型、约束与错误语义的权威定义见 [../contracts/03-data.md](../contracts/03-data.md) 的 `dvx_dataset.yaml` 字段总表。
+
+> **分割 spec 强制背景类（v2.0.2 起）**：`data_type: segmentation` 的 `classes[0]` 必须是 `__background__`，否则 `load_spec` 抛 `DatasetSpecError`（栅格化背景固定填 0，0 号不是背景就会把背景像素当前景类）。`tools/init_dataset.py --data-type segmentation` 生成草稿时会自动把 `__background__` 补到 0 号并去重。**存量外部 seg spec 需迁移**：手工把 `__background__` 移到 `classes` 首位（其余类别相对顺序保持不变），否则加载即报错。
 
 ### 4.4 三种切分模式与保存复用
 
@@ -141,12 +143,12 @@ done
 ### 4.6 自定义数据注意事项（最容易踩的坑）
 
 1. **`classes` 顺序 = label id**：训练前定好顺序，之后不要重排/插入到中间；重排会让旧 checkpoint 与标注语义错位。
-2. **`DataLoader` 不会自动读 `dataset.collate_fn`**：`BaseDataset.__init__` 不注入 collate、`DataLoader` 也不读该属性。检测/分割必须显式 `DataLoader(ds, ..., collate_fn=ds.collate_fn)`；`tools/train.py` 已用 `getattr(ds, "collate_fn", None)` 接线。公开预设数据集的类级 `collate_fn` 会被 `BaseDataset` 实例属性遮蔽（`BUG-008`），检测/分割预设首个 batch 崩溃。
+2. **`DataLoader` 不会自动读 `dataset.collate_fn`**：`BaseDataset.__init__` 不注入 collate、`DataLoader` 也不读该属性。检测/分割必须显式 `DataLoader(ds, ..., collate_fn=ds.collate_fn)`；`tools/train.py` 已用 `getattr(ds, "collate_fn", None)` 接线。**自定义 dataset 的类级 `collate_fn` 从 v2.0.2 起是有效缺省**：`BaseDataset.__init__` 在显式参数为 `None` 时回退到子类类级属性（`staticmethod` 会解包），显式传参优先；公开预设的 `collate_fn` 不再被实例属性遮蔽，检测/分割预设 DataLoader 可用（`BUG-008` 已修复）。
 3. **`label` 的类型有两种**：`DVXDataset` 不传 `transforms` 时 `label` 是 Python `int`；用任务预设 transforms（如 `ClassificationTransforms`）后 `label` 是 `torch.long` 的 0 维 Tensor，默认 collate 后变 `(B,)` long。
 4. **空标注是合法负样本**：检测给 `boxes (0,4) float32` + `labels (0,) int64`，分割给全背景 mask；不要因「没有目标」丢样本。
 5. **`image_data` 与 `ignore_labels`**：内嵌 `imageData` 默认忽略并告警；`ignore_labels` 在未知标签检查前丢弃。分割的 `__background__` 只是 0 号类占位，不是「忽略全部背景」的开关（见 4.7）。
-6. **公开数据集预设当前不可直接依赖**：`train` 参数在多数预设里被忽略导致 val==train（`BUG-007`）、类别 id 未重映射（`BUG-048`）；别名只有 `imagefolder`（**不存在 `image_folder`**）；COCO 构造是 `root + split + year`（**没有 `ann_file` 参数**）。训练请优先用 DVX。
-7. **分割草稿缺 `__background__`**：`init_dataset --data-type segmentation` 生成的 classes 只有 polygon 类别、没有 0 号背景（`BUG-009`）；直接训练会把背景像素当 0 号前景类。请手动把 `__background__` 放到 `classes` 首位（真实 `seg` spec 就是这么写的）。
+6. **公开数据集预设（可选）**：v2.0.2 起预设统一接受可选 `train: Optional[bool]`，有效 `split` 由 `train` 推导（`True → train`、`False → val`，VOC 系列对应 `image_set`）；显式 `split` 在编程式调用时优先。**训练入口禁止在 `data` 里写 `split` / `image_set`**：`tools/train.py::build_data` 会为 train/val 分别传 `train=True/False`，再显式指定这两个键会让两侧落到同一子集，因此直接抛 `ConfigError`。ImageFolder 风格预设要求 `root/<split>/<class>/*` 布局；扁平布局 `root/<class>/*` 只在训练侧兼容，**验证侧报 `FileNotFoundError`**（不再静默回退到训练数据）。仍存在的限制：COCO/Cityscapes/ADE20K 的类别 id 未重映射（`BUG-048`，`LIM-008`）→ 真实训练仍建议统一转 DVX；COCO/VOC/Cityscapes/ADE20K 真实下载链路尚未联网 E2E，单测只覆盖构造参数与目录布局（`TD-036`）。别名只有 `imagefolder`（**不存在 `image_folder`**）；COCO 构造是 `root + split + year`（**没有 `ann_file` 参数**）。
+7. **分割草稿自动补 `__background__`**：`init_dataset --data-type segmentation` 生成草稿时会把 `__background__` 放到 `classes[0]`（labelme 里同名标签会去重）；`load_spec` 对分割 spec 强制 `classes[0] == "__background__"`，缺失/位置不对直接 `DatasetSpecError`（`BUG-009` 已修复）。**存量外部 seg spec 需要迁移**：加载前手工把 `__background__` 移到首位，否则背景像素会被当成 0 号前景类、训练直接报错。
 8. **尺寸不一致无校验**：labelme 的 `imageWidth/Height` 与图片实际尺寸不比对，`check_dataset` 只统计不判定（`BUG-052`）；导入数据前先自查。
 
 ### 4.7 方法学警示（评估结论前必读）

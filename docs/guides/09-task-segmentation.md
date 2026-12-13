@@ -3,7 +3,7 @@
 > 状态: 生效
 > 受众: user
 > 更新触发: 修改分割数据/mask 语义、分割头装配、默认损失与指标、MaskFormer full 模式或推理/导出行为时（改 `dvisionix/models/heads/segmentation/`、`dvisionix/models/losses/segmentation.py`、`dvisionix/metrics/segmentation.py`、`configs/segmentation/` 必须同步本页）
-> 相关: [contracts/04-models.md](../contracts/04-models.md)（`C-MOD-18`）、[contracts/03-data.md](../contracts/03-data.md)、[domain/coordinates-and-masks.md](../domain/coordinates-and-masks.md)、`DR-BOX-06`、`DR-BOX-07`、`BUG-014`、`BUG-009`、`BUG-024`、`BUG-026`、`BUG-027`、`BUG-044`、`LIM-006`、`LIM-013`、[todo/bugs.md](../todo/bugs.md)、[todo/status.md](../todo/status.md)
+> 相关: [contracts/04-models.md](../contracts/04-models.md)（`C-MOD-18`）、[contracts/03-data.md](../contracts/03-data.md)、[domain/coordinates-and-masks.md](../domain/coordinates-and-masks.md)、`DR-BOX-06`、`DR-BOX-07`、`BUG-014`、`BUG-024`、`BUG-026`、`BUG-027`、`BUG-044`、`LIM-006`、`LIM-013`、[todo/bugs.md](../todo/bugs.md)、[todo/status.md](../todo/status.md)
 
 本页讲语义分割的**数据 → 训练 → 指标口径**，以及实例/全景分割（MaskFormer/Mask2Former）的现状与缺口。mask 的 dtype/背景/ignore 语义以 [domain/coordinates-and-masks.md](../domain/coordinates-and-masks.md) 的 `DR-BOX-06/07` 为权威；组件模板见 [06-custom-components.md](06-custom-components.md)。
 
@@ -33,7 +33,7 @@ version: 1
 data_type: segmentation
 layout: labelme
 root: ./data/my_seg
-classes: [__background__, road, sky]   # 0 号必须固定为 __background__
+classes: [__background__, road, sky]   # 0 号必须固定为 __background__（load_spec 强制）
 seg_mode: semantic                     # 本期只实现 semantic
 ignore_index: 255                      # 训练侧忽略像素；注意当前 DVXDataset 不消费该字段（BUG-014）
 splits: {mode: ratio, ratio: {train: 0.8, val: 0.2}, seed: 42, stratify: none}
@@ -45,7 +45,7 @@ parse:
 
 - labelme 分割**只保留 polygon**（`shape_types` 映射到 segmentation 的形状），矩形计入跳过数。
 - mask **按需栅格化**：`__getitem__` 时由 `segments`/`segment_labels` 生成 `int64` 掩码，背景填 0、后写多边形覆盖先写、坐标先 clip 再四舍五入；不缓存整 split 掩码（`DR-BOX-07`）。
-- 类别表顺序就是 label id：`classes[0]` 不是背景时，栅格化背景 0 会被当成 0 号前景类（`init_dataset` 分割草稿当前正是这个问题，`BUG-009`；生成后务必人工把 `__background__` 补到 0 号）。
+- 类别表顺序就是 label id：**`classes[0]` 必须固定为 `__background__`**（v2.0.2 起 `load_spec` 强制，否则抛 `DatasetSpecError`）；`init_dataset --data-type segmentation` 生成草稿时会自动把 `__background__` 补到 0 号并去重（`BUG-009` 已修复）。**存量外部 seg spec 需要迁移**：加载前手工把 `__background__` 移到首位（其余类别相对顺序不变），否则背景像素会被当成 0 号前景类、训练直接报错。
 - 训练/验证切分语义与数据体检（`tools/check_dataset.py --spec <spec> --split-preview`）见 [04-datasets.md](04-datasets.md)。
 
 ## 3. 训练配置
@@ -105,7 +105,7 @@ out = model(torch.randn(2, 3, 128, 128))     # (2, 4, 128, 128)
 
 - **`__background__` 计入 mIoU**：`MeanIoU` 对“并集非空”的所有类取均值，包含 0 号背景类；工业数据背景占比高时，背景 IoU 接近 1 会把 mIoU 拉高，而前景可能完全没学会。数值示例：99 个背景像素 + 1 个前景像素、模型把全部像素预测成背景 → `mIoU = 0.495`（背景 IoU=0.99、前景 IoU=0），看起来“接近 50 分”实际前景全错。报告 mIoU 时必须同时给 per-class IoU 与前景类均值（`per_class=True`），并与 Cityscapes/ADE20K 口径说明是否含背景（`BUG-014`）。
 - **DVX 栅格化不消费 `spec.ignore_index`**：掩码背景固定 0，`ignore_index` 目前只校验与展示（`BUG-014`）；若真实数据有 void 像素，必须让数据侧真的产出 255（或调整损失/指标的 `ignore_index`），否则“忽略”空转。训练配置请与 spec 的 `ignore_index` 人工保持一致（`LIM-007`）。
-- **`init_dataset` 分割草稿缺 `__background__`**：背景像素会被当成 0 号前景类，标签语义与 mIoU 同时错（`BUG-009`）；使用前人工修正 `classes`。
+- **分割 spec 必须自带 0 号 `__background__`**：v2.0.2 起 `load_spec` 强制 `classes[0] == "__background__"`，存量外部 spec 不迁移就加载报 `DatasetSpecError`；`init_dataset` 新草稿会自动补（`BUG-009` 已修复）。背景像素被当 0 号前景类的语义错误已由该校验兜住。
 - **`val_loss` 是像素 CE**，与 mIoU 不同向；早停/选 best 用哪个键要先想清楚。
 
 ## 6. MaskFormer / Mask2Former（实例 / 全景）

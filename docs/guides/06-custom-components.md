@@ -3,7 +3,7 @@
 > 状态: 生效
 > 受众: user
 > 更新触发: 修改扩展点基类/注册机制/选择器优先级/组件装配契约/“成套交付”流程时（改 `dvisionix/registry.py`、`models/`、`data/`、`metrics/`、`training/callbacks/` 的公开基类必须同步本页）
-> 相关: [contracts/02-registry.md](../contracts/02-registry.md)、[contracts/04-models.md](../contracts/04-models.md)、[contracts/03-data.md](../contracts/03-data.md)、[contracts/05-training.md](../contracts/05-training.md)、[domain/model-dev-rules.md](../domain/model-dev-rules.md)、`DR-MODEL-02`、`DR-MODEL-04`、`DR-MODEL-10`、`DR-MODEL-11`、`BUG-008`、`BUG-023`、`BUG-030`、[todo/bugs.md](../todo/bugs.md)、[todo/status.md](../todo/status.md)
+> 相关: [contracts/02-registry.md](../contracts/02-registry.md)、[contracts/04-models.md](../contracts/04-models.md)、[contracts/03-data.md](../contracts/03-data.md)、[contracts/05-training.md](../contracts/05-training.md)、[domain/model-dev-rules.md](../domain/model-dev-rules.md)、`DR-MODEL-02`、`DR-MODEL-04`、`DR-MODEL-10`、`DR-MODEL-11`、`BUG-023`、`BUG-030`、[todo/bugs.md](../todo/bugs.md)、[todo/status.md](../todo/status.md)
 
 本页回答「我写了一个自研 layer / backbone / head / loss / metric / callback / transform / dataset / model，怎么注册、怎么在配置里选中、必须满足哪些契约、怎么证明它是活的」。注册与构建机制以 [contracts/02-registry.md](../contracts/02-registry.md) 为准，组件契约以 [contracts/04-models.md](../contracts/04-models.md) 为准；本页只给可执行的最小模板与踩坑清单。
 
@@ -256,7 +256,7 @@ class MyDataset(BaseDataset):
         super().__init__(samples, transforms=transforms, collate_fn=collate_fn)
 ```
 
-**配置引用**：`data.dataset: my_dataset`（`tools/train.py` 对非 `dvx`/`custom`/`synthetic` 走 `build_dataset({"type": ...})`）。**契约**（`C-DATA-01/02`）：样本是普通 dict，`image` 必填（numpy uint8 RGB / 路径 / Tensor），按任务含 `label` / `boxes`+`labels` / `mask`；`__getitem__` 返回 dict 而非 `Sample` 实例；未知字段每个名字只告警一次；**变长字段必须显式传 `collate_fn`**（`DataLoader` 不会自动读 dataset 属性；`BaseDataset.__init__` 的实例 `collate_fn=None` 会遮蔽类属性，`BUG-008`）；给 `data_type` 属性才会被任务↔数据契约校验，否则放行。
+**配置引用**：`data.dataset: my_dataset`（`tools/train.py` 对非 `dvx`/`custom`/`synthetic` 走 `build_dataset({"type": ...})`）。**契约**（`C-DATA-01/02`）：样本是普通 dict，`image` 必填（numpy uint8 RGB / 路径 / Tensor），按任务含 `label` / `boxes`+`labels` / `mask`；`__getitem__` 返回 dict 而非 `Sample` 实例；未知字段每个名字只告警一次；**变长字段需要 `collate_fn`**：`DataLoader` 不会自动读 dataset 属性，使用方仍要显式 `DataLoader(..., collate_fn=ds.collate_fn)`；`BaseDataset.__init__` 的缺省行为已修正（`BUG-008` 已修复）——显式参数优先，参数为 `None` 时回退子类**类级** `collate_fn`（`staticmethod` 会解包），因此「类级挂 `collate_fn` + 构造不传」现在能生效；给 `data_type` 属性才会被任务↔数据契约校验，否则放行。
 
 ### 4.10 整体模型（示例为最小形态）
 
@@ -301,7 +301,7 @@ class MyCNN(BaseModel):
 - **能力声明**：`task_type` 类属性**不会**被 `BaseModel.__init__` 的 `None` 覆盖（`DR-MODEL-11`）；网上/旧文档“只写类属性会被实例 None 覆盖”的说法与当前实现相反。多能力模型用 `supported_tasks`。
 - **注册表惰性**：不 `import dvisionix.models` / `data` / `training` 就拿到空表；`keys()` 是活视图且按插入序，遍历时不要注册。
 - **指标集合**：`MetricCollection` 构造时会 `reset()` 所有成员；成员 `name` 重复直接 `ValueError`。
-- **collate 遮蔽**：`BaseDataset` 子类用 `staticmethod` 挂 `collate_fn` 会被实例属性盖掉（`BUG-008`），请显式传 `collate_fn=`。
+- **collate 缺省回退**：`BaseDataset` 子类用 `staticmethod` 挂 `collate_fn`，构造时不传 `collate_fn` 会回退到类级属性、显式传参优先（`BUG-008` 已修复）；但 `DataLoader` 侧仍必须显式 `collate_fn=ds.collate_fn`（框架不会自动读 dataset 属性）。
 - **YAML 里的 `loss`/`metrics` 列表**：`tools/train.py` 对二者做 `dict(...)`，YAML list 会 `TypeError`（`BUG-030`）；多损失请编程式 `LossComposer`。
 
 ## 7. 相关文档

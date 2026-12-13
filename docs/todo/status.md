@@ -67,7 +67,7 @@
 | pytest 全量（含 slow） | ✅ 1153 passed / 1 skipped（快测 1132 passed / 1 skipped / 21 deselected） | 项目环境实测（P0 修复批次后） |
 | 分层检查 | ✅ 197 文件 / 4 例外 20 命中 / 0 违规 | `tools/check_layering.py`（P0 批次后实测） |
 | 文档检查 | ✅ 0 错误 0 警告（58 篇当前文档 / 790 链接 / 312 ID / 12 局部导航） | `python tools/check_docs.py`（P0 文档同步后实测） |
-| 文档清单漂移 | ❌ **待重生成**：`--check` 因 P0 代码变更漂移失败（`docs/contracts/_inventory.md`），Lead 确认后重生成 | `python tools/gen_docs_inventory.py --check` |
+| 文档清单漂移 | ✅ `python tools/gen_docs_inventory.py --check` 通过（459 行清单已随 P0 重生成） | `python tools/gen_docs_inventory.py --check`（P0 文档同步后实测） |
 | 打包契约 | ✅ 含在全量 pytest 中通过（slow 门禁） | `pytest tests -q` |
 | 发布门禁 | 现状：打 tag 直接发布，无测试依赖、无版本一致性校验（待修，见 `TD-028`） | 代码事实 |
 
@@ -80,3 +80,4 @@
 | 2026-12-13 | P3 用户指南 15 篇 + README 重写；P4 局部导航 12 个 + 历史归档迁移（`docs/history/` → `docs/archive/`）；P5 引用迁移（CodePlan 退役，42 文件注释改为 ADR/DR） | P3–P5 |
 | 2026-12-13 | P6 收口：`tools/check_docs.py` 全绿、`tools/gen_docs_inventory.py` 生成 459 行清单、CI 接入两项文档门禁；全量测试 1089 passed / 1 skipped；ruff/black/layering 全绿 | P6 实测 |
 | 2026-12-13 | P0 正确性修复批次（BUG-001…BUG-010 fixed）：全量 1153 passed / 1 skipped；同步 `bugs.md`（fixed 状态 + `fixed@commit` + 测试名）、`roadmap.md`（v2.0.2 进度）、`tech-debt.md`（新增 3 条遗留）、本文件基线与门禁 | P0 修复后实测 |
+| 2026-12-13 | P0 修复后的文档同步（A/B 路）：inventory 已随 P0 重生成（459 行），`gen_docs_inventory --check` 恢复通过；用户指南 / 未实现清单按修复事实改写 | P0 文档同步 |
