@@ -250,15 +250,21 @@ class ONNXExporter(BaseExporter):
                 raise ImportError(
                     "backend='dynamo' 需要安装 onnxscript：pip install onnxscript"
                 ) from exc
-            torch.onnx.export(
-                self.model,
-                args,
-                output_path,
-                opset_version=opset_version,
-                input_names=input_names,
-                output_names=output_names,
-                dynamo=True,
-            )
+            # dynamo 后端同样必须临时切到 eval：torch.onnx.export(..., dynamo=True)
+            # 不会替调用方切换模式（只对 training=True 发一条警告），训练态的
+            # BatchNorm / Dropout 会被写进 ONNX，导出结果与 PyTorch eval 不一致
+            # （`BUG-042`）。`_temporary_eval` 在 finally 中恢复原设备与 train/eval
+            # 状态，因此异常路径也不会把调用方模型留在 eval（`DR-MODEL-02`）。
+            with self._temporary_eval():
+                torch.onnx.export(
+                    self.model,
+                    args,
+                    output_path,
+                    opset_version=opset_version,
+                    input_names=input_names,
+                    output_names=output_names,
+                    dynamo=True,
+                )
         else:
             with self._temporary_eval():
                 torch.onnx.export(
