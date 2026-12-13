@@ -30,7 +30,8 @@ from torch.utils.data import DataLoader
 from ..utils import get_device, set_seed
 from ..utils.logging import TrainingLogger
 from .callbacks import Callback, CallbackList, ModelCheckpoint, ProgressBar
-from .checkpoint import strip_wrapper_prefixes
+from .checkpoint import normalise_state_dict as _normalise_state_dict
+from .checkpoint import unwrap_module as _unwrap_module
 from .contract import check_batch_fields, check_task_data, check_task_model
 from .tasks import BaseTask
 
@@ -42,23 +43,6 @@ from .tasks import BaseTask
 #: 让 resume 后能写回「前 + 后」的 history.csv 与绝对 ``best_epoch``（BUG-028）；
 #: 旧 v1 文件缺少这些字段时按空历史加载，行为向后兼容。
 CHECKPOINT_SCHEMA_VERSION = 2
-
-
-def _unwrap_module(model: Any) -> Any:
-    """剥掉 DDP / torch.compile 的包装，拿到真正的模型对象。
-
-    ``save_checkpoint`` 时 ``self.model`` 可能已被 DDP 或 ``torch.compile`` 包装，
-    直接取类名会得到 ``DistributedDataParallel`` / ``OptimizedModule``，
-    让「模型类型一致性」校验在单卡/多卡之间误报。
-    """
-    seen = set()
-    while model is not None and id(model) not in seen:
-        seen.add(id(model))
-        inner = getattr(model, "module", None) or getattr(model, "_orig_mod", None)
-        if inner is None or inner is model:
-            break
-        model = inner
-    return model
 
 
 def _flatten_metric_values(logs: Dict[str, Any]) -> Dict[str, Any]:
@@ -83,35 +67,6 @@ def _flatten_metric_values(logs: Dict[str, Any]) -> Dict[str, Any]:
         else:
             flat[key] = value
     return flat
-
-
-def _normalise_state_dict(state: Dict[str, Any], model: nn.Module) -> Dict[str, Any]:
-    """让 checkpoint 里 ``model_state_dict`` 的键与 ``model`` 匹配。
-
-    历史 checkpoint 存的是 ``self.model.state_dict()``，而 ``self.model`` 可能已被
-    DDP（``module.``）或 ``torch.compile``（``_orig_mod.``）包装。跨模式续训
-    （多卡产物→单卡、compile 产物→普通模型）时键对不上，``strict=True`` 会抛
-    "Missing/Unexpected keys"，而元信息校验因为特意 unwrap 过反而是通过的，
-    报错极具误导性。
-
-    ``save_checkpoint`` 现在统一存**未包装**的键；这里兼容三种情况：
-    键已匹配、需要剥前缀、需要补前缀。都不匹配时原样返回，交给
-    ``load_state_dict`` 报出真实的缺失/多余键。
-    """
-    target_keys = set(model.state_dict().keys())
-    if set(state.keys()) == target_keys:
-        return state
-
-    stripped = strip_wrapper_prefixes(state)
-    if set(stripped.keys()) == target_keys:
-        return stripped
-
-    for prefix in ("module.", "_orig_mod.", "module._orig_mod."):
-        if target_keys and all(k.startswith(prefix) for k in target_keys):
-            candidate = {prefix + k: v for k, v in stripped.items()}
-            if set(candidate.keys()) == target_keys:
-                return candidate
-    return state
 
 
 def _make_scaler(amp: bool, device: torch.device):

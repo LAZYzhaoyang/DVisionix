@@ -32,6 +32,51 @@ def strip_wrapper_prefixes(state: Dict[str, Any]) -> Dict[str, Any]:
     return stripped
 
 
+def unwrap_module(model: Any) -> Any:
+    """剥掉 DDP（``.module``）/ ``torch.compile``（``._orig_mod``）包装，拿到真实模型。
+
+    ``Trainer.model`` 在 ``fit`` 里可能已被包装，而磁盘 checkpoint 保存的是
+    **未包装**的 state_dict。比较/加载权重前必须先拿到真实模型，否则包装前缀会让
+    键集合对不上（严重时 ``strict=False`` 静默一个张量都不加载，`BUG-029`）。
+    支持两种包装叠加（先 compile 后 DDP 等），也兼容传入未包装模型/``None``。
+    """
+    seen = set()
+    while model is not None and id(model) not in seen:
+        seen.add(id(model))
+        inner = getattr(model, "module", None) or getattr(model, "_orig_mod", None)
+        if inner is None or inner is model:
+            break
+        model = inner
+    return model
+
+
+def normalise_state_dict(state: Dict[str, Any], model: nn.Module) -> Dict[str, Any]:
+    """让 checkpoint 里的 ``state_dict`` 键与 ``model`` 匹配。
+
+    完整 checkpoint 存的是**未包装**键，但历史 checkpoint / 第三方权重可能带
+    DDP（``module.``）或 ``torch.compile``（``_orig_mod.``）前缀；跨模式加载
+    （多卡产物→单卡、compile 产物→普通模型）时 ``strict=True`` 会抛
+    "Missing/Unexpected keys"，而 ``strict=False`` 会静默丢权重。
+
+    兼容三种情况：键已匹配、需要剥前缀、需要补前缀。都不匹配时原样返回，
+    交给调用方按匹配覆盖率判断是否真的加载成功。
+    """
+    target_keys = set(model.state_dict().keys())
+    if set(state.keys()) == target_keys:
+        return state
+
+    stripped = strip_wrapper_prefixes(state)
+    if set(stripped.keys()) == target_keys:
+        return stripped
+
+    for prefix in ("module.", "_orig_mod.", "module._orig_mod."):
+        if target_keys and all(k.startswith(prefix) for k in target_keys):
+            candidate = {prefix + k: v for k, v in stripped.items()}
+            if set(candidate.keys()) == target_keys:
+                return candidate
+    return state
+
+
 def load_backbone(
     model: nn.Module,
     path: str,
@@ -84,4 +129,10 @@ def load_backbone(
     return {"missing": missing, "unexpected": unexpected}
 
 
-__all__ = ["load_backbone"]
+__all__ = [
+    "WRAPPER_PREFIXES",
+    "load_backbone",
+    "normalise_state_dict",
+    "strip_wrapper_prefixes",
+    "unwrap_module",
+]
