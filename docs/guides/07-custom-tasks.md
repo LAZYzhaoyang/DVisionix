@@ -1,0 +1,185 @@
+# 自定义任务与训练接线（用户指南）
+
+> 状态: 生效
+> 受众: user
+> 更新触发: 修改 `BaseTask` 契约/任务钩子、`config/schema.py::TASK_TYPES`、`tools/train.py::_TASK_MAPPING`、三级契约校验时机或 `Task` 默认损失/指标时（改 `dvisionix/training/tasks/`、`dvisionix/training/contract.py`、`tools/train.py` 必须同步本页）
+> 相关: [contracts/05-training.md](../contracts/05-training.md)、[contracts/04-models.md](../contracts/04-models.md)、[domain/model-dev-rules.md](../domain/model-dev-rules.md)、`DR-TRAIN-14`、`DR-MODEL-11`、`LIM-015`、`BUG-030`、`BUG-036`、[todo/bugs.md](../todo/bugs.md)、[todo/unimplemented.md](../todo/unimplemented.md)、[todo/status.md](../todo/status.md)
+
+本页讲两件事：**怎么实现一个自定义训练任务（`BaseTask`）**，以及**它怎么被训练入口接上**（配置驱动或编程式）。契约原文在 [contracts/05-training.md](../contracts/05-training.md) 的 `C-TRAIN-01/02/03/11`，能力声明在 [contracts/04-models.md](../contracts/04-models.md) 的 `C-MOD-01/02`；本页只给可执行步骤与错配修复。
+
+## 1. 你能做什么
+
+| 路径 | 做法 | 何时用 |
+|---|---|---|
+| 复用内置任务 | 只换模型/损失/指标 | 分类/检测/分割/多任务分类/SimCLR 的常规变体 |
+| 继承内置任务 | `class MyTask(DetectionTask)` 只覆盖需要改的步骤 | 改 loss 计算、日志或指标口径 |
+| 自定义任务 + 编程式 | `Trainer(task, loaders)` | 新任务语义、离线评估、特殊数据源 |
+| 自定义任务 + 配置驱动 | 注册 `TASKS` + `build_transforms` + `task.type` | 需要 `tools/train.py` 统一产物/回调/resume |
+
+不适用：`multi_label` / `maskformer` / `linear_eval` 没有配置驱动入口（`LIM-015`，详见 §5.3）；多任务分类无推理/导出（`LIM-002`）。
+
+## 2. 前置条件
+
+- 项目环境（`conda activate dvisionix`；本机 `/data/lzy/Env/condaEnvs/dvisionix/bin/python`）；示例按 v2.0.1 实现核对，均为**最小形态**示例。
+- 先读 [contracts/05-training.md](../contracts/05-training.md)：`Trainer` 生命周期、回调顺序、checkpoint 契约都不由任务控制。
+- 自定义任务模块**不会被自动发现**：配置驱动路径要求当前进程里已经 `import` 该模块（触发 `@TASKS.register()`），否则 `TASKS.get` 直接 `KeyError`。
+
+## 3. `BaseTask` 契约（必须实现 / 可选覆盖）
+
+| 成员 | 签名 | 契约 |
+|---|---|---|
+| `task_type` | 类属性 `str` | 任务类型名，用于日志/报错；**不是**配置顶层 `task_type` |
+| `accepted_model_tasks` | 类属性 `tuple[str, ...]` | 任务可接受的模型能力；空 = 未声明（跳过该校验） |
+| `accepted_data_types` | 类属性 `tuple[str, ...]` | 与 DVX `data_type` 对齐；空 = 跳过 |
+| `required_batch_fields` | 类属性 `tuple[str, ...]` | 默认 `("image",)`；必须覆盖 `training_step` 真正读取的键 |
+| `build_transforms` | `@classmethod (train: bool, image_size: int)` | 返回预设 `TransformPipeline`；返回 `None` 时 `tools/train.py` 抛 `ConfigError` |
+| `training_step` | `(model, batch, device) -> dict`（抽象） | 必须返回含 `loss` 的 dict；其余标量键进日志 |
+| `validation_step` | `(model, batch, device) -> dict`（抽象） | 返回 `{"loss", "preds", "targets"}` 供 epoch 汇总与指标更新 |
+| `update_metrics` | `(preds, targets) -> None` | 默认广播给 `self.metrics.update`；检测/掩码类任务需覆盖 |
+| `on_validation_epoch_end` | `() -> dict[str, float]` | compute 并 reset 指标；Trainer 每个验证 epoch **只调一次**（`DR-TRAIN-02`） |
+| `configure_optimizers` | `(model) -> dict` | 默认按 `optimizer_cfg`/`scheduler_cfg` 构建，返回 `{"optimizer","lr_scheduler","monitor"}` |
+| `reset_metrics` / `to_device` | — | 重置指标 / 按 `self.non_blocking` 递归搬运 batch |
+| `state_dict` / `load_state_dict` | 可选 | 有可学习内部状态（如线性头）时实现，才进 checkpoint 的 `task_state_dict` |
+
+**默认值**：`loss`/`metrics` 为 `None` 时任务自己决定默认（内置任务在 `__init__` 里设默认，见下表）；`optimizer_cfg` 默认 `{"type":"adam","lr":1e-3}`，`scheduler_cfg` 默认 `{"type":"reduce_on_plateau","monitor":"val_loss"}`。内置任务的默认损失/指标：`ClassificationTask`→CrossEntropy / accuracy 等预设；`DetectionTask`→`GridDetectionLoss`（**注意：它只配 toy `GridDetectionModel`**，组件化检测器必须在配置里显式改 `loss`）/ 检测 mAP 预设；`SegmentationTask`→`CrossEntropy(ignore_index=255)` / mIoU+像素准确率；`MaskFormerTask`→`MaskFormerLoss` / mask AP（`panoptic=True` 另加 PQ/SQ/RQ）。
+
+## 4. 最小自定义任务（示例为最小形态）
+
+```python
+import torch
+from dvisionix.data.transforms import ClassificationTransforms
+from dvisionix.metrics import get_preset_metrics
+from dvisionix.models.losses import CrossEntropy
+from dvisionix.registry import TASKS
+from dvisionix.training import BaseTask
+
+@TASKS.register()                       # TASKS 约定单键（类名）；配置里 type 写类名
+class MyClassificationTask(BaseTask):
+    task_type = "classification"
+    accepted_model_tasks = ("classification",)
+    accepted_data_types = ("classification",)
+    required_batch_fields = ("image", "label")
+
+    def __init__(self, num_classes=None, **kwargs):
+        super().__init__(**kwargs)      # kwargs 含 optimizer_cfg/scheduler_cfg/loss/metrics
+        self.num_classes = num_classes
+        if self.loss is None:
+            self.loss = CrossEntropy()
+        if self.metrics is None:
+            self.metrics = get_preset_metrics("classification", num_classes)
+
+    @classmethod
+    def build_transforms(cls, train: bool, image_size: int):
+        return ClassificationTransforms(train=train, image_size=image_size)
+
+    def training_step(self, model, batch, device):
+        images = self.to_device(batch["image"], device)
+        labels = self.to_device(batch["label"], device)
+        logits = model(images)
+        return {"loss": self.loss(logits, labels)}
+
+    def validation_step(self, model, batch, device):
+        with torch.no_grad():
+            images = self.to_device(batch["image"], device)
+            labels = self.to_device(batch["label"], device)
+            logits = model(images)
+            loss = self.loss(logits, labels)
+        return {"loss": loss, "preds": logits, "targets": labels}
+```
+
+配置里复用现有 `task_type` 五值之一，再用 `task.type` 指定自定义任务（推荐路径，**无需改框架代码**）：
+
+> 若模型使用 margin 头（ArcFace/CosFace/…），`training_step` 必须改成 `model(images, labels=labels)` 才能让 margin 生效（内置 `ClassificationTask` 已这样做）；普通头会忽略该关键字。
+
+```yaml
+# 注意：入口不会 import 你的模块；启动脚本里先 `import my_tasks` 再调 tools/train.py 的 main
+task_type: classification
+task:
+  type: "MyClassificationTask"
+  num_classes: 4
+model: {type: "simple_cnn", num_classes: 4, in_channels: 3}
+data: {dataset: "synthetic", image_size: 32, num_samples: 8, val_samples: 4}
+training: {num_epochs: 1, batch_size: 4, device: "cpu", num_workers: 0, early_stopping: {enabled: false}}
+checkpoint: {save_dir: "checkpoints", monitor: "val_loss", mode: "min"}
+```
+
+```bash
+python tools/train.py --config my_task.yaml --work-dir /tmp/my_task --force
+```
+
+## 5. 配置驱动接线步骤
+
+### 5.1 入口实际做了什么
+
+1. `Config.from_yaml` → `validate([...])`（必填 `task_type` / `model.num_classes` / `training.num_epochs`；多任务分类免 `model.num_classes`）→ `validate_schema(task_type)`。
+2. `build_task_cfg(cfg)`：取 `task.type`；**缺省**才用 `_TASK_MAPPING[cfg.task_type]`；非多任务时注入 `num_classes=cfg.model.num_classes`；从 `training.optimizer` + `learning_rate`/`weight_decay` 组 `optimizer_cfg`；`training.scheduler` → `scheduler_cfg`；配置里的 `loss`/`metrics` 转 dict 后注入（YAML **list** 形式会 `dict(list)` 崩，`BUG-030`；`metrics` 用 mapping 写法也会被 `MetricCollection` 逐键构建而 `KeyError`——**训练 YAML 的 `metrics` 目前实际不可用**，指标请用任务默认预设或在 `__init__` 里显式构造）。
+3. `build_task(...)` 走 `TASKS` 注册表实例化（约定单键：类名；`register(name=...)` 在机制上可用，但自定义任务请沿用单键，便于与内置任务口径一致）。
+4. `build_transforms(task, image_size, train)` 调任务的 `build_transforms`；返回 `None` → `ConfigError`。
+5. 数据 → 模型 → `build_trainer` → `Trainer.fit`（见 §6）。
+
+### 5.2 任务类型与映射（唯一权威来源）
+
+- 配置顶层 `task_type` 只接受 `dvisionix/config/schema.py::TASK_TYPES` 的值：`classification` / `detection` / `segmentation` / `multi_task_classification` / `simclr`。
+- 缺省任务映射 `tools/train.py::_TASK_MAPPING` 与 `TASK_TYPES` 的键集合必须完全一致（`tests/test_config/test_schema.py::test_task_mapping_covers_all_task_types` 守护）；`test_e2e_configs.py` 自动发现 `configs/**` 并真实训练 1 epoch。
+- 注意两个“任务类型”不是一回事：模型侧 `BaseModel.task_type` 只有 `classification`/`detection`/`segmentation` 三值（`C-MOD-03`）。
+
+### 5.3 真正新增一个 `task_type`（要改框架代码）
+
+1. 在 `config/schema.py::TASK_TYPES` 追加类型名（否则顶层 `task_type` 直接 `ValueError`）。
+2. 在 `tools/train.py::_TASK_MAPPING` 追加“类型 → 任务类名”，并同步 `tests/test_config/test_schema.py` 的一致性断言。
+3. 需要合成数据自检时在 `tools/train.py::build_synthetic_dataset` 增加该类型的分支（否则抛“合成数据不支持”）。
+4. 任务类注册 + `build_transforms` + 默认 loss/metrics；补 `configs/**` 官方配置并登记 E2E。
+5. 同步 `docs/contracts/05-training.md` 的 `C-TRAIN-03` 任务表与 `CHANGELOG`/ADR（public 行为变化）。
+
+**当前接线现状**：`multi_label`（`MultiLabelTask`）、`maskformer`（`MaskFormerTask`，其 `task_type` 仍是 `segmentation`）、`linear_eval`（`LinearEvalTask`）三个任务类存在，但都没有完整的配置驱动链路：前两者没有 `TASK_TYPES` 值，DVX 也不产生 `multi_label`/`instance_segmentation`/`panoptic_segmentation` 数据；`linear_eval` 只有模板配置 `configs/classification/linear_eval.yaml`（需外部预训练 checkpoint，且默认 monitor 缺口见 `BUG-036`）。**请编程式构建 Task + Trainer，或写自定义启动脚本**（`LIM-015`）。
+
+## 6. 三级契约与触发时机（`DR-TRAIN-14`）
+
+`Trainer.fit(model)` 的顺序：`set_seed` → **契约校验（早于任何包装）** → `_wrap_model`（device → compile → DDP）→ `configure_optimizers` → resume → 回调 → epoch 循环；`check_batch_fields` 在**第一个训练 batch** 前只执行一次。
+
+| 级别 | 校验函数 | 检查内容 | 失败异常 | 时机 |
+|---|---|---|---|---|
+| 任务 ↔ 模型 | `check_task_model(task, model, dataset)` | 模型能力 ∩ `accepted_model_tasks` 非空；数据集与模型类别数一致（单任务整数、多任务 `{任务: 类别数}` 逐任务） | `TaskModelMismatchError` / `TaskDataMismatchError` | `fit` 开始、包装前 |
+| 任务 ↔ 数据 | `check_task_data(task, dataset)` | `DVXDataset.data_type` ∈ `accepted_data_types`；无 `data_type` 属性的数据集放行 | `TaskDataMismatchError` | 同上 |
+| batch ↔ 任务 | `check_batch_fields(task, batch)` | batch 是 dict 且含 `required_batch_fields` | `TaskDataMismatchError` | 首个训练 batch 前，一次 |
+
+**渐进式契约**：任务不声明 `accepted_model_tasks` / `accepted_data_types` 时跳过对应校验（不拿空集合比较）；`num_classes` 校验与能力声明无关，仍会执行。校验失败时 `trainer.model` 仍为 `None`、`global_step=0`，不会留下半初始化状态。
+
+## 7. 能力声明与错配修复
+
+- **模型侧**：`model_task_types()` 优先级 `supported_tasks`（非空）> `task_type` > `()`；类属性 `task_type` 不会被 `BaseModel.__init__` 的 `None` 覆盖（`DR-MODEL-11`）；非 `BaseModel` 的普通 `nn.Module` 也按同样属性读取。
+- **任务侧**：`accepted_model_tasks` 声明它接受的能力；`accepted_data_types` 与 DVX `data_type` 对齐；`required_batch_fields` 必须覆盖真实读取的键。
+- 常见错配与修复（错误消息都带“发生了什么 + 提示”）：
+
+```text
+任务 SegmentationTask 与模型 SimpleCNN 不匹配：模型声明的任务能力为 ['classification']，
+任务要求的能力为 ['segmentation']，两者没有交集。
+提示：请让模型支持 ['segmentation'] 之一（设置模型的 task_type 或 supported_tasks），
+或改用与模型能力 ['classification'] 匹配的任务；并检查配置中的 task.type 与 model.type 是否配对。
+```
+
+| 症状 | 根因 | 修复 |
+|---|---|---|
+| `TaskModelMismatchError` | 模型能力与任务要求无交集 | 改 `task.type`/`model.type` 配对，或给模型补 `task_type`/`supported_tasks` |
+| `TaskDataMismatchError`（`num_classes`） | `model.num_classes` ≠ 数据集类别数 | 让二者相等（DVX 来自 spec 的 `classes`；分割通常含 `__background__`） |
+| `TaskDataMismatchError`（`data_type`） | spec 的 `data_type` 不被任务接受 | 改 spec 或换任务；分类/检测/分割分别对应 `Classification/Detection/SegmentationTask` |
+| `TaskDataMismatchError`（缺字段） | data_type/transforms/collate 与任务不符 | 检查 `required_batch_fields` 与真实 batch；检测/分割的 `DataLoader` 必须显式传 `collate_fn` |
+| `KeyError`（找不到任务注册键） | 任务模块未 import，或注册键写错 | 启动前 `import` 自定义任务模块；用 `list(TASKS.keys())` 核对键 |
+
+多任务分类的类别数是 `{任务: 类别数}` 字典：模型 `num_classes` 也必须是对应 dict，任务名集合与每个任务的类别数都要一致，否则 `TaskDataMismatchError` 一次列出缺失/多余/不一致项。
+
+## 8. 测试要求
+
+- **契约测试**：`tests/test_training/test_contracts.py` 已参数化内置任务（能力/数据/batch/类别数分支）；自定义任务至少补：声明的类属性、`build_transforms` 非 None、`training_step`/`validation_step` 返回键、`configure_optimizers` 返回三键。
+- **装配测试**：新增官方配置会自动进入 `tests/test_e2e_configs.py` 门禁（自动发现 `configs/**`，真实训练 1 epoch）；暂时不可训练要 `KNOWN_BROKEN` + `xfail(strict=True)`，修好必须移除。
+- **DDP 测试**：CPU + gloo 双进程一致性用例（`tests/test_training/test_ddp_cpu.py`，marker `ddp`）**不需要 GPU、也不需要 torchrun**；只有 `tests/test_training/test_ddp_smoke.py` 才要求 `torchrun` + 2 张 CUDA 卡。旧文档“DDP 须 torchrun + 2 CUDA 卡”的说法不适用于 CPU gloo 用例（`DR-TEST-03`，见 [domain/testing-rules.md](../domain/testing-rules.md)）。
+- **测试纪律**：不删测试、`skip/xfail` 必须写原因并登记（`DR-TEST-08`）；合成/临时产物写 `tmp_path`，训练工作目录必须在代码库外（`DR-CFG-06`）。
+
+## 9. 相关文档
+
+- [contracts/05-training.md](../contracts/05-training.md)：`BaseTask`/`Trainer`/`Callback`/contract 的完整 API
+- [contracts/04-models.md](../contracts/04-models.md)：模型能力声明与 `decode` 契约
+- [06-custom-components.md](06-custom-components.md)：模型/loss/metric/transform 等组件的注册模板
+- [08-task-detection.md](08-task-detection.md)、[09-task-segmentation.md](09-task-segmentation.md)：两类任务的端到端路径
+- [domain/training-semantics.md](../domain/training-semantics.md)、[domain/testing-rules.md](../domain/testing-rules.md)
+- 已知限制：[todo/unimplemented.md](../todo/unimplemented.md)（`LIM-015` 等）；状态数字见 [todo/status.md](../todo/status.md)

@@ -183,7 +183,7 @@ class TestTrainer:
 
 
 class TestDDPAggregation:
-    """DDP 结果聚合的递归语义（CodePlan 7.4 步骤 2-1 / 7.1.2 D5）。
+    """DDP 结果聚合的递归语义（ADR-0009 / 7.1.2 D5）。
 
     v1.0.0 的 `_concat_objects` 对 list 与 tuple 一律 `extend`，于是检测任务的
     `preds = (boxes_list, scores_list, labels_list)` 会被拍平成 6 元组，

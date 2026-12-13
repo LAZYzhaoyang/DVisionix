@@ -64,7 +64,7 @@ def test_unknown_task_type_raises():
 
 
 def test_simclr_task_type_is_supported():
-    """simclr 必须是合法训练任务类型（CodePlan 7.1.2 D3）。
+    """simclr 必须是合法训练任务类型（ADR-0009 的 D3）。
 
     v1.0.0 的 TASK_TYPES 只有 classification/detection/segmentation，
     导致官方配置 configs/classification/simclr_synthetic.yaml 在 schema 阶段直接失败。

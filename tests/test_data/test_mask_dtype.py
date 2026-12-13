@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 # 作者: Zhaoyang Li
 # 用途: mask dtype 契约测试（ToTensor / MaskToTensor 必须稳定输出 torch.long）。
-"""mask dtype 契约测试（CodePlan 7.4 步骤 2-4 / 7.1.2 D10）。
+"""mask dtype 契约测试（ADR-0009 / 7.1.2 D10）。
 
 分割标签必须满足 ``CrossEntropyLoss`` 的 long 契约。v1.0.0 有两个漏洞：
 

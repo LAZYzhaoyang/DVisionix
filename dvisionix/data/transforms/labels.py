@@ -45,7 +45,7 @@ class MaskToTensor(BaseTransform):
 
     分割标签必须满足 ``CrossEntropyLoss`` 的 long 契约。v1.0.0 只在输入**不是**
     Tensor 时才转换，已经是 float Tensor 的 mask 会被原样保留并在 loss 处报错
-    （CodePlan 7.1.2 D10）。现在无论输入类型一律强制 long，并在转换前拦截
+    （ADR-0009 的 D10）。现在无论输入类型一律强制 long，并在转换前拦截
     两类会静默出错的情况：
 
     - 形状不是 ``(H, W)`` 或 ``(H, W, C)``；

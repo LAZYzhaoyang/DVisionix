@@ -38,7 +38,7 @@ def _flatten_outputs(outputs: Any) -> Tuple[List[torch.Tensor], List[str], Dict[
     v1.0.0 只处理**一层**的 Tensor / dict / list / tuple：检测模型的典型输出
     ``{"boxes": [t0, t1], "scores": [...], "labels": [...]}`` 或
     ``(boxes_list, scores_list, labels_list)`` 里含有 list 时，会把 list 本身当成
-    Tensor 传给 ``.numpy()`` 而直接崩；嵌套 dict 同理（CodePlan 7.1.2 D12）。
+    Tensor 传给 ``.numpy()`` 而直接崩；嵌套 dict 同理（ADR-0009 的 D12）。
 
     名称由访问路径生成（``boxes_0`` / ``aux_cls_1``），并返回
     ``{输出名: "boxes[0]"}`` 形式的人类可读路径映射，便于落盘后回溯对应关系。
@@ -149,7 +149,7 @@ class ONNXExporter(BaseExporter):
 
         v1.0.0 在 ``__init__`` 里直接 ``model.to(device).eval()``：导出一次就会永久
         改变调用者的模型（搬到 CPU、关掉训练模式），调用方毫无察觉
-        （CodePlan 7.1.2 D12）。
+        （ADR-0009 的 D12）。
         """
         device_before = self._model_device()
         training_before = self.model.training
@@ -237,7 +237,7 @@ class ONNXExporter(BaseExporter):
 
         if backend == "dynamo":
             # 参数兼容性先判：dynamo 导出改用 dynamic_shapes 描述动态维度，
-            # 静默忽略 dynamic_axes 会让「动态 batch」的承诺失效（CodePlan 7.1.2 D12）。
+            # 静默忽略 dynamic_axes 会让「动态 batch」的承诺失效（ADR-0009 的 D12）。
             if dynamic_axes:
                 raise ValueError(
                     "backend='dynamo' 不支持 dynamic_axes —— dynamo 导出需用 dynamic_shapes "

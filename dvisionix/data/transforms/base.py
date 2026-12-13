@@ -60,7 +60,7 @@ class TransformPipeline:
         ``provides_normalization`` 此前只是一个被聚合但从未被消费的标记。
         同一条流水线里出现两个归一化算子（例如手写 pipeline 里既有
         ``ImageNormalize`` 又叠了一个自带归一化的组合变换）会把像素值归一化两次，
-        得到量级完全错误、却不会报错的输入（CodePlan 7.7 步骤 5-4）。
+        得到量级完全错误、却不会报错的输入（ADR-0009）。
         """
         normalizers = [t for t in self.transforms if getattr(t, "provides_normalization", False)]
         if len(normalizers) > 1:

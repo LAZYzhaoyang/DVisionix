@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 # 作者: Zhaoyang Li
 # 用途: 统一 Evaluator 与梯度累积窗口的契约测试。
-"""统一 Evaluator 与梯度累积窗口的契约测试（CodePlan 7.5 步骤 3-2 / 3-3）。
+"""统一 Evaluator 与梯度累积窗口的契约测试（ADR-0009 / 3-3）。
 
 覆盖两处 v1.0.0 的问题：
 

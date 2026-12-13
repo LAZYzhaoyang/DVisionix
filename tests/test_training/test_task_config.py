@@ -89,7 +89,7 @@ def test_optimizer_and_scheduler_registries():
 def test_validation_metrics_integration():
     """Trainer 验证循环应产出任务指标（accuracy 等）。
 
-    契约（CodePlan 7.5 步骤 3-2）：epoch 级指标以 ``val_`` 前缀并入 history，
+    契约（ADR-0009）：epoch 级指标以 ``val_`` 前缀并入 history，
     与 ``val_loss`` 命名一致；不再出现裸 ``accuracy`` 列 ——
     v1.0.0 那列裸名来自 fit() 在 ``_evaluate`` 之外**重复调用**
     ``on_validation_epoch_end()``，第二次是在已 reset 的累加器上算出的全 0。

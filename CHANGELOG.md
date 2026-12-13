@@ -1,7 +1,7 @@
 # 变更日志
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
-完整的规划与缺陷清单见 [CodePlan.md](CodePlan.md)。
+完整的规划与缺陷清单见 [历史规划归档](docs/archive/legacy-codeplan.md)。
 
 ## [Unreleased]
 
@@ -22,16 +22,16 @@
 **文档**
 
 - 文档结构重组：历史记录归档到 `docs/history/`，并新增
-  [历史归档说明](docs/history/README.md)：
-  - `docs/v1.1_changes.md` → `docs/history/v1.1_changes.md`（v1.1 迁移指南）；
-  - `CodePlan.md` 第七章（v1.1 计划）→ `docs/history/v1.1_plan.md`，原位保留摘要 + 链接；
+  [历史归档说明](docs/archive/README.md)：
+  - `docs/v1.1_changes.md` → `docs/archive/v1.1-changes.md`（v1.1 迁移指南）；
+  - `CodePlan.md` 第七章（v1.1 计划）→ `docs/archive/v1.1-plan.md`，原位保留摘要 + 链接；
   - `docs/design/v2_p*_contract.md`（5 份）→ `docs/history/design/`。
 - [文档索引](docs/README.md) 重写为 v2.0.1 分区结构（快速开始 / 数据与任务 / 模块参考 /
   工程工具 / 架构与约束 / 历史归档），历史归档区明确标注「历史记录，非当前使用文档」。
 - `docs/config_system.md` / `custom_models.md` / `data.md` / `detection.md` /
   `segmentation.md` / `architecture.md` 补充 v2 内容（配置要点、模型能力声明、DVX 数据集、
   推理/导出交叉链接、分层检查范围）；`metrics.md` / `logging.md` 同步链接，
-  `docs/model_export.md` 同步测试基线（`backbones.md` 复核后无需改动）。
+  `docs/guides/13-export-deployment.md` 同步测试基线（`backbones.md` 复核后无需改动）。
 - 全库 md 链接检查 0 失效。
 
 **测试**：1089 passed / 1 skipped / 0 failed。
@@ -41,11 +41,11 @@
 > v2 重构发布：P0 架构基线 / P1 DVX 标准数据集层 / P2 训练接线与三方契约 /
 > P3 路由式多任务分类 / P4 推理链路 / P5 可扩展导出体系。
 > 接口契约见
-> [P0/P1 实现契约](docs/history/design/v2_p0_p1_contract.md)、
-> [P2 实现契约](docs/history/design/v2_p2_contract.md)、
-> [P3 实现契约](docs/history/design/v2_p3_contract.md)、
-> [P4 实现契约](docs/history/design/v2_p4_contract.md) 与
-> [P5 实现契约](docs/history/design/v2_p5_contract.md)。
+> [P0/P1 实现契约](docs/archive/v2-contracts/v2_p0_p1_contract.md)、
+> [P2 实现契约](docs/archive/v2-contracts/v2_p2_contract.md)、
+> [P3 实现契约](docs/archive/v2-contracts/v2_p3_contract.md)、
+> [P4 实现契约](docs/archive/v2-contracts/v2_p4_contract.md) 与
+> [P5 实现契约](docs/archive/v2-contracts/v2_p5_contract.md)。
 
 **升级提示（主要行为变更，升级前请确认）**
 
@@ -77,7 +77,7 @@
 - **门禁测试** `tests/test_architecture/test_layering.py`：真实仓库零违规 +
   R1/R2/R3 自测 + 例外放行 + CLI 退出码。
 - `.gitignore` 补充 `.ruff_cache/`、`.mypy_cache/` 工具缓存目录。
-- 文档：新增 [架构与分层规则](docs/architecture.md)，说明 R1-R3、清单结构、
+- 文档：新增 [架构与分层规则](docs/architecture/01-module-map.md)，说明 R1-R3、清单结构、
   检查器用法、例外登记流程与当前基线。
 
 ### 新增：P1 DVX 标准数据集
@@ -111,8 +111,8 @@
   2210 / 1646 / 2458 / 766 张，默认切分 1768/442、1317/329、1964/494、613/153。
 - **测试**：`tests/test_data/test_dvx_spec.py`、`test_dvx_classes.py`、
   `test_dvx_split.py`、`test_dvx_parsers.py`、`test_dvx_dataset.py`。
-- **文档**：新增 [DVX 标准数据集](docs/dataset_spec.md) 与
-  [架构与分层规则](docs/architecture.md)；`docs/README.md`、`README.md`、
+- **文档**：新增 [DVX 标准数据集](docs/contracts/03-data.md) 与
+  [架构与分层规则](docs/architecture/01-module-map.md)；`docs/README.md`、`README.md`、
   `docs/quick_start.md` 同步索引与上手命令；`configs/datasets/` 增加分类 / 检测 /
   分割 / 多任务四份示例模板。
 
@@ -167,8 +167,8 @@
 - **真实数据验收**（1 epoch，仅用于确认链路跑通，**不作为模型效果结论**）：
   cls `val_accuracy` 0.9231、det `val_mAP` 0.0176、seg `val_mIoU` 0.1701；
   torchrun 2 卡 DDP 冒烟通过。
-- **文档**：新增 [训练契约与自适应训练](docs/training_contracts.md)；
-  `docs/dataset_spec.md` / `docs/quick_start.md` / `README.md` / `docs/README.md`
+- **文档**：新增 [训练契约与自适应训练](docs/contracts/05-training.md)；
+  `docs/contracts/03-data.md` / `docs/quick_start.md` / `README.md` / `docs/README.md`
   同步训练接线、契约与示例命令。
 
 ### 新增：P3 路由式多任务分类
@@ -212,8 +212,8 @@
 - **真实数据验收**（`multicls`，2458 样本，按 `(task, label)` 分层切分 1967 / 491；
   1 epoch，仅用于确认链路跑通，**不作为模型效果结论**）：单卡 12.1s，
   `val_licence_accuracy 0.9581`、`val_logo_accuracy 0.7899`；torchrun 2 卡 DDP 冒烟通过。
-- **文档**：新增 [路由式多任务分类](docs/multi_task.md)；`docs/training_contracts.md`
-  的任务契约表扩到 8 个并补充字典类别数分支；`docs/dataset_spec.md` /
+- **文档**：新增 [路由式多任务分类](docs/guides/10-task-classification-multitask.md)；`docs/contracts/05-training.md`
+  的任务契约表扩到 8 个并补充字典类别数分支；`docs/contracts/03-data.md` /
   `docs/quick_start.md` / `README.md` / `docs/README.md` 同步多任务数据、训练命令、
   特性与文档索引。
 
@@ -250,7 +250,7 @@
   检出 4 个框且全部落在原图界内；seg 原图 1024×1024、mask 为 `(1024, 1024) int64`、
   取值样例 `[0, 3, 5, 10]`。反例：不加 `--trusted` 加载完整 checkpoint 会抛
   `CheckpointError` 并提示需要 `trusted=True`。
-- **文档**：新增 [推理链路](docs/inference.md)；`docs/quick_start.md` / `README.md` /
+- **文档**：新增 [推理链路](docs/guides/12-inference.md)；`docs/quick_start.md` / `README.md` /
   `docs/README.md` 同步推理命令、特性、测试基线与文档索引。
 
 ### 新增：P5 导出接口与 ONNX 一致性校验
@@ -301,7 +301,7 @@
   `[1,18,256,256]`，4.77e-06；三者均 < 1e-4。sidecar 的 `preprocess` /
   `input_shapes` 正确，`--verify` 时 `parity_max_abs_diff` 已回填（同一分类
   checkpoint 复跑 2.19e-05，属正常波动，量级约 1e-5）。
-- **文档**：重写 [模型导出](docs/model_export.md)（导出体系 / `ExportResult` 字段 /
+- **文档**：重写 [模型导出](docs/guides/13-export-deployment.md)（导出体系 / `ExportResult` 字段 /
   CLI 参数与示例 / 向后兼容 / ONNX metadata / ORT 校验 / TensorRT 扩展点 / 已知限制）；
   `docs/quick_start.md` 新增「导出为 ONNX（新 CLI）」；`README.md` /
   `docs/README.md` 同步特性、命令、测试基线与文档索引。
@@ -471,7 +471,7 @@
 20 项已核实缺陷 D1-D20 全部修复并附回归测试；官方配置由 14/17 可跑提升到 **17/17**。
 
 > 会改变训练结果、输出格式或 API 行为的变更，见
-> [docs/history/v1.1_changes.md](docs/history/v1.1_changes.md)（迁移指南）。
+> [docs/archive/v1.1-changes.md](docs/archive/v1.1-changes.md)（迁移指南）。
 
 ### 新增
 

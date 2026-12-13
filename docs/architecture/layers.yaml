@@ -32,15 +32,15 @@ exceptions:
   - from_glob: "dvisionix/models/backbones/*.py"
     to: "dvisionix/models/backbones/feature.py"
     rule: R3
-    reason: "共享基类 FeatureBackboneBase（CodePlan R2 例外）"
+    reason: "共享基类 FeatureBackboneBase（DR-MODEL-01 例外）"
   - from: "dvisionix/models/heads/detection/nmsfree_yolo.py"
     to: "dvisionix/models/heads/detection/yolo.py"
     rule: R3
-    reason: "NMSFreeYOLOHead 继承 YOLOHead（CodePlan R2 例外）"
+    reason: "NMSFreeYOLOHead 继承 YOLOHead（DR-MODEL-01 例外）"
   - from_glob: "dvisionix/models/losses/**/*.py"
     to_glob: "dvisionix/models/losses/**/*.py"
     rule: R3
-    reason: "损失子包内共享 base/box_loss/matcher/assigner（CodePlan R2 例外）"
+    reason: "损失子包内共享 base/box_loss/matcher/assigner（DR-MODEL-01 例外）"
   # P0 实测补充：按契约的 fnmatch 语义（`**` 先替换为 `*`），上面的
   # losses/**/*.py 只覆盖“子目录 → 子目录”；顶层 losses 模块（base /
   # classification / segmentation）与子包之间的 import 需要显式登记。
@@ -48,4 +48,4 @@ exceptions:
   - from_glob: "dvisionix/models/losses/*.py"
     to_glob: "dvisionix/models/losses/*.py"
     rule: R3
-    reason: "实测补充：顶层 losses 模块共享 base/classification/segmentation（同上 CodePlan R2 例外）"
+    reason: "实测补充：顶层 losses 模块共享 base/classification/segmentation（同上 DR-MODEL-01 例外）"

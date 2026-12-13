@@ -1,5 +1,7 @@
 # DVisionix v2 —— P5 导出接口契约（Lead 制定，实现方必须遵守）
 
+> 历史快照（归档于 2026-12-13）：v2 实现契约的当时快照，**不再维护、不作为当前依据**。当前契约见 [docs/contracts/](../../contracts/)；旧规划入口见 [legacy-codeplan.md](../legacy-codeplan.md)。
+
 > 状态：**生效**。P5 = 把"只能导出 ONNX"升级为**有接口、可注册、可校验、可扩展**的导出体系。
 > 环境：`PY=/data/lzy/Env/condaEnvs/dvisionix/bin/python`（onnx 1.23.2 / onnxruntime 1.31.0 / onnxscript 0.7.2 已装）。
 > 风格：UTF-8；中文 docstring；ruff 100 / black 100；不新增依赖。

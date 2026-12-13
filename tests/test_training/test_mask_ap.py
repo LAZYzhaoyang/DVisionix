@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 # 作者: Zhaoyang Li
 # 用途: mask AP 目标尺寸契约测试（空预测时不得把 GT 缩成 1x1）。
-"""mask AP 目标尺寸契约测试（CodePlan 7.4 步骤 2-4 / 7.1.2 D11）。
+"""mask AP 目标尺寸契约测试（ADR-0009 / 7.1.2 D11）。
 
 ``evaluate_mask_ap`` 需要把 GT mask 插值到模型输出分辨率后再喂给指标。
 v1.0.0 的写法是：

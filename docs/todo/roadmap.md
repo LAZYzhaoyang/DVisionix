@@ -3,7 +3,7 @@
 > 状态: 生效（P2 建立；每个里程碑开始/结束时更新状态与验收结论）
 > 受众: maintainer / agent
 > 更新触发: 每次发布、里程碑范围/排期调整、某条 RM 完成或取消时；发布时与 `status.md`/`CHANGELOG.md` 对齐
-> 相关: [README.md](README.md)、[bugs.md](bugs.md)、[tech-debt.md](tech-debt.md)、[unimplemented.md](unimplemented.md)、[status.md](status.md)、[CodePlan.md](../../CodePlan.md)（第六章原文，待 P4 归档）
+> 相关: [README.md](README.md)、[bugs.md](bugs.md)、[tech-debt.md](tech-debt.md)、[unimplemented.md](unimplemented.md)、[status.md](status.md)、[legacy-codeplan.md](../archive/legacy-codeplan.md)（第六章原文，历史快照）
 
 ## 0. 使用说明
 
@@ -80,12 +80,12 @@
 | RM-v3-03 | 模型库瘦身与已验证核心集 | 简化实现（MiT/Swin/SwinV2/ViT/C3k2）决策「补齐语义或移出核心集」；文档标注验证等级 | 核心集清单 + 每个组件有语义说明/测试/选型建议 | TD-005、TD-011、TD-012、TD-013、TD-016、TD-017 | P1 | 8–12 人日 |
 | RM-v3-04 | 公开数据集 adapter（修复或移除） | 预设分类 id 映射/基于 DVX 的 converter；决定长期支持或移除 | 有 ADR；保留则至少 COCO/VOC 走通 DVX 转换；移除则文档/CI 同步 | LIM-008、BUG-048 | P2 | 8–10 人日 |
 | RM-v3-05 | 工程门禁升级（新增 G） | GPU CI（或夜间）、release 测试门禁 + tag-版本校验、`check_docs.py` 接入 CI、分层清单扩展 | PR 变红条件明确；发布不可跳过测试；文档检查阻断 | TD-023、TD-024、TD-028 | P0 | 8–10 人日 |
-| RM-v3-06 | 检索 / re-ID（条件立项） | CodePlan 第六章 B 项：embedding + 采样 + Recall@K/mAP@K | **仅在真实需求出现时**立项；否则保持「未实现」 | LIM-009 | P2 | 待评估 |
+| RM-v3-06 | 检索 / re-ID（条件立项） | 旧 CodePlan 第六章 B 项（[历史快照](../archive/legacy-codeplan.md)）：embedding + 采样 + Recall@K/mAP@K | **仅在真实需求出现时**立项；否则保持「未实现」 | LIM-009 | P2 | 待评估 |
 | RM-v3-07 | 多节点 DDP 与大规模验证（条件） | 多机环境、NCCL 拓扑、共享存储语义 | 有真实多机需求时给出验证方案与报告 | LIM-010 | P2 | 待评估 |
 
-## 6. 对 CodePlan 第六章的修订
+## 6. 对旧 CodePlan 第六章的修订
 
-原第六章（`CodePlan.md:272-301`）的「v2 剩余计划」在 P2 审计后按下表修订；**本章为准**，原文待 P4 归档到 `docs/archive/legacy-codeplan.md`。
+原第六章（`CodePlan.md:272-301`）的「v2 剩余计划」在 P2 审计后按下表修订；**本章为准**，原文已归档到 `docs/archive/legacy-codeplan.md`。
 
 | 原条目 | 原内容/优先级 | 修订 | 修订理由 / 去向 |
 |---|---|---|---|

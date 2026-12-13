@@ -73,7 +73,7 @@ def _ensure_crop_size(img: np.ndarray, size: Tuple[int, int], on_small: str, op:
 
     v1.0.0 的行为是**静默返回原图**（``RandomCrop``）或**静默返回更小的裁剪**
     （``CenterCrop``：负索引切片），两者都会产出尺寸错误的张量而没有提示
-    （CodePlan 7.1.2 D9）。现在把策略显式化。
+    （ADR-0009 的 D9）。现在把策略显式化。
 
     Args:
         img: (H, W, C) 输入图像。
@@ -236,7 +236,7 @@ class ToTensor(BaseTransform):
             if k == "mask":
                 # 分割标签必须满足 CrossEntropyLoss 的 **long** 契约。
                 # v1.0.0 只在 2 维分支做 dtype 处理，3 维 mask 会走上面的 float 分支
-                # 而静默变成 float32（CodePlan 7.1.2 D10）；这里对 mask 单独短路，
+                # 而静默变成 float32（ADR-0009 的 D10）；这里对 mask 单独短路，
                 # 与 ndim 无关地保持 long，也不做通道前置（长整型标签不需要 C,H,W 布局）。
                 sample[k] = torch.from_numpy(np.ascontiguousarray(v)).long()
                 continue

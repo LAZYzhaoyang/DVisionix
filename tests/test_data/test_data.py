@@ -134,7 +134,7 @@ class TestCollate:
 
 
 class TestCustomDatasetCollate:
-    """CustomDataset 的 collate_fn 契约（CodePlan 7.3 步骤 1-5）。
+    """CustomDataset 的 collate_fn 契约（ADR-0009）。
 
     v1.0.0 用 ``staticmethod(detection_collate)`` 写实例属性。实例属性不经过描述符协议，
     该值会以 staticmethod 对象原样存下来；它只在 Python 3.10+ 才可调用，

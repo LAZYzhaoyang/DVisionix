@@ -37,7 +37,7 @@
 | `AGENTS.md` | agent | agent 入口：环境/命令/目录/硬约束/停手条件/PR 清单 | 命令、目录结构、硬约束变化时 | 生效 |
 | `README.md` | user | 人类门面：定位/能力/安装/三条命令/文档入口 | 能力清单、安装方式、版本变化时 | 生效 |
 | `CHANGELOG.md` | all | 按版本的时间线变更记录 | 每次发布；影响用户行为的 PR | 保留 |
-| `CodePlan.md` | — | 已解散：内容拆分到 docs/，原文归档 `docs/archive/legacy-codeplan.md` | —（不再更新） | 归档(P4) |
+| `CodePlan.md` | — | 已解散：内容拆分到 docs/，原文归档 `docs/archive/legacy-codeplan.md` | —（已退役，不再更新） | 已删除(P5) |
 
 ### 2.2 `docs/architecture/` — 架构（系统边界 / 模块 / 数据流 / 运行时 / 门禁）
 
@@ -101,21 +101,21 @@
 
 | 文档 | 受众 | 内容 | 更新触发 | 状态 |
 |---|---|---|---|---|
-| `01-installation.md` | user | 环境、安装、extras、平台注意事项 | 安装方式/依赖变化时 | 待写(P3) |
-| `02-quickstart.md` | user | 5 分钟：训练/推理/导出/编程式 API | 入口命令/API 变化时 | 待写(P3) |
-| `03-configuration.md` | user | YAML、继承、CLI 覆盖、schema、工作目录、resume | 配置系统变化时 | 待写(P3) |
-| `04-datasets.md` | user | DVX 概念、init/check 工具、切分、四套真实数据、自定义数据 | DVX/数据工具变化时 | 待写(P3) |
+| `01-installation.md` | user | 环境、安装、extras、平台注意事项 | 安装方式/依赖变化时 | 生效 |
+| `02-quickstart.md` | user | 5 分钟：训练/推理/导出/编程式 API | 入口命令/API 变化时 | 生效 |
+| `03-configuration.md` | user | YAML、继承、CLI 覆盖、schema、工作目录、resume | 配置系统变化时 | 生效 |
+| `04-datasets.md` | user | DVX 概念、init/check 工具、切分、四套真实数据、自定义数据 | DVX/数据工具变化时 | 生效 |
 | `05-training.md` | user | train.py 全参数、任务、DDP、AMP、EMA、早停、resume、产物 | 训练入口/行为变化时 | 生效 |
-| `06-custom-components.md` | user | 自定义 layer/backbone/head/loss/metric/callback/transform/dataset | 扩展点变化时 | 待写(P3) |
-| `07-custom-tasks.md` | user | `BaseTask` 实现、配置接线、能力声明、契约校验 | Task 契约变化时 | 待写(P3) |
-| `08-task-detection.md` | user | 检测：组件、decode、损失权重、mAP | 检测链路变化时 | 待写(P3) |
-| `09-task-segmentation.md` | user | 分割：数据、训练、评估 | 分割链路变化时 | 待写(P3) |
-| `10-task-classification-multitask.md` | user | 分类 + margin 头 + 多任务 + SimCLR/线性评估 | 对应任务变化时 | 待写(P3) |
-| `11-model-zoo.md` | user | 骨干/颈部/头/检测器清单、选型建议、lite 标注 | 组件增删时 | 待写(P3) |
-| `12-inference.md` | user | Preprocess/Results/Predictor/CLI/已知限制 | 推理链路变化时 | 待写(P3) |
-| `13-export-deployment.md` | user | 导出体系、CLI、ONNX 校验、部署现状与缺口 | 导出/部署变化时 | 待写(P3) |
-| `14-metrics-and-logging.md` | user | 指标/组合/预设 + 日志/JSONL/TensorBoard/history | 指标或日志变化时 | 待写(P3) |
-| `15-troubleshooting.md` | user | 常见错误表、FAQ、口径陷阱（整合各文档「已知限制」） | 新问题沉淀时 | 待写(P3) |
+| `06-custom-components.md` | user | 自定义 layer/backbone/head/loss/metric/callback/transform/dataset | 扩展点变化时 | 生效 |
+| `07-custom-tasks.md` | user | `BaseTask` 实现、配置接线、能力声明、契约校验 | Task 契约变化时 | 生效 |
+| `08-task-detection.md` | user | 检测：组件、decode、损失权重、mAP | 检测链路变化时 | 生效 |
+| `09-task-segmentation.md` | user | 分割：数据、训练、评估 | 分割链路变化时 | 生效 |
+| `10-task-classification-multitask.md` | user | 分类 + margin 头 + 多任务 + SimCLR/线性评估 | 对应任务变化时 | 生效 |
+| `11-model-zoo.md` | user | 骨干/颈部/头/检测器清单、选型建议、lite 标注 | 组件增删时 | 生效 |
+| `12-inference.md` | user | Preprocess/Results/Predictor/CLI/已知限制 | 推理链路变化时 | 生效 |
+| `13-export-deployment.md` | user | 导出体系、CLI、ONNX 校验、部署现状与缺口 | 导出/部署变化时 | 生效 |
+| `14-metrics-and-logging.md` | user | 指标/组合/预设 + 日志/JSONL/TensorBoard/history | 指标或日志变化时 | 生效 |
+| `15-troubleshooting.md` | user | 常见错误表、FAQ、口径陷阱（整合各文档「已知限制」） | 新问题沉淀时 | 生效 |
 
 ### 2.7 `docs/todo/` — 待办（每个 PR 必更；发布时更新 status/roadmap）
 
@@ -133,10 +133,10 @@
 | 文档 | 受众 | 内容 | 更新触发 | 状态 |
 |---|---|---|---|---|
 | `README.md` | maintainer | 归档规则 + 旧路径→新路径迁移表 | 新增归档批次时 | 生效 |
-| `legacy-codeplan.md` | maintainer | 旧 CodePlan 原文快照 | 永不更新 | 待写(P4) |
-| `v1.1-changes.md` | maintainer | v1.1 迁移指南（原 `docs/history/v1.1_changes.md`） | 永不更新 | 待写(P4) |
-| `v1.1-plan.md` | maintainer | v1.1/v1.1.1 执行计划与验收（原 `docs/history/v1.1_plan.md`） | 永不更新 | 待写(P4) |
-| `v2-contracts/`（5 份） | maintainer | v2 P0–P5 实现契约（原 `docs/history/design/`） | 永不更新 | 待写(P4) |
+| `legacy-codeplan.md` | maintainer | 旧 CodePlan 原文快照 | 永不更新 | 生效（已迁移） |
+| `v1.1-changes.md` | maintainer | v1.1 迁移指南（原 `docs/history/v1.1_changes.md`） | 永不更新 | 生效（已迁移） |
+| `v1.1-plan.md` | maintainer | v1.1/v1.1.1 执行计划与验收（原 `docs/history/v1.1_plan.md`） | 永不更新 | 生效（已迁移） |
+| `v2-contracts/`（5 份） | maintainer | v2 P0–P5 实现契约（原 `docs/history/design/`） | 永不更新 | 生效（已迁移） |
 
 ### 2.9 `docs/_templates/` — 文档模板（模板本身随流程变化维护）
 
@@ -149,6 +149,27 @@
 | `adr.md` | 决策记录模板 |
 | `guide.md` | 用户指南模板 |
 | `local-agents.md` | 目录局部导航（`AGENTS.md`）模板 |
+
+
+### 2.10 目录局部导航（`AGENTS.md`）
+
+> 每个主要目录一个 ≤15 行的局部导航（职责 / 关键文件 / 上下游 / 不可做 / 详见），供 agent 进入目录时先读。局部导航由 `tools/check_docs.py` 检查行数、元信息与登记状态。
+
+| 路径 | 覆盖范围 | 更新触发 | 状态 |
+|---|---|---|---|
+| `AGENTS.md` | 仓库总入口（根级，见 2.1） | 命令/目录/硬约束变化时 | 生效 |
+| `dvisionix/AGENTS.md` | 库入口与子包地图 | 子包增删/入口变化时 | 生效 |
+| `dvisionix/config/AGENTS.md` | Config/schema/defaults | 配置机制变化时 | 生效 |
+| `dvisionix/data/AGENTS.md` | 数据层与 DVX | 数据 API/schema 变化时 | 生效 |
+| `dvisionix/models/AGENTS.md` | 模型层与分层规则 | 模型契约/分层变化时 | 生效 |
+| `dvisionix/training/AGENTS.md` | 训练引擎与任务 | 训练 API 变化时 | 生效 |
+| `dvisionix/metrics/AGENTS.md` | 指标层 | 指标 API 变化时 | 生效 |
+| `dvisionix/inference/AGENTS.md` | 推理链路 | 推理 API 变化时 | 生效 |
+| `dvisionix/export/AGENTS.md` | 导出体系 | 导出 API 变化时 | 生效 |
+| `dvisionix/utils/AGENTS.md` | 设备与日志工具 | 工具 API 变化时 | 生效 |
+| `tools/AGENTS.md` | CLI 与仓库检查脚本 | 新增/修改 CLI 时 | 生效 |
+| `tests/AGENTS.md` | 测试组织与 markers | 测试规范变化时 | 生效 |
+| `configs/AGENTS.md` | 官方配置与模板 | 配置结构变化时 | 生效 |
 
 ## 3. 维护规则
 

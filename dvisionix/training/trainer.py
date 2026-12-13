@@ -36,7 +36,7 @@ from .tasks import BaseTask
 
 #: 完整 checkpoint 的结构版本。
 #: 只要 checkpoint 的字段结构发生变化就必须递增，使旧文件被**明确拒绝**，
-#: 而不是按错误的结构解出一份看似正常的训练状态（CodePlan 7.5 步骤 3-3）。
+#: 而不是按错误的结构解出一份看似正常的训练状态（ADR-0009）。
 CHECKPOINT_SCHEMA_VERSION = 1
 
 
@@ -168,7 +168,7 @@ def _concat_objects(objs: List[Any]) -> Any:
 
     注意 tuple 不能像 list 那样 extend：检测任务的
     ``preds = (boxes_list, scores_list, labels_list)`` 一旦被拍平成 6 元组，
-    ``task.update_metrics`` 的三元解包就会出错（CodePlan 7.1.2 D5）。
+    ``task.update_metrics`` 的三元解包就会出错（ADR-0009 的 D5）。
     """
     if not objs:
         return objs
@@ -249,7 +249,7 @@ def _gather_preds_targets(
     """``all_gather`` 各 rank 的 (preds, targets) 并递归合并。
 
     训练中验证与独立 ``Trainer.validate()`` **共用本函数**，以保证两条路径的全局
-    指标口径一致（CodePlan 7.4 步骤 2-1 / D8）。
+    指标口径一致（ADR-0009 / D8）。
 
     聚合前先把 preds/targets 递归搬到 **CPU**：``all_gather_object`` 会 pickle 对象，
     而各 rank 的张量停留在各自的 GPU 上，合并阶段的 ``torch.cat`` 会直接报
@@ -646,7 +646,7 @@ class Trainer:
 
             self.history.append(epoch_logs)
             # TensorBoard / JSONL：v1.0.0 建了 tb 目录却从不写入标量，
-            # epoch 指标只落在 history.csv 里（CodePlan 7.7 步骤 5-4）。
+            # epoch 指标只落在 history.csv 里（ADR-0009）。
             # console 摘要已在 _run_epoch 里打印，这里不再重复。
             # 仅 rank0 落盘：其它 rank 的 val_* 恒为 0（只有 rank0 更新任务指标），
             # 多进程同时写同一份 JSONL/TensorBoard 既会交错也会写出全 0 的假指标。
@@ -741,7 +741,7 @@ class Trainer:
 
         v1.0.0 一律除以 ``accumulate_grad_batches``，于是末尾不足一个完整窗口时
         梯度被系统性低估：例如 5 个 batch + accum=2 的窗口是 2/2/1，
-        尾窗只有 1 个 batch 却仍除以 2（CodePlan 7.5 步骤 3-3）。
+        尾窗只有 1 个 batch 却仍除以 2（ADR-0009）。
 
         分母必须是**所在窗口**的长度而不是「从当前位置到末尾的剩余数」——
         否则 4 batch + accum=2 时最后一个 batch 会被误算成 /1。
@@ -758,7 +758,7 @@ class Trainer:
         **训练中验证与独立 ``validate()`` 共用本实现**，因此两条路径口径完全一致，
         并且独立 ``validate()`` 也会触发 ``on_validation_begin`` / ``on_validation_end``
         —— EMA 回调在这两个钩子里交换/恢复权重，v1.0.0 的 ``validate()`` 完全不走回调，
-        所以它报的是**未交换 EMA 权重**的指标（CodePlan 7.1.2 D8）。
+        所以它报的是**未交换 EMA 权重**的指标（ADR-0009 的 D8）。
         """
         self.model.eval()
         self.task.reset_metrics()
@@ -789,7 +789,7 @@ class Trainer:
         """分布式：all_gather 各 rank 结果，仅 rank0 用全局结果更新指标。
 
         同时记录通信耗时与样本数（``self.gather_stats``）：评估通信是分布式训练里
-        最容易被忽视的开销，没有度量就无法判断是否需要优化（CodePlan 7.7 步骤 5-2）。
+        最容易被忽视的开销，没有度量就无法判断是否需要优化（ADR-0009）。
         """
         start = time.perf_counter()
         merged = _gather_preds_targets(step_result, self.world_size, self.rank, device=self.device)
@@ -854,7 +854,7 @@ class Trainer:
 
         加权是必要的：最后一个 batch 常常更小，等权平均会让它被过度放大。
         训练中验证与 ``validate()`` 共用本函数，避免两条路径给出不同的 val_loss
-        （CodePlan 7.1.2 D8）。
+        （ADR-0009 的 D8）。
         """
         step_logs: Dict[str, float] = {}
         for key, value in step_result.items():
@@ -981,7 +981,7 @@ class Trainer:
 
         v1.0.0 的 resume 完全不检查任何元信息：拿另一个任务的 checkpoint 续训同一个
         Trainer 会静默加载形状兼容但语义不同的权重，得到没有意义的结果
-        （CodePlan 7.5 步骤 3-3）。
+        （ADR-0009）。
         """
         schema = saved.get("schema_version")
         if schema is None:

@@ -27,7 +27,7 @@ def _validate_boxes_labels(
 
     几何变换靠「同一个布尔掩码同时裁剪 boxes 和 labels」维持二者的对应关系；
     一旦长度不一致，任何裁剪都会让标签与框静默错位。因此必须在入口就失败，
-    而不是产出「看起来正常」的错误样本（CodePlan 7.4 步骤 2-3）。
+    而不是产出「看起来正常」的错误样本（ADR-0009）。
     """
     if boxes is None or labels is None:
         return
@@ -175,7 +175,7 @@ class BoxSyncRandomCrop(BaseTransform):
             v1.0.0 为静默返回原图（裁剪完全失效），现默认 ``error``。
 
     注意：要真正产生随机偏移，输入必须先大于目标尺寸 —— 检测预置管线
-    因此先用 ``BoxSyncResize`` 放大到 1.1 倍再裁剪（CodePlan 7.1.2 D9）。
+    因此先用 ``BoxSyncResize`` 放大到 1.1 倍再裁剪（ADR-0009 的 D9）。
     """
 
     name = "box_sync_random_crop"

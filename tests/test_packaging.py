@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 # 作者: Zhaoyang Li
 # 用途: 打包契约测试：wheel 内容与「干净安装后可用性」。
-"""打包契约测试（CodePlan 7.6 步骤 4-1 / 7.1.2 D14 + D15）。
+"""打包契约测试（ADR-0009 / 7.1.2 D14 + D15）。
 
 v1.0.0 的 `setup.py` 用 `find_packages()` 且没有任何 `package_data` /
 `include_package_data` / `MANIFEST.in`，结果是：

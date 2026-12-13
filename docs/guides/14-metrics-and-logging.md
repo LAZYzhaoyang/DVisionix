@@ -1,0 +1,233 @@
+# 指标与日志（用户指南）
+
+> 状态: 生效
+> 受众: user
+> 更新触发: 指标接口 / 注册名 / 预设 / 平均方式 / epoch 汇总语义 / 日志开关 / 训练产物字段变化时
+> 相关: [contracts/06-metrics.md](../contracts/06-metrics.md)、[domain/artifact-contract.md](../domain/artifact-contract.md)、[domain/training-semantics.md](../domain/training-semantics.md)、[guides/05-training.md](05-training.md)、[todo/bugs.md](../todo/bugs.md)
+
+## 1. 你能做什么
+
+本页回答三件事：**指标怎么算、怎么配、怎么看**——内置指标与组合、预设与平均方式、epoch 汇总后的键名、console/文件/JSONL/TensorBoard 四路日志、训练产物清单，以及当前指标/日志链路的已知缺陷。
+
+不适用：训练全流程与配置注入见 [05-training.md](05-training.md)；产物字段的权威定义以 [artifact-contract.md](../domain/artifact-contract.md) 为准；本页只面向使用者，规则级说明见 [06-metrics.md](../contracts/06-metrics.md)。
+
+## 2. 前置条件
+
+- 已能在项目环境跑通一次训练（安装见 [01-installation.md](01-installation.md)，入口见 [05-training.md](05-training.md)；最小命令 `python tools/train.py --config configs/classification/demo_synthetic.yaml`）。
+- 知道 `checkpoint.monitor` / `training.early_stopping.monitor` 要写**真实存在的 epoch 键**（见 §4.6）。
+- 会用 `history.csv` / `events.jsonl` 定位一次训练的结果；产物在 `--work-dir` 下，不在代码库。
+
+## 3. 快速步骤
+
+编程式指标的最小闭环（累积 → 计算 → 重置）：
+
+```python
+from dvisionix.metrics import Accuracy, MetricCollection, get_preset_metrics
+
+# 三种成员写法可混用：实例 / 配置字典 / 字符串
+metrics = MetricCollection([
+    Accuracy(),
+    {"type": "top_k_accuracy", "k": 3},
+    "f1_score",
+])
+metrics.update(logits, targets)      # 每个 batch 累加，不返回最终值
+print(metrics.compute())             # {"accuracy": ..., "top3_acc": ..., "f1": ...}
+metrics.reset()                      # 训练侧每个 epoch 由 Task 负责调用
+
+# 预设组合（分割/检测必须给 num_classes）
+seg_metrics = get_preset_metrics("segmentation", num_classes=19)
+```
+
+读一次训练的产物：
+
+```bash
+# 训练后（实际路径含 <experiment>/<run-id> 两层）
+head -3 <work_dir>/history.csv              # 每 epoch 一行，行序即 epoch
+cat <work_dir>/best_metrics.csv             # 表头 + 1 行，best_epoch 为相对下标
+tail -3 <work_dir>/logs/events.jsonl        # 机器可读事件流
+tensorboard --logdir <work_dir>/tb          # tag 形如 epoch/val_loss
+```
+
+## 4. 完整参数 / 配置
+
+### 4.1 指标体系：BaseMetric 三方法
+
+所有指标（原子或组合）都继承 `BaseMetric`，构造时基类会先调用一次 `reset()`：
+
+| 方法 | 契约 |
+|---|---|
+| `reset()` | 清空全部累积状态；`Trainer` 在每个验证 epoch 开始时调用 `task.reset_metrics()` |
+| `update(*args, **kwargs)` | 吃一个 batch，**只累加**不返回；成员签名必须与调用方广播的参数一致 |
+| `compute()` | 基于全部累积状态计算结果；**不 reset**（reset 由调用方负责） |
+| `__call__(*args)` | 便捷入口 = `update` + `compute`，适合单 batch 试算 |
+| `name` | 在 `MetricCollection.compute()` 中作为键（重名会被拒绝） |
+
+返回值（`MetricValue`）分三类：原子指标一般为 `float`；`per_class=True` / `average="none"` 为 `list`；组合/预设指标与检测、全景、掩码指标为 `dict`。**不要假设"原子指标都返回标量"**：`mAP` / `mask_mAP` / `PQ` 都返回 dict（见下表）。完整清单：
+
+| 任务 | 指标类（注册名） | `compute()` |
+|---|---|---|
+| 分类 | `Accuracy`（`accuracy`） | float（Top-1） |
+| 分类 | `TopKAccuracy`（`top_k_accuracy`） | float（默认指标名 `top{k}_acc`） |
+| 分类 | `Precision` / `Recall` / `F1Score`（`precision` / `recall` / `f1_score`） | float 或 list（默认名 `precision` / `recall` / `f1`） |
+| 分割 | `MeanIoU`（`mean_iou`） | float 或 list（默认名 `mIoU`，仅 `union>0` 的类参与均值） |
+| 分割 | `PixelAccuracy`（`pixel_accuracy`） | float |
+| 分割 | `DiceScore`（`dice_score`） | float 或 list（默认名 `dice`） |
+| 分割 | `MaskAveragePrecision`（`mask_ap`） | dict：`mask_mAP` / `mask_mAP_50` / `mask_mAP_75` |
+| 检测 | `MeanAveragePrecision`（`map` / `mean_average_precision`） | dict：`mAP` / `mAP_50` / `mAP_75`（默认名 `mAP`） |
+| 全景 | `PanopticQuality`（`panoptic_quality`） | dict：`PQ` / `SQ` / `RQ`（默认名 `PQ`） |
+
+旧文档的「原子指标清单」遗漏了 `mask_ap` / `panoptic_quality`，以本表与 [06-metrics.md](../contracts/06-metrics.md) 为准。注册键是 `METRICS` 注册表的键，可用 `build_metric({"type": ...})` 构建单个指标。
+
+### 4.2 组合容器 MetricCollection
+
+```python
+MetricCollection(metrics=None, *, task_type=None, num_classes=None, **kwargs)
+```
+
+| 项 | 说明 |
+|---|---|
+| 成员形态 | ① `BaseMetric` 实例；② 配置字典 `{"type": ..., ...}`；③ 字符串（等价 `{"type": 字符串}`）；可混用 |
+| 向后兼容 | `MetricCollection(task_type="classification", num_classes=10)` 走预设计算（此时忽略 `metrics`） |
+| `add(spec)` | 链式追加成员；返回自身 |
+| 汇总规则 | 成员返回 dict → 合并其键；返回标量/list → 以成员 `name` 为键 |
+| 重名拒绝 | 构造与 `add()` 均校验 `name` 唯一，重名抛 `ValueError`（避免汇总时静默覆盖）；同名指标请显式改名 |
+| 广播约束 | `update` 把**同一组参数**广播给所有成员：检测指标的 `update` 是 5 个列表参数，不能与分类指标（2 个参数）放进同一个 collection，否则 `TypeError` |
+| reset 时机 | `compute()` 不 reset；周期重置由 `BaseTask.reset_metrics` / `on_validation_epoch_end` 负责 |
+
+### 4.3 预设组合（两套入口）
+
+函数式 `get_preset_metrics(task_type, num_classes=None, **kwargs) -> MetricCollection`：
+
+| `task_type` | 成员 | 额外 kwargs |
+|---|---|---|
+| `classification` | Accuracy + Precision + Recall + F1Score | `average`（默认 `macro`） |
+| `segmentation` | MeanIoU + PixelAccuracy | `ignore_index`（默认 255）；`num_classes` **必填** |
+| `detection` | MeanAveragePrecision（默认名 `mAP`） | 透传 `iou_thresholds` / `use_torchmetrics` 等；`num_classes` **必填** |
+| 其它 | 抛 `ValueError` | — |
+
+预设类（同样注册进 `METRICS`，`compute()` 返回 dict，可作为自定义组合指标的参考实现）：
+
+| 类（注册名） | 构造 |
+|---|---|
+| `ClassificationMetrics`（`classification_metrics`） | `(num_classes=None, average="macro", name="classification")` |
+| `SegmentationMetrics`（`segmentation_metrics`） | `(num_classes, ignore_index=255, name="segmentation")` |
+| `DetectionMetrics`（`detection_metrics`） | `(num_classes, name="detection", **kwargs)` |
+
+单任务任务类在 `metrics=None` 时自动取预设：分类 → `val_accuracy/val_precision/val_recall/val_f1`；分割 → `val_mIoU/val_pixel_accuracy`；检测 → `val_mAP/val_mAP_50/val_mAP_75`；MaskFormer → `val_mask_mAP*`。
+
+### 4.4 平均方式与 per_class
+
+`Precision` / `Recall` / `F1Score` 的 `average` 支持四种；`average="none"` 与 `per_class=True` 都返回**逐类 list**，由 `Trainer` 在 epoch 汇总时展开（§4.6），指标自身不展开：
+
+| 取值 | 含义 | 返回 |
+|---|---|---|
+| `macro`（默认） | 每类指标等权平均 | float |
+| `micro` | 全局 TP/FP/FN 后计算 | float |
+| `weighted` | 按各类样本数加权 | float |
+| `none` | 逐类返回 | list[float] |
+| 其它 | 在 `compute()` 时抛 `ValueError`（构造期不校验，别写进长期配置） | — |
+
+`MeanIoU` / `DiceScore` 用 `per_class=True` 返回逐类 list（mIoU 的均值只统计 `union>0` 的类；Dice 只统计 `denom>0` 的类）。指标**必须累积后再算**：mIoU / mAP / macro-F1 的「逐 batch 平均」不等于全局值。
+
+### 4.5 配置化指标（当前只能编程式，YAML 不可用）
+
+**当前 YAML 的 `metrics:` 两种写法都会失败**（`BUG-030`，修复前不要在配置文件里写 `metrics:`）：
+
+| 写法 | 结果 |
+|---|---|
+| YAML list：`metrics: [{type: accuracy}, ...]` | `tools/train.py` 对 `metrics` 做 `dict(list)` → `ValueError: dictionary update sequence ...`，训练入口直接退出 |
+| YAML 单 dict：`metrics: {type: accuracy}` | 被 `MetricCollection` 当成「成员序列」迭代 → `KeyError: "type" is not registered in registry "metrics"` |
+
+修好前的正确做法（按推荐顺序）：
+
+1. **不写 `metrics`**：让任务用默认预设（§4.3），改 `checkpoint.monitor` 对齐即可。
+2. **编程式注入**：`build_task({..., "metrics": [...]})` 传列表或 `MetricCollection` 实例（`BaseTask` 直接接受），不经过 `tools/train.py` 的配置装配。
+3. 自定义 Task 在 `__init__` 里自建 `MetricCollection`；多任务分类的 `metrics` 还支持 `{任务名: 模板}` 映射（编程式，见 `MultiTaskClassificationTask`），但 YAML list 写法同样触发 `BUG-030`。
+
+> 唯一的"意外可用"写法是 YAML 映射键（如 `metrics: {accuracy: {}}`）：它只按**键名**建指标、参数被丢弃，属实现副作用而非契约，不要依赖。
+
+### 4.6 指标与 epoch 汇总（键名、展开、monitor）
+
+每个 epoch 的日志键由三部分组成，最终写入 `history.csv` / JSONL / TensorBoard：
+
+| 来源 | 键名 | 示例 |
+|---|---|---|
+| 训练步返回的标量（含 `loss`） | `train_<key>` | `train_loss`、`train_acc` |
+| 验证步返回的标量 | `val_<key>` | `val_loss` |
+| `task.on_validation_epoch_end()` 的任务指标 | `val_<metric>`；多任务为 `val_<task>_<metric>` | `val_accuracy`、`val_mIoU`、`val_mAP`、`val_licence_accuracy` |
+| 非标量（list/tuple）指标 | 展开为 `<key>_0`、`<key>_1`…（逐类信息不取均值） | `val_dice_0 … val_dice_3` |
+
+汇总语义（违反会得到「看着正常但结果错」的训练）：
+
+- `on_validation_epoch_end()` **每个验证 epoch 只调用一次**：它 compute 后立即 reset；`Trainer` 不得二次调用（二次调用得到全 0 并覆盖正确值）。
+- `monitor` 必须是 epoch 日志中**真实存在**的键：`checkpoint.monitor`、`training.early_stopping.monitor`、scheduler 的 `monitor` 都按 `epoch_logs.get(monitor)` 判断，拼错**不会报错**，只会让 best.pt 永不产出、早停/plateau 永不触发（`DR-TRAIN-03`）。
+- 命名区分大小写：用 `val_mIoU` / `val_mAP` / `val_accuracy`，不是 `val_miou` / `val_map`。不确定时先训 1 epoch 看 `history.csv` 表头。
+- 空状态（首个 epoch 尚无数据）返回 0.0 / 全 0 dict，属正常现象，不应据此判断失败。
+
+### 4.7 日志体系（四路输出与开关）
+
+| 输出 | 开启方式 | 内容/字段 |
+|---|---|---|
+| console | `get_logger(..., console=True)`（默认；`console=False` 关闭；`TrainingLogger` 同名参数透传）；Trainer 内置 `ProgressBar` 每 `training.log_interval` 个 batch 打印进度与 epoch 汇总 | `[时间][logger 名][级别] 消息` |
+| file | `get_logger(name, log_dir=...)` → 自动生成 `logs/<name>_<YYYYmmdd-HHMMSS>.log`；`log_file=` 可指定路径 | 同 console 行格式 |
+| JSONL | `TrainingLogger(..., log_dir=...)` → `logs/events.jsonl`，每条一行 JSON | `metrics` 事件：`event/step/mode/metrics`（float 保留 8 位）；`train_end` 事件：`event/epochs/global_step`；`log_event(name, **fields)` 原样追加 |
+| TensorBoard | `TrainingLogger(..., tb_dir=...)` → `tb/`；依赖 `tensorboard`，缺失时自动降级 no-op | 标量 tag 固定 `<mode>/<metric>`，epoch 级为 `epoch/<metric>`；step=epoch |
+
+入口脚本里实际存在**两个日志器**：`tools/train.py` 用 `get_logger("dvisionix.train", log_dir=work_dir/logs)` 记录配置/任务/工作目录；`Trainer` 自建 `TrainingLogger("dvisionix.trainer", log_dir=work_dir/logs, tb_dir=work_dir/tb)` 记录设备、进度、epoch 汇总。因此日志目录下通常同时有 `dvisionix.train_*.log` 与 `dvisionix.trainer_*.log`，以及 `events.jsonl`。
+
+要点与坑：
+
+- **rank0 归属**：`history.csv` / `best_metrics.csv` / JSONL / TensorBoard 只由 rank0 写；但 `ema_last.pt`（`BUG-055`）与训练结束自动导出的 `best.onnx`（`BUG-010`）**没有 rank0 守卫**，DDP 下会多 rank 竞争写文件。
+- **DDP 下 `val_*` 的旧说法只对一半**：rank≠0 的**任务指标**（`val_accuracy` 等）为 0/不完整；`val_loss` 等标量是各 rank 的**本地分片值**，不是 0（`BUG-054`、`DR-TRAIN-13`）。DDP 的 best/早停因此有已知偏差（`BUG-002`）。
+- **`logger.close()` 当前无人调用**：`TrainingLogger.close()` 会关闭 TB writer 与文件句柄，但 `Trainer` 训练结束后没有调用它（`TD-008`）。单进程训练靠进程退出回收；同一进程内连续多次训练/长驻服务请显式 `trainer.logger.close()`，否则句柄与 TB 事件可能滞留。
+- **分布式评估通信统计**：每次分布式验证会打印一次，也可 `trainer.gather_report()` 读取 `{calls, ms_total, ms_per_call, local_samples, ms_per_sample}`（只统计评估 gather，不含训练通信）。
+- 回调与库代码统一走 `trainer.logger`，不直接 `print`；手工记录指标可用 `from dvisionix.utils import get_logger, log_metrics`（`log_metrics(logger, {...}, step=..., stage="val")`）。
+
+## 5. 输出与产物
+
+所有训练产物落在同一个 `work_dir`（默认在代码库外：`~/dvisionix_runs/<experiment>/<时间戳>-<配置哈希>/`；`torchrun` 下 run-id 为确定性哈希）。字段级权威定义见 [artifact-contract.md](../domain/artifact-contract.md)，这里只列与指标/日志相关的部分：
+
+| 产物 | 何时出现 | 指标/日志相关语义 |
+|---|---|---|
+| `config.resolved.yaml` | 始终 | 本次生效配置快照，复现与排查用（`DR-CFG-07`） |
+| `history.csv` | 有 `work_dir` 且至少完成 1 个 epoch | 每 epoch 一行，**行序即 epoch（无 `epoch` 列）**；列=所有 epoch 键的并集，缺失写空串；仅 rank0 写 |
+| `best_metrics.csv` | monitor 键真实存在且有 history | 表头 + 1 行；`best_epoch` 是 history 内的**相对下标**；与 `best.pt` 同源（`ModelCheckpoint.monitor/mode`） |
+| `logs/dvisionix.train_*.log`、`logs/dvisionix.trainer_*.log` | 始终 | console/file 结构化日志 |
+| `logs/events.jsonl` | 始终 | 机器可读事件流（`metrics` / `train_end` / 自定义事件），仅 rank0 |
+| `tb/` | 安装 `tensorboard` 且有 epoch 日志 | tag=`epoch/<metric>`，step=epoch；缺失依赖时目录存在但无事件 |
+| `checkpoints/best.pt`、`last.pt` | monitor 改善 / 每 epoch | best 与 `best_metrics.csv` 同源；`--trusted` 才能被 infer/export 加载 |
+| `ema_last.pt` | `training.ema.enabled=true` 且 `save_final=true` | 纯 float state_dict；无 rank0 守卫（`BUG-055`） |
+| `best.onnx` + `best.onnx.json` | `training.export_best_onnx=true` 且存在 best.pt | 训练结束自动导出；无 rank0 守卫（`BUG-010`） |
+
+「为什么我的 work_dir 没有 X」先查 [artifact-contract.md](../domain/artifact-contract.md) §1.1 的开关速查表：`best.pt` / `best_metrics.csv` 缺失最常见原因是 monitor 拼错；`ema_last.pt` / `best.onnx` 默认关闭。
+
+## 6. 常见问题与限制
+
+**指标已知缺陷**（修复前请把它们写进实验结论的边界）：
+
+| 缺陷 | 影响 | 规避 |
+|---|---|---|
+| `BUG-014` | 分割 `ignore_index=255` 空转 + `__background__` 计入 mIoU → 指标偏乐观、与 Cityscapes 口径不可比 | 报告时注明口径；需要严口径时排除背景类或改用自算指标 |
+| `BUG-037` | 分类指标 `num_classes=None` 时类空间跨 batch 不增长 → 静默错算或 reshape 崩 | 永远显式给 `num_classes`（预设与任务默认已传） |
+| `BUG-038` | `PanopticQuality` 用 `IoU>=0.5`（定义要求 `>`）且 SQ 口径待核 → PQ 边界偏乐观 | 结论注明 PQ 口径；关键对比手算复核 |
+| `BUG-039` | `MaskAveragePrecision` 逐检测常驻全分辨率 bool 掩码并多次全量重算 → 内存/耗时爆炸（大图 OOM） | 降低评估频率/分辨率；大批量评估前先小样本试跑 |
+| `BUG-040` | torchmetrics 后端把 `-1` 哨兵当指标返回 | 尽量用内置后端；用 torchmetrics 时对 `-1` 做后处理或忽略 |
+| `BUG-041` | 多标签任务套分类指标：广播无意义或 `IndexError` | 多标签任务不要复用分类预设指标 |
+
+**日志/汇总常见误解**：
+
+- 「所有原子指标都返回标量」——错，mAP/MaskAP/PQ 返回 dict；`per_class`/`average="none"` 返回 list。
+- 「rank≠0 的 `val_*` 恒为 0」——只对任务指标成立，标量 loss 是分片值（§4.7）。
+- 「产物都已 rank0 化」——`ema_last.pt` 与 `best.onnx` 尚未（§4.7）。
+- 「`logger.close` 会自动调用」——当前没有（`TD-008`），同一进程多次训练请手动关闭。
+
+更多排障（指标为 0、best 不产出、DDP 指标异常）见 [15-troubleshooting.md](15-troubleshooting.md)。
+
+## 7. 相关文档
+
+- [06-metrics.md](../contracts/06-metrics.md)：指标 API 契约（`C-MET-*`，权威签名与错误行为）
+- [artifact-contract.md](../domain/artifact-contract.md)：`history.csv` / JSONL / TensorBoard / checkpoint 等产物契约（`DR-ART-*`）
+- [training-semantics.md](../domain/training-semantics.md)：`train_`/`val_` 前缀、monitor、rank0 语义（`DR-TRAIN-*`）
+- [05-training.md](05-training.md)：训练入口、配置、DDP/AMP/EMA/resume
+- [15-troubleshooting.md](15-troubleshooting.md)：常见错误与口径陷阱
+- [docs/todo/bugs.md](../todo/bugs.md)、[docs/todo/unimplemented.md](../todo/unimplemented.md)、[docs/todo/status.md](../todo/status.md)：当前缺陷、已知限制与状态基线

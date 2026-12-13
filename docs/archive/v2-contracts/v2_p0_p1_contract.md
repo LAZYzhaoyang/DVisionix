@@ -1,5 +1,7 @@
 # DVisionix v2 —— P0/P1 实现契约（Lead 制定，实现方必须遵守）
 
+> 历史快照（归档于 2026-12-13）：v2 实现契约的当时快照，**不再维护、不作为当前依据**。当前契约见 [docs/contracts/](../../contracts/)；旧规划入口见 [legacy-codeplan.md](../legacy-codeplan.md)。
+
 > 状态：**生效**。本文件是 P0/P1 阶段所有实现的唯一接口事实来源。
 > 实现方不得擅自改动本文件定义的公开接口；如需变更，先报告 Lead。
 > 环境：统一使用 `/data/lzy/Env/condaEnvs/dvisionix/bin/python`（下称 `$PY`）。

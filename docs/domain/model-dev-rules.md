@@ -3,15 +3,15 @@
 > 状态: 生效
 > 受众: agent
 > 更新触发: 修改 `models/` 分层、组合器装配、decode/input_style/needs_batch/out_channels 协议、注册表或组件文件组织时必须同步本页
-> 相关: `DR-MODEL-01`–`DR-MODEL-13`、`ADR-0002`、`ADR-0003`、`BUG-001`、`BUG-005`、`BUG-023`、[docs/architecture.md](../architecture.md)、[docs/architecture/layers.yaml](../architecture/layers.yaml)
+> 相关: `DR-MODEL-01`–`DR-MODEL-13`、`ADR-0002`、`ADR-0003`、`BUG-001`、`BUG-005`、`BUG-023`、[docs/architecture.md](../architecture/01-module-map.md)、[docs/architecture/layers.yaml](../architecture/layers.yaml)
 
-`models/` 是分层规则最集中、历史缺陷最多的地方。本页把 CodePlan 第四章的 R1-R7 与 P1 收割出的 13 条规则对齐，并明确「哪些由机器检查、哪些只能靠人工/测试」；其中 `DR-MODEL-03/04/05` 为待修（见各条状态）。
+`models/` 是分层规则最集中、历史缺陷最多的地方。本页把旧 CodePlan 第四章的 R1-R7（历史快照见 `docs/archive/legacy-codeplan.md`）与 P1 收割出的 13 条规则对齐，并明确「哪些由机器检查、哪些只能靠人工/测试」；其中 `DR-MODEL-03/04/05` 为待修（见各条状态）。
 
 ## 1. 规则总表
 
 ### 1.1 R1-R7 完整表（规则语义 + 门禁方式）
 
-R1-R7 的定义来自 CodePlan 第四章（历史来源），当前权威表述是 `ADR-0003`；`tools/check_layering.py` **只机器检查 R1-R3**，R4-R7 靠人工评审 + 专项测试（`docs/architecture.md:75-88`、`:320`）。因此「分层检查通过」不等于「模型开发规则全部满足」。
+R1-R7 的定义来自旧 CodePlan 第四章（历史来源，原文见 `docs/archive/legacy-codeplan.md`），当前权威表述是 `ADR-0003`；`tools/check_layering.py` **只机器检查 R1-R3**，R4-R7 靠人工评审 + 专项测试（`docs/architecture/01-module-map.md`、`04-quality-gates.md`）。因此「分层检查通过」不等于「模型开发规则全部满足」。
 
 | 规则 | 语义（可执行判断） | 门禁方式 | 对应 DR |
 |---|---|---|---|

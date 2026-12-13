@@ -93,7 +93,7 @@ def evaluate_mask_ap(
         image_hw = (images.shape[2], images.shape[3])
         # 目标 mask 对齐到模型输出分辨率；**空预测时退化为输入图像尺寸**。
         # v1.0.0 在首图无预测 mask 时退化成 (1, 1)，会把 GT 缩成单像素，
-        # 让 mask AP 完全失真（CodePlan 7.1.2 D11）。
+        # 让 mask AP 完全失真（ADR-0009 的 D11）。
         target_size = (
             tuple(masks_list[0].shape[-2:]) if masks_list and masks_list[0].numel() else image_hw
         )

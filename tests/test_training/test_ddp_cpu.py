@@ -3,13 +3,13 @@
 # 用途: CPU gloo 双进程 DDP 一致性测试（无需 GPU，可在 CI 长期运行）。
 """CPU gloo 双进程 DDP 一致性测试。
 
-CodePlan 7.4 步骤 2-1 的验收要求：**单进程与双进程的全局指标必须在 1e-6 内一致**。
+ADR-0009 的验收要求：**单进程与双进程的全局指标必须在 1e-6 内一致**。
 
 用 CPU + gloo 后端起两个进程，因此任何机器（含无 GPU 的 CI）都能长期运行；
 需要真实 2+ GPU 的 NCCL 冒烟见 `tests/test_training/test_ddp_smoke.py`，
 需要 2+ GPU 的机器（本机无 GPU 时自动跳过）。
 
-本文件覆盖 CodePlan 7.1.2 的 D5（DDP 聚合拍平嵌套结构）与 D8（`validate()` 缺
+本文件覆盖 ADR-0009 的 D5（DDP 聚合拍平嵌套结构）与 D8（`validate()` 缺
 DDP 分支，只统计 rank0 分片）：两者都会让多卡下的评估结果静默错误。
 """
 
@@ -202,7 +202,7 @@ def test_distributed_validate_matches_single_process(gloo_ready):
     ), f"双进程全局指标 {metrics['accuracy']} 与单进程 {single['accuracy']} 不一致"
     assert metrics["accuracy"] == pytest.approx(expected, abs=1e-6)
 
-    # 评估通信必须可度量（CodePlan 7.7 步骤 5-2「记录通信耗时和样本数」）
+    # 评估通信必须可度量（ADR-0009「记录通信耗时和样本数」）
     gather = result["gather"]
     assert gather["calls"] >= 1
     assert gather["ms_total"] > 0.0

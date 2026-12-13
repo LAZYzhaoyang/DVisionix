@@ -134,7 +134,7 @@ class TestThirdParty:
 
 
 class TestCropContracts:
-    """裁剪契约（CodePlan 7.4 步骤 2-3 / 7.1.2 D9）。
+    """裁剪契约（ADR-0009 / 7.1.2 D9）。
 
     v1.0.0 的裁剪在输入过小时没有任何提示：``RandomCrop`` 静默返回原图、
     ``CenterCrop`` 经负索引切片静默返回更小的图，二者都会产出尺寸错误的张量。

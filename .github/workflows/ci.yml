@@ -5,7 +5,7 @@ name: CI
 #
 # 阻断性（会让 PR 变红）：ruff、black、pytest（全量）、覆盖率下限、wheel 构建与安装烟雾测试。
 # 信息性（continue-on-error，需先建立基线才能升级为阻断）：
-#   - mypy：当前基线 121 errors / 39 files（见 CodePlan 7.6 的 4-2），
+#   - mypy：当前基线 121 errors / 39 files（见 ADR-0009），
 #     逐文件收紧前保持非阻断，避免门禁沦为「永远红」。
 #   - pip-audit：上游 CVE 与本项目代码无关，需人工 triage 后才设为阻断。
 

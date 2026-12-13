@@ -17,7 +17,7 @@ def _validate_out_indices(out_indices: Sequence[int], num_stages: int) -> List[i
 
     v1.0.0 用 ``i % num_stages`` 静默取模：``out_indices=[5]`` 配 3 个 stage 会
     悄悄变成 ``[2]``，配置写错却没有任何提示，选出来的特征层与预期完全不同
-    （CodePlan 7.7 步骤 5-4「out_indices 越界禁止静默取模」）。
+    （ADR-0009「out_indices 越界禁止静默取模」）。
     """
     indices = [int(i) for i in out_indices]
     if not indices:

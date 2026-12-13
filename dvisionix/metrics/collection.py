@@ -67,7 +67,7 @@ class MetricCollection:
         """校验成员名唯一。
 
         ``compute()`` 是按成员名合并字典的，重名成员的键会互相覆盖 ——
-        结果里只剩最后一个，而且不会有任何提示（CodePlan 7.7 步骤 5-4）。
+        结果里只剩最后一个，而且不会有任何提示（ADR-0009）。
         """
         names = [getattr(m, "name", None) or type(m).__name__ for m in self.metrics]
         duplicates = sorted({n for n in names if names.count(n) > 1})

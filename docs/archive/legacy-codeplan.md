@@ -1,5 +1,7 @@
 # DVisionix 开发计划（CodePlan）
 
+> 历史快照（归档于 2026-12-13）：v2.0.1 的 `CodePlan.md` 原文。该文档已在文档体系重构（`docs/decisions/0001-docs-system.md`）中解散，内容拆分到 `docs/architecture/`、`docs/domain/`、`docs/todo/`、`docs/decisions/`；本文只作历史证据，**不作为当前依据**。当前规划见 [docs/todo/roadmap.md](../todo/roadmap.md)，当前索引见 [docs/README.md](../README.md)。
+
 > 本文档是算法库的**唯一规划依据**：描述项目状态、已实现功能、当前计划完成进度与未来发展规划。
 > 开发必须遵守「model 模块调用规则（R1-R7）」；使用文档见 `docs/`，安装与快速开始见 `README.md`。
 
@@ -21,7 +23,7 @@ DVisionix 是一个**个人使用的 PyTorch 视觉算法工具箱**：
 ## 二、项目状态总览（v1.0.0 基线）
 
 - **版本**：v2.0.1（v1.0.0 功能已冻结；v1.1 稳定性与工程修复见已归档的
-  [v1.1 计划](docs/history/v1.1_plan.md)）。
+  [v1.1 计划](v1.1-plan.md)）。
 - **测试**：v1.0.0 基线为 `286 passed + 2 skipped`、`ruff` / `black` 全绿 —— 已实测复现。
   完整基准数字见第五章「实测数据」。**测试状态一律以 CI 结果为准**，本文件不手写数字。
 - **已核实的关键缺口**：19 个官方配置中 3 个无法训练、`decode()` 统一契约实际 2/11 违约、
@@ -176,8 +178,8 @@ YOLOv9 / DETR / DINO-LFT）+ assigner（Grid / FCOS / MaxIoU / ATSS / TaskAligne
   `model_export.md`；示例配置在 `configs/examples/`。
 - **文档同步（v2.0.0）**：README / CHANGELOG / `docs/quick_start.md` / 上述五篇使用文档 /
   `docs/README.md` 索引均已更新；17 篇 md 链接检查 0 失效；CodePlan 本表与第八章同步登记。
-- **文档归档（v2.0.1）**：历史文档已归档到 `docs/history/`（`docs/history/v1.1_changes.md`、
-  由原第七章拆出的 `docs/history/v1.1_plan.md`、`docs/history/design/v2_p*_contract.md`），
+- **文档归档（v2.0.1）**：历史文档已归档到 `docs/history/`（`v1.1-changes.md`、
+  由原第七章拆出的 `v1.1-plan.md`、`docs/history/design/v2_p*_contract.md`），
   `docs/README.md`、README、CHANGELOG 与全库引用同步更新，链接检查 0 失效。
 - **当前基线（v2.0.1 清理后）**：`pytest tests -q` → **1089 passed / 1 skipped / 0 failed**；
   `ruff` / `black` 全绿；分层检查器 0 违规。
@@ -235,7 +237,7 @@ YOLOv9 / DETR / DINO-LFT）+ assigner（Grid / FCOS / MaxIoU / ATSS / TaskAligne
 
 ### 🔄 历史状态：v1.1 稳定性与工程优化（已完成）
 
-- **第七章已整体归档到 [docs/history/v1.1_plan.md](docs/history/v1.1_plan.md)**；
+- **第七章已整体归档到 [v1.1-plan.md](v1.1-plan.md)**；
   当前计划见本章「v2 剩余计划」，行为变更登记见第八章。
 - **阶段 0-5 已全部完成**（门禁 → 配置修复 → P0 正确性 → 训练/评估/导出闭环 →
   打包与 CI → 性能优化），见归档计划的 7.2 / 7.3 / 7.4 / 7.5 / 7.6 / 7.7 完成标记。
@@ -248,7 +250,7 @@ YOLOv9 / DETR / DINO-LFT）+ assigner（Grid / FCOS / MaxIoU / ATSS / TaskAligne
   补丁留档于 `.dev_archive/wip-v1.1-partial.patch`，已在 `.gitignore` 中排除）。
 - 该批次中**诊断正确且实现无误**的两项（DDP 递归聚合、FCOS/YOLO 重复累加 L1）
   已在阶段 2 重新实现，并补齐其缺失的归一化与测试。
-- **用户文档**：新增 [docs/history/v1.1_changes.md](docs/history/v1.1_changes.md)（迁移指南，v2.0.1 起归档），
+- **用户文档**：新增 [v1.1-changes.md](v1.1-changes.md)（迁移指南，v2.0.1 起归档），
   并为 7 篇专题文档补充「v1.1 变更要点」章节、更新文档索引与 README。
 
 ### ⏸️ 环境阻塞
@@ -304,7 +306,7 @@ YOLOv9 / DETR / DINO-LFT）+ assigner（Grid / FCOS / MaxIoU / ATSS / TaskAligne
 
 ## 七、v1.1 稳定性与工程优化计划（已归档）
 
-> 本章完整内容已归档到 [docs/history/v1.1_plan.md](docs/history/v1.1_plan.md)：
+> 本章完整内容已归档到 [v1.1-plan.md](v1.1-plan.md)：
 > 执行原则（7.0）、v1.0.0 论断核实表（7.1）、阶段 0-5 完成记录（7.2-7.7）、
 > 环境阻塞（7.8）、Definition of Done（7.9）与 v1.1.1 修复批次（7.10）。
 >
@@ -348,7 +350,7 @@ YOLOv9 / DETR / DINO-LFT）+ assigner（Grid / FCOS / MaxIoU / ATSS / TaskAligne
 ### 行为变更登记
 
 > 凡改变训练语义或指标口径的改动必须在此登记，说明影响面与历史可比性。
-> 表中「7.x」编号指已归档的 [docs/history/v1.1_plan.md](docs/history/v1.1_plan.md)。
+> 表中「7.x」编号指已归档的 [v1.1-plan.md](v1.1-plan.md)。
 
 | 版本 | 变更 | 影响 |
 |---|---|---|

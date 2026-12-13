@@ -3,7 +3,7 @@
 # 用途: 官方配置端到端门禁：configs/ 下每个可训练配置都必须能跑完 1 个 epoch。
 """官方配置端到端门禁（v1.1 阶段 0 新增）。
 
-为什么需要它（见 CodePlan 7.1.2 的 D20）：
+为什么需要它（见 ADR-0009 的 D20）：
 v1.0.0 的 286 条测试只覆盖「组件」与「build_model()」，**从不构建 loss、从不执行
 validation_step、从不跑训练循环**。于是出现了一个危险组合：
 
@@ -55,7 +55,7 @@ NON_TRAINING_DIR_PREFIXES = ("datasets/", "examples/")
 #: 登记时必须带 ``xfail(strict=True)``，因此一旦修复就会立刻变成 XPASS 失败，
 #: 强制把条目移除，不会长期遗留。
 #:
-#: v1.0.0 基线曾有的三条（simclr / centernet / yolov10）已于 CodePlan 7.3 阶段 1 全部修复。
+#: v1.0.0 基线曾有的三条（simclr / centernet / yolov10）已于 ADR-0009 全部修复。
 KNOWN_BROKEN = frozenset()
 
 
@@ -86,7 +86,7 @@ def _param(rel: str):
             pytest.mark.xfail(
                 strict=True,
                 reason=(
-                    f"{rel} 在 v1.0.0 无法训练，属阶段 1 待修清单（CodePlan 7.3）；"
+                    f"{rel} 在 v1.0.0 无法训练，属阶段 1 待修清单（ADR-0009）；"
                     f"修复后必须从 KNOWN_BROKEN 移除"
                 ),
             ),

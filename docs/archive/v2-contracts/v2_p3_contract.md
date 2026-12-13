@@ -1,5 +1,7 @@
 # DVisionix v2 —— P3 实现契约（Lead 制定，实现方必须遵守）
 
+> 历史快照（归档于 2026-12-13）：v2 实现契约的当时快照，**不再维护、不作为当前依据**。当前契约见 [docs/contracts/](../../contracts/)；旧规划入口见 [legacy-codeplan.md](../legacy-codeplan.md)。
+
 > 状态：**生效**。P3 = 路由式多任务分类。环境：`PY=/data/lzy/Env/condaEnvs/dvisionix/bin/python`。
 > 风格：UTF-8；中文 docstring；ruff line-length 100 / black 100；不得新增第三方依赖。
 

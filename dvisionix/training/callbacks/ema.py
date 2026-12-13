@@ -60,7 +60,7 @@ class EMA(Callback):
 
         **resume 语义**：从 checkpoint 恢复时 ``load_state_dict`` 已经写入影子权重，
         此时必须保留它而不是用当前模型权重重新初始化 —— v1.0.0 会无条件重建，
-        等于每次续训都把 EMA 状态清零（CodePlan 7.5 步骤 3-3 的 resume 一致性要求）。
+        等于每次续训都把 EMA 状态清零（ADR-0009 的 resume 一致性要求）。
         """
         model_state = trainer.model.state_dict()
 

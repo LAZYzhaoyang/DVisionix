@@ -28,7 +28,7 @@ def _resolve_reg_weights(
     """解析框回归的 GIoU / L1 权重（默认只算 GIoU）。
 
     v1.1 起用显式权重替换 v1.0.0 的 ``use_giou`` 布尔开关；该开关已在 v2.0.1 移除
-    （它会把「GIoU / L1 二选一」和额外 L1 混在一起，见 CodePlan 7.1.2 D6）。
+    （它会把「GIoU / L1 二选一」和额外 L1 混在一起，见 ADR-0009 的 D6）。
     与同文件 ``DETRLoss`` 的 ``bbox_weight`` / ``giou_weight`` 约定保持一致。
     """
     return (
@@ -254,7 +254,7 @@ class FCOSDetectionLoss(BaseLoss):
                     )
                     # 各分量先乘回正样本数还原成"和"，循环结束后统一除以总正样本数，
                     # 使回归/中心度损失成为**跨正样本的真实均值**，
-                    # 不再随 batch size 与层数漂移（CodePlan 7.1.2 D7）。
+                    # 不再随 batch size 与层数漂移（ADR-0009 的 D7）。
                     if self.giou_weight > 0.0:
                         total_reg = (
                             total_reg + self.giou_weight * self.giou(pred_boxes, box_t[pos]) * n_pos

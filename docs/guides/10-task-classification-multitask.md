@@ -1,0 +1,297 @@
+# 分类、多标签与多任务分类（用户指南）
+
+> 状态: 生效
+> 受众: user
+> 更新触发: 分类/多标签/路由式多任务/SimCLR/线性评估的配置键、默认损失与指标、margin 头语义、DDP 要求或已知限制变化时（改 `dvisionix/training/tasks/`、`dvisionix/models/classifiers/`、`dvisionix/models/heads/classification/`、`configs/classification/`、`configs/examples/dvx_*.yaml` 必须同步本页）
+> 相关: [contracts/04-models.md](../contracts/04-models.md)（C-MOD-16/17）、[contracts/06-metrics.md](../contracts/06-metrics.md)、[decisions/0006-routed-multi-task.md](../decisions/0006-routed-multi-task.md)、ADR-0009、BUG-025、BUG-036、BUG-041、LIM-002、LIM-009、LIM-014、LIM-015、LIM-016、[todo/bugs.md](../todo/bugs.md)、[todo/unimplemented.md](../todo/unimplemented.md)
+
+本页覆盖「图像分类家族」的六条使用路径：单标签分类、度量学习（margin 头）、多标签、路由式多任务分类、SimCLR 自监督、线性评估。任务/模型/数据的三级契约与配置键语义以 [contracts/04-models.md](../contracts/04-models.md)、[contracts/05-training.md](../contracts/05-training.md) 为准；本页只讲「怎么用、怎么不错」。
+
+## 1. 你能做什么
+
+| 场景 | 配置 `task_type` | 实际任务类 | 入口 |
+|---|---|---|---|
+| 单标签分类 | `classification` | `ClassificationTask` | 配置驱动（`tools/train.py`） |
+| 度量学习（ArcFace 等 margin 头） | `classification` | `ClassificationTask` + margin 分类头 | 配置驱动（换 `model.head`） |
+| 多标签分类（一张图多个同一类表标签） | **无**（schema 不接受 `multi_label`） | `MultiLabelTask` | **仅编程式**（LIM-015） |
+| 路由式多任务分类（一图一任务、任务类表独立） | `multi_task_classification` | `MultiTaskClassificationTask` | 配置驱动 |
+| SimCLR 自监督对比学习 | `simclr` | `SimCLRTask` | 配置驱动 |
+| 线性评估（冻结骨干 + 线性头） | `classification` + `task.type: LinearEvalTask` | `LinearEvalTask` | 模板（`configs/classification/linear_eval.yaml`） |
+
+**不适用**：检索 / re-ID（LIM-009）；多任务分类的推理与导出（LIM-002）；多任务下跨任务共享标签空间（ADR-0006 明确不做）；多标签的 CLI 训练入口（LIM-015）。
+
+> 注意区分两个「任务类型」：`BaseModel.task_type` 只有 `classification` / `detection` / `segmentation` 三值，而训练入口的配置 `task_type` 有五个值（多出 `multi_task_classification`、`simclr`），见 C-MOD-03。多任务模型用 `supported_tasks` 声明能力（DR-MODEL-11）。
+
+## 2. 前置条件
+
+- **环境**：必须在项目 conda 环境内执行（`conda activate dvisionix`，或直接用 `/data/lzy/Env/condaEnvs/dvisionix/bin/python`）；默认 shell 的 `python` 没有 torch。
+- **数据**：分类/多任务建议用 DVX 标准数据集（一份 `dvx_dataset.yaml` + 数据根目录）。**四套真实数据（分类 `cls` / 检测 `det` / 多任务 `multicls` / 分割 `seg`）的目录、体检与切分见 [04-datasets.md](04-datasets.md)**；spec 字段与切分语义见 [contracts/03-data.md](../contracts/03-data.md)、[domain/data-semantics.md](../domain/data-semantics.md)。
+- **训练入口**：`--work-dir`、`--resume`、`--cfg-options`、DDP 与产物布局见 [05-training.md](05-training.md)；配置继承与 CLI 覆盖见 [03-configuration.md](03-configuration.md)。
+- **推理/导出**：完整 Trainer checkpoint（`best.pt` / `last.pt`）需 `--trusted` 才能被 `tools/infer.py` / `tools/export.py` 加载，详见 [12-inference.md](12-inference.md)、[13-export-deployment.md](13-export-deployment.md)。
+
+## 3. 快速步骤
+
+### 3.1 合成数据自检（无真实数据）
+
+```bash
+PY=/data/lzy/Env/condaEnvs/dvisionix/bin/python
+$PY tools/train.py --config configs/classification/demo_synthetic.yaml \
+  --work-dir /tmp/dvx_cls_demo --force
+```
+
+### 3.2 真实 DVX 单标签分类
+
+```bash
+$PY tools/train.py --config configs/examples/dvx_classification.yaml \
+  --cfg-options data.spec=/abs/path/cls/dvx_dataset.yaml \
+  --work-dir /tmp/dvx_cls --force
+```
+
+### 3.3 路由式多任务分类（单卡 / 多卡）
+
+```bash
+# 单卡
+$PY tools/train.py --config configs/examples/dvx_multi_task.yaml \
+  --cfg-options data.spec=/abs/path/multicls/dvx_dataset.yaml \
+  --work-dir /tmp/dvx_mt --force
+
+# 多卡（配置里必须已写 training.find_unused_parameters: true，见 §4.4）
+torchrun --nproc_per_node=2 tools/train.py \
+  --config configs/examples/dvx_multi_task.yaml \
+  --cfg-options data.spec=/abs/path/multicls/dvx_dataset.yaml \
+  --work-dir /tmp/dvx_mt_ddp --force
+```
+
+> 训练结束后，工作目录在 `<--work-dir>/<experiment>/<时间戳>-<配置哈希>/` 下，`checkpoints/best.pt`、`history.csv` 等产物见 §5。
+
+## 4. 完整参数 / 配置
+
+### 4.1 单标签分类
+
+最小可复制配置（与 `configs/examples/dvx_classification.yaml` 同构）：
+
+```yaml
+_base_: "../../dvisionix/config/defaults/classification.yaml"
+
+experiment_name: "dvx_cls"
+task_type: "classification"
+
+model:
+  type: "linear_classifier"
+  num_classes: 5                    # 必须等于 spec 的 classes 长度
+  backbone:
+    type: "mobilenetv3_backbone"
+    features_only: false            # 分类取全局池化特征 (B, C)
+  head:
+    type: "cls_head"
+    num_classes: 5
+
+task:
+  type: "ClassificationTask"
+  num_classes: 5
+
+data:
+  dataset: "dvx"
+  spec: "/abs/path/cls/dvx_dataset.yaml"
+  image_size: 224
+
+training:
+  num_epochs: 30
+  batch_size: 16
+  amp: true
+
+checkpoint:
+  monitor: "val_accuracy"
+  mode: "max"
+```
+
+| 键 | 说明 |
+|---|---|
+| `task_type` | 必须是 `classification`；五类训练任务类型见 [contracts/01-config.md](../contracts/01-config.md) |
+| `model.type` | `linear_classifier`（`LinearClassifier`，C-MOD-16）；也可换 `simple_cnn`（教学）等。timm 分类模型 `TimmClassifier` 只注册在 `BACKBONES` 表、`MODELS` 取不到，只能编程式用（见 [11-model-zoo.md](11-model-zoo.md)） |
+| `model.num_classes` | 必须与 `task.num_classes`、spec 的 `classes` 长度一致，否则训练前三级契约报 `TaskDataMismatchError` |
+| `task.type` | `ClassificationTask`；缺省时由 `tools/train.py::_TASK_MAPPING` 按 `task_type` 注入 |
+| `data.dataset` / `data.spec` | 固定 `dvx` + `dvx_dataset.yaml` 路径（相对路径按执行目录解析，spec 内 `root` 相对 spec 文件） |
+| `checkpoint.monitor` | **必须真实存在**于 epoch 日志（DR-TRAIN-03）：`val_loss` / `val_accuracy` 等，拼错则 best/早停静默失效 |
+
+**数据规格**（`data_type: classification`，模板见 `configs/datasets/classification_folder.example.yaml`）：
+
+```yaml
+version: 1
+data_type: classification
+layout: folder_per_class
+root: .
+classes: [none, short_plate, long_plate]   # 顺序即 label id（DR-DATA-01）
+splits:
+  mode: ratio
+  ratio: {train: 0.8, val: 0.2}
+  seed: 42
+  stratify: class
+```
+
+**关于 `label` 的类型（易错点）**：数据集 `__getitem__` 返回类别 id，但预设分类变换的最后一步是 `LabelToTensor`，因此进入模型的是 **`torch.long` 张量**（单样本 0 维，默认 collate 后 `(B,)`），不是 Python `int` 或 `list`。`ClassificationTask.required_batch_fields = ("image", "label")`；自定义 collate 时不要把 `label` 变成 float 或 one-hot。
+
+**训练与指标**：`ClassificationTask.training_step` 执行 `model(images, labels=labels)`，默认损失 `CrossEntropy`；验证步只做前向 + 指标。默认指标预设（C-MET-03）为 `accuracy` / `precision` / `recall` / `f1`（默认 `average: macro`），epoch 键为 `train_accuracy`、`val_accuracy`、`val_f1` 等，写入 `history.csv`（`train_`/`val_` 前缀规则见 [domain/training-semantics.md](../domain/training-semantics.md)）。自定义指标用「指标名 → 参数」字典形式，如 `metrics: {accuracy: {}}`；**不要写成 `metrics: {type: accuracy}`**（会被当成指标名列表而 `KeyError`），也不要写成 YAML 列表（顶层 list 形式当前会因 `dict(list)` 崩溃，BUG-030）。
+
+### 4.2 margin 头（度量学习：ArcFace / CosFace / SphereFace / AdaFace / CurricularFace / NormFace / PartialFC / Circle）
+
+| 注册名（`model.head.type`） | 头类 | margin 语义 | 关键参数 |
+|---|---|---|---|
+| `arcface` | `ArcFaceHead` | 目标类 `cos(θ + m)` | `s=30.0`、`m=0.5` |
+| `cosface` | `CosFaceHead` | 目标类 `cosθ - m` | `s=30.0`、`m=0.35` |
+| `sphereface` | `SphereFaceHead` | 目标类 `cos(m·θ)` | `s=30.0`、`m=4` |
+| `adaface` | `AdaFaceHead` | 按特征范数自适应的角度 margin | `s=30.0`、`m=0.4`、`t=1.0` |
+| `curricularface` | `CurricularFaceHead` | 课程式自适应 margin | `s=30.0`、`m=0.5` |
+| `normface` | `NormFaceHead` | 无 margin（归一化 + 缩放） | `s=30.0` |
+| `circle_loss` | `CircleLossHead` | 无 margin，margin 在损失里 | `s=30.0`，需配 `loss: {type: circle_loss}` |
+| `partial_fc` | `PartialFCHead` | 无 margin；大规模类别采样 softmax | `s=30.0`、`num_sample_classes` |
+
+**margin 头真正生效的三个条件（缺一即静默退化，不报错）**：
+
+1. `model.head` 确实是 margin 头（`cls_head` / `multi_label_head` 会忽略 `labels`）；
+2. 训练步把 `labels` 传给头：`ClassificationTask.training_step` 已固定传 `labels=`，`LinearClassifier.forward` 会把 `**kwargs` 透传给 head（C-MOD-16；历史缺陷见 ADR-0009）；
+3. 头处于 `self.training` 且 `labels is not None`——验证/推理不传 labels，自动退化为普通 `s·cos(θ)`，这是设计行为。
+
+```yaml
+model:
+  type: "linear_classifier"
+  num_classes: 5
+  backbone: {type: "mobilenetv3_backbone", features_only: false}
+  head: {type: "arcface", s: 30.0, m: 0.5}   # 换成 cosface/sphereface/adaface/...
+task:
+  type: "ClassificationTask"
+  num_classes: 5
+loss: {type: "cross_entropy"}                 # margin 头输出缩放余弦 logits，CE 即可
+```
+
+已知问题：
+
+- **Circle**：`circle_loss` 头输出归一化余弦，需 `loss: {type: circle_loss}` 才施加 circle margin；该损失实现与官方公式存在偏差（`s` 用启发式估计、`alpha` 未 detach 等）→ BUG-020。
+- **PartialFC 的采样分支未接线**：`num_sample_classes=None`（默认）或 ≥ `num_classes` 时等价普通全量 softmax，可直接用；当 `num_sample_classes < num_classes` 且训练时传 `labels`，`forward` 返回 `(logits, sampled_indices)` 元组，默认任务/`CrossEntropy` **不会消费**该元组，需自定义训练逻辑并配合 `PartialFCHead.remap_labels` 把全局类别 id 映射到子集下标。
+- **AdaFace 在 batch=1 时 NaN**：`norms.std()` 在 N=1 时返回 NaN（无偏估计）→ margin/权重变 NaN（BUG-025）。避免末尾 batch 只有 1 个样本（选 `batch_size` 与数据量使其不出现余 1），或暂时不用 AdaFace。
+- **不要在多任务 head 上配 margin 头**：路由前向不透传 `labels`，margin 静默失效（LIM-014、ADR-0006）。
+
+### 4.3 多标签（仅编程式）
+
+多标签的语义是「一张图在同一张类表上有多个 0/1 标签」，与单标签/路由多任务都不同。
+
+- **数据**：内置 DVX `data_type` 枚举**没有** `multi_label`，也没有官方数据模板；需自定义 `Dataset`，样本给出 `image` 与形状 `(K,)` 的 0/1 `label`（batch 后 `(B, K)`），并声明 `data_type="multi_label"` 以通过 `MultiLabelTask.accepted_data_types` 校验（`training/contract.py` 对无 `data_type` 的自定义数据集放行，但语义自负）。
+- **模型**：`model.type: linear_classifier` + `head: {type: "multi_label_head", num_classes: K}`。
+- **任务**：`MultiLabelTask`（注册名即类名），`required_batch_fields = ("image", "label")`，默认损失 `binary_cross_entropy`，**没有默认指标**。
+- **指标**：不要套用 `classification` 预设指标——`Accuracy` 走 argmax、`Precision/Recall/F1` 按混淆矩阵聚合，多热目标会广播无意义或 `IndexError`（BUG-041）。请自行实现/接入多标签专用指标（per-class precision/recall/mAP 等）。
+- **为什么没有 CLI 入口**：`schema.TASK_TYPES` 与 `tools/train.py::_TASK_MAPPING` 只登记五个训练任务类型，`multi_label` 不在其中；`task.type` 覆盖只能切换任务实现，不等于数据源/指标可用（LIM-015）。请编程式构建 `MultiLabelTask` 并自写训练循环或复用 Trainer（构造参数见 [contracts/05-training.md](../contracts/05-training.md)）。
+
+### 4.4 路由式多任务分类
+
+**数据**：DVX `data_type: multi_task_classification`，目录为 `<任务>/<类别>/*`，每个任务独立类表；spec 用 `tasks` 而不是顶层 `classes`：
+
+```yaml
+version: 1
+data_type: multi_task_classification
+layout: folder_per_class
+root: .
+tasks:
+  - name: licence
+    path: licence
+    classes: [none, short_plate, long_plate]   # 每个任务内从 0 编号
+  - name: logo
+    path: logo
+    classes: [integrated, embedded]
+splits:
+  mode: ratio
+  ratio: {train: 0.8, val: 0.2}
+  seed: 42
+  stratify: class          # ratio 模式按 (task, label) 分层
+```
+
+任务目录不能重叠（同一图片被两个任务扫到会报 `AnnotationError`）。生成草稿与体检：
+
+```bash
+$PY tools/init_dataset.py --root ./data/my_multi \
+  --data-type multi_task_classification --task-dir licence --task-dir logo \
+  --out ./data/my_multi/dvx_dataset.yaml
+$PY tools/check_dataset.py --spec ./data/my_multi/dvx_dataset.yaml --split-preview
+```
+
+**配置要点**（完整模板 `configs/examples/dvx_multi_task.yaml`）：
+
+```yaml
+task_type: "multi_task_classification"
+model:
+  type: "multi_task_classifier"          # MultiTaskClassifier（C-MOD-17）
+  backbone: {type: "mobilenetv3_backbone", features_only: false}
+  heads:                                  # 键 = spec 的 tasks[*].name = batch["task"] 取值
+    licence: {type: "cls_head", num_classes: 3}
+    logo:    {type: "cls_head", num_classes: 2}
+task:
+  type: "MultiTaskClassificationTask"
+  task_loss_weights: {licence: 1.0, logo: 0.5}   # 可选：缩放各任务 CE 后求和
+data: {dataset: "dvx", spec: "/abs/path/multicls/dvx_dataset.yaml", image_size: 224}
+loss: null          # 任务内部默认共享一个 CrossEntropy
+metrics: null       # 任务内部为每个任务惰性建分类预设指标
+training:
+  num_epochs: 1
+  batch_size: 16
+  find_unused_parameters: true   # 多卡必须；单卡无影响
+```
+
+要点：
+
+- **不要写 `model.num_classes`**：没有全局类别数，模型 `num_classes` 是只读字典 `{任务: 类别数}`，由 heads 自带；写了会被 `MultiTaskClassifier(**kwargs)` 静默忽略（不报错），容易误以为生效。`task.num_classes` 只有「模型没有类别数字典、又需要为未出现任务定宽」时才需要，正常用 `MultiTaskClassifier` 时留空。
+- **一次骨干前向 + 按样本路由**：`batch["task"]` 是 `list[str]`，每个样本走自己的头；模型 `task=None` 时对整批跑全部头（推理用，但本项目的推理入口不支持多任务，见下）。
+- **DDP 必须 `training.find_unused_parameters: true`**：每个 batch 未必覆盖全部任务，未参与前向的头在反向时被 DDP 判为未使用参数，不开启会在下一个 iteration 报 `Expected to have finished reduction ...`。这是多任务独有的硬性 DDP 配置要求（DDP 的其他已知缺陷如验证标量 loss 非全局见 BUG-002，对所有任务生效）；**DDP 不要求「必须 2 卡」**——`torchrun --nproc_per_node=N`（N≥2 才是多卡）或 CPU gloo（测试用）都可以，单卡 `strategy: none` 不构造 DDP。
+- **指标命名**：训练 batch 返回 `loss`、`<task>_loss`（未加权 CE）、`<task>_acc`；验证 epoch 返回 `<task>_<metric>`（如 `licence_accuracy`、`logo_f1`），加 `val_` 前缀后写入 `history.csv`（如 `val_licence_accuracy`）。验证 split 中从未出现的任务不会产生该列。
+- 训练 batch 没有任何可识别任务时，任务发一次 `UserWarning` 并返回可反传的零损失（`loss` 恒 0 即是信号）；正常路径下任务名/类别数不一致会先被契约校验拦下。
+
+### 4.5 SimCLR 自监督
+
+```bash
+$PY tools/train.py --config configs/classification/simclr_synthetic.yaml \
+  --work-dir /tmp/dvx_simclr --force
+```
+
+- `task_type: "simclr"`、任务 `SimCLRTask`；模型为 `linear_classifier` + `simclr_head`（MLP 投影头），默认损失 `InfoNCE`（`temperature` 可配）。
+- **双视角数据**：batch 必须含 `image1` / `image2`（由 `SimCLRTransforms` 对同一图生成）；内置 `synthetic` 数据源支持 `simclr`，DVX `data_type` 枚举不含 `simclr`，真实数据需自定义数据源。
+- **无监督无指标**：任务验证步只返回 `loss`，因此 `checkpoint.monitor` 用 `val_loss`。
+- 产出的骨干可用于线性评估或 `model.pretrained_backbone`（纯权重形态，见下）。
+
+### 4.6 线性评估
+
+`configs/classification/linear_eval.yaml` 是**模板配置**（不参与 E2E 门禁，`tests/test_e2e_configs.py::TEMPLATE_CONFIGS` 登记），因为 `model.pretrained_backbone` 是占位路径：
+
+- 把 `model.pretrained_backbone` 改为真实的**纯权重文件**（如 SimCLR 训练产物经 EMA 导出的 `ema_last.pt`，或自存的 state_dict）。入口对骨干加载调用 `load_backbone(model, path)`，默认 `weights_only=True`，**完整 Trainer checkpoint 会因含非张量状态而加载失败**；如需从完整 checkpoint 取骨干，请先另行导出纯 `state_dict`。
+- 写 `training.pretrained_backbone` 会触发「未知 training 配置键」误导告警（该键未进 schema 白名单，BUG-050）；优先写 `model.pretrained_backbone`。
+- **已知缺陷 BUG-036**：`LinearEvalTask` 没有默认指标，而模板 `checkpoint.monitor: "val_accuracy"`，该键永远不会产生 → `best.pt` 永不产出、monitor 静默失效。绕过：显式给 `metrics: {accuracy: {}}`（产生 `val_accuracy`；注意不能用 `{type: accuracy}` 或 YAML list，见 §4.1），或把 `checkpoint.monitor` 改成 `val_loss`。
+- 任务冻结 `model.backbone` 参数并置 `model.eval()`（冻结 BN 统计），只训练任务自建线性头；`num_classes` 由配置给出。
+
+## 5. 输出与产物
+
+产物布局与字段的唯一权威是 [domain/artifact-contract.md](../domain/artifact-contract.md)；本页只列与分类相关的高频项：
+
+- `history.csv`：每 epoch 一行、无 `epoch` 列（行序即 epoch）；单任务列如 `train_loss`、`train_accuracy`、`val_loss`、`val_accuracy`；多任务列如 `train_licence_loss`、`val_logo_accuracy`。列是并集，缺失写空串（DR-ART-02）。
+- `best_metrics.csv`：单行 + `best_epoch`，由 `checkpoint.monitor` 选出；monitor 不存在时**不产出**（DR-ART-03）。
+- `checkpoints/best.pt` / `last.pt`：完整 Trainer checkpoint；`ema_last.pt`（`training.ema` 开启且 `save_final`）是纯权重。完整 checkpoint 推理需 `--trusted`（12-inference.md）。
+- `config.resolved.yaml`：最终生效配置（复现入口），含 `--cfg-options` 覆盖结果。
+
+## 6. 常见问题与限制
+
+| 现象 | 原因 | 处理 |
+|---|---|---|
+| 配了 ArcFace/CosFace，指标与普通分类一样 | 多任务路由前向不透传 `labels`，或自定义任务未传 labels | 只在单任务 `LinearClassifier`/`ClassificationTask` 路径用 margin 头（LIM-014） |
+| 训练后期 loss 变 NaN（AdaFace） | 末尾 batch 只有 1 个样本，`std()`=NaN（BUG-025） | 调整 `batch_size`/数据量避免余 1；或暂不用 AdaFace |
+| `best.pt` 不产出、早停不触发 | `checkpoint.monitor` 键不存在（如 LinearEval 用 `val_accuracy`，BUG-036） | 用真实存在的键，或补对应指标配置（DR-TRAIN-03） |
+| 多卡一开就报未使用参数 | 多任务未开 `find_unused_parameters` | 配置 `training.find_unused_parameters: true`（ADR-0006） |
+| 多标签指标报错/结果无意义 | 套用了单标签分类预设指标（BUG-041） | 用多标签专用指标 |
+| 自定义 `metrics:` 报 `KeyError` 或 `dict(list)` | `{type: accuracy}` 被当指标名列表；YAML list 触发 BUG-030 | 用 `metrics: {accuracy: {}}` 形式 |
+| 多任务无法推理/导出 | `build_predictor` 只支持三单任务；dict 输出无统一 top-k | 编程式 `model(images)` 自处理；导出需自定义 wrapper（LIM-002） |
+| 想用合成数据训多任务 | `build_synthetic_dataset` 不支持 `multi_task_classification` | 使用 DVX 多任务规格（LIM-016） |
+| `training.pretrained_backbone` 被告警忽略 | 该键不在 schema 白名单（BUG-050） | 改用 `model.pretrained_backbone` |
+
+## 7. 相关文档
+
+- [contracts/04-models.md](../contracts/04-models.md)：`LinearClassifier` / `MultiTaskClassifier` / 分类头契约（C-MOD-16/17）
+- [contracts/06-metrics.md](../contracts/06-metrics.md)：分类/分割/检测指标与预设（C-MET-03）
+- [contracts/01-config.md](../contracts/01-config.md)、[domain/training-semantics.md](../domain/training-semantics.md)：配置键、`train_`/`val_` 前缀与 monitor 语义
+- [decisions/0006-routed-multi-task.md](../decisions/0006-routed-multi-task.md)：路由式多任务的取舍与边界；[decisions/0009-v1.1-semantics-fixes.md](../decisions/0009-v1.1-semantics-fixes.md)：margin 生效等历史语义修复
+- [04-datasets.md](04-datasets.md)（DVX 与四套真实数据）、[05-training.md](05-training.md)、[14-metrics-and-logging.md](14-metrics-and-logging.md)
+- [todo/bugs.md](../todo/bugs.md)、[todo/unimplemented.md](../todo/unimplemented.md)、[todo/status.md](../todo/status.md)（缺陷与限制清单；现状数字唯一来源）

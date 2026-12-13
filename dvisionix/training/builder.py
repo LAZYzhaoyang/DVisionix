@@ -47,7 +47,7 @@ def build_callbacks(cfg, work_dir: Optional[str] = None) -> List[Callback]:
     #   training:
     #     ema: {enabled: true, decay: 0.999, decay_warmup_epochs: 5, save_final: true}
     # 此前 EMA 只有编程式入口，配置驱动路径无法开启，导致 README 的能力声明与实现脱节
-    # （CodePlan 7.1.2 D17）。
+    # （ADR-0009 的 D17）。
     ema = training.get("ema", {}) or {}
     if ema.get("enabled", False):
         callbacks.append(

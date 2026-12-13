@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 # 作者: Zhaoyang Li
 # 用途: DINO 去噪目标的图像尺寸来源测试（禁止硬编码 stride=4 推断）。
-"""DINO 去噪目标的图像尺寸来源测试（CodePlan 7.5 步骤 3-1 / 7.1.2 D4）。
+"""DINO 去噪目标的图像尺寸来源测试（ADR-0009 / 7.1.2 D4）。
 
 v1.0.0 的 ``DINODetrHead`` 用 ``feats[0].shape[2] * 4`` 当图像尺寸去归一化 GT 框。
 只有当骨干第一级特征图恰好是 stride 4 时才成立；官方

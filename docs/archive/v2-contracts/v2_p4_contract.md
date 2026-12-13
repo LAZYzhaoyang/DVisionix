@@ -1,5 +1,7 @@
 # DVisionix v2 —— P4 推理链路契约（Lead 制定，实现方必须遵守）
 
+> 历史快照（归档于 2026-12-13）：v2 实现契约的当时快照，**不再维护、不作为当前依据**。当前契约见 [docs/contracts/](../../contracts/)；旧规划入口见 [legacy-codeplan.md](../legacy-codeplan.md)。
+
 > 状态：**生效**。P4 = 训练好的模型 → 预处理 → 前向 → 后处理/反变换 → 统一结果 → JSON/可视化 + CLI。
 > 环境：`PY=/data/lzy/Env/condaEnvs/dvisionix/bin/python`；CUDA 可用。
 > 风格：UTF-8；中文 docstring；ruff 100 / black 100；不得新增第三方依赖（只用 torch/numpy/cv2/PIL）。

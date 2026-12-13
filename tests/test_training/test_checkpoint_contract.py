@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 # 作者: Zhaoyang Li
 # 用途: checkpoint 契约测试：元信息、resume 一致性校验与旧格式兼容。
-"""checkpoint 契约测试（CodePlan 7.5 步骤 3-3）。
+"""checkpoint 契约测试（ADR-0009）。
 
 v1.0.0 的 checkpoint 只存 ``epoch / global_step / *_state_dict / rng_state``，
 resume 时**不做任何校验**：拿另一个任务或另一份配置的 checkpoint 续训当前 Trainer，

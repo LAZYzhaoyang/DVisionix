@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 # 作者: Zhaoyang Li
 # 用途: PanopticQuality 与朴素参考实现的一致性 + 高分辨率内存/耗时回归。
-"""PanopticQuality 一致性测试（CodePlan 7.7 步骤 5-3）。
+"""PanopticQuality 一致性测试（ADR-0009）。
 
 v1.0.0 的 ``update`` 用 ``(p_flat[:, None, :] & g_flat[None, :, :])`` 计算交集，
 会实体化 ``(P, G, H*W)`` 的布尔张量：1024×1024 图像、每类 20 个实例

@@ -96,7 +96,7 @@ exclude = ["tests*", "tools*", "configs*", "docs*"]
 
 [tool.setuptools.package-data]
 # `Config.from_default()` 从**安装目录**读取这些 YAML；不声明则 wheel 里没有它们，
-# 非 editable 安装必然失败（CodePlan 7.1.2 D14）。
+# 非 editable 安装必然失败（ADR-0009 的 D14）。
 dvisionix = ["config/defaults/*.yaml"]
 
 [tool.setuptools.dynamic]
@@ -140,7 +140,7 @@ warn_unused_ignores = true
 no_implicit_optional = true
 
 # 注意（mypy 基线）：当前 `mypy dvisionix` 报告 121 个错误 / 39 个文件，
-# 因此 CI 中 mypy 是非阻断步骤。收紧范围或修复后请同步更新 CodePlan 7.6 的记录。
+# 因此 CI 中 mypy 是非阻断步骤。收紧范围或修复后请同步更新 ADR-0009 的记录。
 
 [tool.coverage.run]
 source = ["dvisionix"]
@@ -156,7 +156,7 @@ exclude_lines = [
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 python_files = ["test_*.py"]
-# 未注册的 marker 直接报错，避免拼写错误被静默忽略（CodePlan 7.2 步骤 0-5）
+# 未注册的 marker 直接报错，避免拼写错误被静默忽略（ADR-0009）
 addopts = "--strict-markers"
 markers = [
     "unit: 纯单元测试，无外部依赖",

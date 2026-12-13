@@ -11,7 +11,7 @@
     python tools/train.py --config xxx.yaml --work-dir /path/to/run  # 指定工作目录
     torchrun --nproc_per_node=2 tools/train.py --config xxx.yaml --devices 0,1
 
-配置需包含 task_type / model / data / training 等字段，详见 CodePlan.md。
+配置需包含 task_type / model / data / training 等字段，见 docs/contracts/01-config.md。
 训练产物（日志 / TensorBoard / 检查点 / 最终配置）全部落在 work_dir（默认在代码库外）。
 """
 
@@ -88,7 +88,7 @@ def build_synthetic_dataset(
         split: 数据集划分标识（``train`` / ``val``）。**必须区分** ——
             v1.0.0 的 train 与 val 共用同一目录和 ``img_%04d.png`` 命名，
             于是验证集的前 N 张就是训练集的前 N 张，验证指标天然含泄漏
-            （CodePlan 7.1.2 D13）。
+            （ADR-0009 的 D13）。
     """
     import cv2
 

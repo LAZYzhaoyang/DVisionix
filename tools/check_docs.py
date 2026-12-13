@@ -66,6 +66,7 @@ AGENTS_REQUIRED_HEADINGS = (
     "## 6. PR 前检查清单",
 )
 AGENTS_MAX_LINES = 150
+LOCAL_AGENTS_MAX_LINES = 15
 
 #: 稳定 ID 正则
 ID_PATTERNS = {
@@ -102,12 +103,35 @@ class Checker:
         self._add(self.warnings, code, path, line, message)
 
     # ------------------------------------------------------------------
+    def local_agent_files(self) -> list[Path]:
+        """非根级的目录局部导航 ``AGENTS.md``。"""
+        skip_parts = {
+            ".git",
+            "node_modules",
+            "build",
+            "dist",
+            ".pytest_cache",
+            ".mypy_cache",
+            ".ruff_cache",
+            "__pycache__",
+            "dvisionix.egg-info",
+        }
+        result = []
+        for candidate in sorted(REPO_ROOT.rglob("AGENTS.md")):
+            if candidate == REPO_ROOT / "AGENTS.md":
+                continue
+            if skip_parts & set(candidate.parts):
+                continue
+            result.append(candidate)
+        return result
+
     def md_files(self) -> list[Path]:
         files = sorted(REPO_ROOT.glob("docs/**/*.md"))
         for name in ROOT_DOCS:
             candidate = REPO_ROOT / name
             if candidate.is_file():
                 files.append(candidate)
+        files.extend(self.local_agent_files())
         return files
 
     def is_current_doc(self, path: Path) -> bool:
@@ -136,9 +160,7 @@ class Checker:
                 hit = next((ln for ln in window if ln.lstrip("> ").startswith(field + ":")), None)
                 if hit is None:
                     self.error("meta.missing", path, h1 + 1, f"缺少元信息头字段「{field}」")
-            status_line = next(
-                (ln for ln in window if ln.lstrip("> ").startswith("状态:")), None
-            )
+            status_line = next((ln for ln in window if ln.lstrip("> ").startswith("状态:")), None)
             if status_line is not None:
                 value = status_line.split(":", 1)[1].strip()
                 # 允许「生效（P2 建立；…）」这类带备注的写法，取括号前的基值
@@ -150,9 +172,7 @@ class Checker:
                         h1 + 1,
                         f"状态取值应为 草稿/生效/归档（可带备注），当前为 {value!r}",
                     )
-            trig = next(
-                (ln for ln in window if ln.lstrip("> ").startswith("更新触发:")), None
-            )
+            trig = next((ln for ln in window if ln.lstrip("> ").startswith("更新触发:")), None)
             if trig is not None and len(trig.split(":", 1)[1].strip()) < 2:
                 self.error("meta.trigger_empty", path, h1 + 1, "更新触发为空")
 
@@ -175,9 +195,7 @@ class Checker:
                     resolved = (path.parent / local).resolve()
                     checked += 1
                     if not resolved.exists():
-                        self.error(
-                            "link.broken", path, lineno, f"链接目标不存在: {target}"
-                        )
+                        self.error("link.broken", path, lineno, f"链接目标不存在: {target}")
         self.stats["links_checked"] = checked
 
     # ------------------------------------------------------------------
@@ -268,9 +286,7 @@ class Checker:
                 if not ID_PATTERNS[kind_root].fullmatch(ident):
                     continue
                 if ident in seen and seen[ident] != rel:
-                    self.error(
-                        "id.duplicate", path, lineno, f"{ident} 已在 {seen[ident]} 定义过"
-                    )
+                    self.error("id.duplicate", path, lineno, f"{ident} 已在 {seen[ident]} 定义过")
                 seen[ident] = rel
         # 引用可解析（当前文档 + 根级文档；跳过 archive/_plan/_templates）
         unknown = 0
@@ -292,6 +308,33 @@ class Checker:
                             unknown += 1
         self.stats["ids_defined"] = sum(len(v) for v in universe.values())
         self.stats["ids_unknown_refs"] = unknown
+
+    # ------------------------------------------------------------------
+    def check_local_agents(self) -> None:
+        """目录局部导航：≤15 行、4 行元信息、且登记在 docs/README。"""
+        index_text = (REPO_ROOT / "docs" / "README.md").read_text(encoding="utf-8")
+        navs = self.local_agent_files()
+        self.stats["local_navs"] = len(navs)
+        for path in navs:
+            rel = path.relative_to(REPO_ROOT).as_posix()
+            lines = path.read_text(encoding="utf-8").splitlines()
+            if len(lines) > LOCAL_AGENTS_MAX_LINES:
+                self.error(
+                    "local_nav.too_long",
+                    path,
+                    0,
+                    f"局部导航超过 {LOCAL_AGENTS_MAX_LINES} 行（当前 {len(lines)}）",
+                )
+            h1 = next((i for i, ln in enumerate(lines) if H1_RE.match(ln)), None)
+            if h1 is None:
+                self.error("local_nav.no_h1", path, 0, "缺少 H1 标题")
+            else:
+                window = lines[h1 + 1 : h1 + 8]
+                for field in META_FIELDS:
+                    if not any(ln.lstrip("> ").startswith(field + ":") for ln in window):
+                        self.error("local_nav.meta", path, h1 + 1, f"缺少元信息字段「{field}」")
+            if rel not in index_text:
+                self.error("local_nav.unregistered", path, 0, "局部导航未登记到 docs/README 索引")
 
     # ------------------------------------------------------------------
     def check_agents(self) -> None:
@@ -318,7 +361,9 @@ class Checker:
         status_path = REPO_ROOT / "docs" / "todo" / "status.md"
         init_path = REPO_ROOT / "dvisionix" / "__init__.py"
         if not status_path.is_file() or not init_path.is_file():
-            self.warning("status.missing", status_path, 0, "status.md 或 __init__.py 不存在，跳过版本校验")
+            self.warning(
+                "status.missing", status_path, 0, "status.md 或 __init__.py 不存在，跳过版本校验"
+            )
             return
         init_text = init_path.read_text(encoding="utf-8")
         match = re.search(r"__version__\s*=\s*[\"']([^\"']+)[\"']", init_text)
@@ -344,6 +389,7 @@ class Checker:
         self.check_index(files)
         self.check_ids(files)
         self.check_agents()
+        self.check_local_agents()
         self.check_status_version()
 
 
@@ -370,17 +416,18 @@ def main() -> int:
         print(json.dumps(payload, ensure_ascii=False, indent=2))
     else:
         print(f"仓库根：{REPO_ROOT}")
-        print(
-            "统计："
-            + ", ".join(f"{k}={v}" for k, v in sorted(checker.stats.items()))
-        )
+        print("统计：" + ", ".join(f"{k}={v}" for k, v in sorted(checker.stats.items())))
         for bucket, title in ((checker.errors, "错误"), (checker.warnings, "警告")):
             if not bucket:
                 continue
             print(f"\n{title}（{len(bucket)}）:")
             for item in bucket:
                 print(f"  [{item['code']}] {item['path']}:{item['line']} - {item['message']}")
-        print("\n[通过] 文档体系检查无错误。" if not checker.errors else f"\n[失败] 共 {len(checker.errors)} 个错误。")
+        print(
+            "\n[通过] 文档体系检查无错误。"
+            if not checker.errors
+            else f"\n[失败] 共 {len(checker.errors)} 个错误。"
+        )
 
     if checker.errors and not args.no_fail:
         return 1

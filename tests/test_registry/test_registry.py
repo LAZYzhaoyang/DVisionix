@@ -99,7 +99,7 @@ def test_build_from_cfg_helper():
 
 
 # ---------------------------------------------------------------------------
-# 注册表选择器策略（CodePlan 7.3 步骤 1-1）
+# 注册表选择器策略（ADR-0009）
 #
 # 背景：v1 版计划（commit e20d5e9）曾把「构造参数 name」误判为缺陷，并打算改成只认
 # `_name_`。实际 `cfg.pop("type", None) or cfg.pop("name", None)` 因 `or` 短路，

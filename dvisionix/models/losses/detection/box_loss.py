@@ -22,7 +22,7 @@ def _compute_iou_union(pred: torch.Tensor, target: torch.Tensor) -> torch.Tensor
     面积与并集**一律提升到 fp32** 再算：fp16 下 ``area_p + area_t`` 只要超过
     65504 就溢出为 inf（边长约 ≥181px 即触发，因为先相加再减 inter，两框几乎
     重合也抵不掉），接着 ``iou = inter/inf = 0``、``giou = +inf``、
-    ``loss = 1 - giou = -inf``，整个 AMP 训练被污染。见 CodePlan 的 AMP 数值条目。
+    ``loss = 1 - giou = -inf``，整个 AMP 训练被污染。见 ADR-0009 的 AMP 数值条目。
     """
     pred = pred.float()
     target = target.float()

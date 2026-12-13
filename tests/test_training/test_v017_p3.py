@@ -188,7 +188,7 @@ def test_export_best_onnx_missing_ckpt(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# EMA 配置化（CodePlan 7.3 步骤 1-5 / 7.1.2 D17）
+# EMA 配置化（ADR-0009 / 7.1.2 D17）
 #
 # v1.0.0 的 build_callbacks 只构造 ModelCheckpoint 与 EarlyStopping，
 # EMA / DistillCallback 仅出现在 tests/ 中，而 README 与本文件第三章都把它们

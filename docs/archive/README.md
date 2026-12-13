@@ -1,6 +1,6 @@
 # 归档文档（docs/archive/）
 
-> 状态: 草稿（P0 骨架；P4 执行实际迁移与链接修复）
+> 状态: 生效（P4a 迁移完成；链接修复与 CodePlan 根文件删除在 P5）
 > 受众: 维护者 / agent（仅历史查证）
 > 更新触发: 仅当新增归档批次时（新增文件 + 更新本页迁移表）
 > 相关: `docs/decisions/0011-test-baseline-and-truth.md`（待写）、[docs/README.md](../README.md)
@@ -21,7 +21,7 @@
 |---|---|---|---|---|
 | 1 | `README.md`（根） | `README.md`（保留并重写门面） | 人类门面，不属于归档 | 保留 |
 | 2 | `CHANGELOG.md`（根） | `CHANGELOG.md`（保留） | 时间线变更记录；只修失效链接 | 保留 |
-| 3 | `CodePlan.md`（根） | `docs/archive/legacy-codeplan.md` + 拆分到 docs/ | 唯一规划文档解散；内容去向见下行拆分表 | 待迁移(P4) |
+| 3 | `CodePlan.md`（根） | `docs/archive/legacy-codeplan.md` + 拆分到 docs/ | 唯一规划文档解散；内容去向见下行拆分表 | 已归档并删除根文件(P5) |
 | 4 | `docs/README.md` | 本文件所在目录的上一级 `docs/README.md`（重写为索引） | 旧索引被新索引取代 | 已重写(P0) |
 | 5 | `docs/quick_start.md` | `docs/guides/01-installation.md` + `docs/guides/02-quickstart.md` | 拆分为安装与快速上手 | 待迁移(P3) |
 | 6 | `docs/config_system.md` | `docs/guides/03-configuration.md` + `contracts/01-config.md` + `domain/config-semantics.md` | 用户用法/契约/语义三分 | 待迁移(P2/P3) |
@@ -39,14 +39,14 @@
 | 18 | `docs/model_export.md` | `docs/guides/13-export-deployment.md` + `contracts/08-export.md` | — | 待迁移(P2/P3) |
 | 19 | `docs/architecture.md` | `docs/architecture/01-module-map.md` + `04-quality-gates.md` + `domain/model-dev-rules.md` | `layers.yaml` 路径不变 | 待迁移(P2) |
 | 20 | `docs/architecture/layers.yaml` | `docs/architecture/layers.yaml`（原地保留） | `check_layering.py` 与测试依赖该路径 | 保留 |
-| 21 | `docs/history/README.md` | `docs/archive/README.md`（本文件） | 归档说明重写 | 待迁移(P4) |
-| 22 | `docs/history/v1.1_changes.md` | `docs/archive/v1.1-changes.md` | 要点摘入 `decisions/0009` 与 `guides/15` | 待迁移(P4) |
-| 23 | `docs/history/v1.1_plan.md` | `docs/archive/v1.1-plan.md` | 完成项摘要进 `todo/status.md` | 待迁移(P4) |
-| 24 | `docs/history/design/v2_p0_p1_contract.md` | `docs/archive/v2-contracts/v2_p0_p1_contract.md` + `decisions/0003`/`0004` | 归档原文 + 提炼 ADR | 待迁移(P4) |
-| 25 | `docs/history/design/v2_p2_contract.md` | `docs/archive/v2-contracts/v2_p2_contract.md` + `decisions/0005` | 同上 | 待迁移(P4) |
-| 26 | `docs/history/design/v2_p3_contract.md` | `docs/archive/v2-contracts/v2_p3_contract.md` + `decisions/0006` | 同上 | 待迁移(P4) |
-| 27 | `docs/history/design/v2_p4_contract.md` | `docs/archive/v2-contracts/v2_p4_contract.md` + `decisions/0007` | 同上 | 待迁移(P4) |
-| 28 | `docs/history/design/v2_p5_contract.md` | `docs/archive/v2-contracts/v2_p5_contract.md` + `decisions/0008` | 同上 | 待迁移(P4) |
+| 21 | `docs/history/README.md` | `docs/archive/README.md`（本文件） | 归档说明重写，旧文件删除 | 已合并删除(P4) |
+| 22 | `docs/history/v1.1_changes.md` | `docs/archive/v1.1-changes.md` | 要点摘入 `decisions/0009` 与 `guides/15` | 已迁移(P4) |
+| 23 | `docs/history/v1.1_plan.md` | `docs/archive/v1.1-plan.md` | 完成项摘要进 `todo/status.md` | 已迁移(P4) |
+| 24 | `docs/history/design/v2_p0_p1_contract.md` | `docs/archive/v2-contracts/v2_p0_p1_contract.md` + `decisions/0003`/`0004` | 归档原文 + 提炼 ADR | 已迁移(P4) |
+| 25 | `docs/history/design/v2_p2_contract.md` | `docs/archive/v2-contracts/v2_p2_contract.md` + `decisions/0005` | 同上 | 已迁移(P4) |
+| 26 | `docs/history/design/v2_p3_contract.md` | `docs/archive/v2-contracts/v2_p3_contract.md` + `decisions/0006` | 同上 | 已迁移(P4) |
+| 27 | `docs/history/design/v2_p4_contract.md` | `docs/archive/v2-contracts/v2_p4_contract.md` + `decisions/0007` | 同上 | 已迁移(P4) |
+| 28 | `docs/history/design/v2_p5_contract.md` | `docs/archive/v2-contracts/v2_p5_contract.md` + `decisions/0008` | 同上 | 已迁移(P4) |
 
 ### 2.1 CodePlan 拆分表（根级 `CodePlan.md` 内容去向）
 
@@ -61,10 +61,10 @@
 | 七、v1.1 计划（已归档） | `archive/v1.1-plan.md`（原文）+ `decisions/0009`（语义修复） |
 | 八、版本记录 / 行为变更登记 | `decisions/`（每条语义变更一个 ADR）+ `CHANGELOG.md`（时间线）+ `contracts/`（当前行为） |
 
-## 3. 待 P4 执行事项
+## 3. P4 执行记录与 P5 待办
 
-1. `git mv` 迁移 `docs/history/*` → `docs/archive/`（保留 git 历史）。
-2. 为每篇归档文件加统一 banner：`> 历史快照（<版本/日期>）：内容不再维护，不作为当前依据；当前说明见 docs/README.md`。
-3. 更新全仓库对旧路径的引用（文档内链、README、CHANGELOG、代码/测试注释中的 `docs/history/...`）。
-4. 生成 `legacy-codeplan.md`（`git show v2.0.1:CodePlan.md` 快照）并删除根级 `CodePlan.md`。
-5. 更新本页第 2 节状态为「已迁移」，并运行 `tools/check_docs.py` 验证链接。
+1. ✅ `git mv` 迁移 `docs/history/*` → `docs/archive/`（保留 git 历史；`docs/history/` 已删除）。
+2. ✅ 每篇归档文件已加统一 banner，并把旧「状态：生效」改为「归档（历史快照）」。
+3. ⏳ P5：更新全仓库对旧路径的引用（CHANGELOG、代码/测试注释中的 `docs/history/...` 与 CodePlan 引用）。
+4. ⏳ P5：`legacy-codeplan.md` 已生成；根级 `CodePlan.md` 待引用迁移完成后删除。
+5. ⏳ P6：运行 `tools/check_docs.py` 验证全部链接并接入 CI。

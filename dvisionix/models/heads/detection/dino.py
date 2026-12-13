@@ -100,7 +100,7 @@ class DINODetrHead(BaseModel):
         值就是错的：官方 ``configs/detection/dino_synthetic.yaml`` 用 3 个 stride=2 的
         stage，``feats[0]`` 实为 stride 2，代理值成为真值的 **2 倍**；而 ``DINOLoss``
         用的是真值，于是同一个 ``bbox_embed`` 在去噪分支与主分支被训练在**两个坐标系**
-        里（CodePlan 7.1.2 D4）。
+        里（ADR-0009 的 D4）。
 
         优先级：
         1. ``batch["image"]`` 的真实尺寸 —— ``DetectionTask`` 训练时会把含 image 的
