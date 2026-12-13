@@ -22,6 +22,9 @@
   未配置 ``splits.group_by`` 时用文件名启发式，**只报告不失败**；配置了
   ``splits.group_by`` 时 ratio 模式断言 0 跨 split（违反计 error），dir/list 模式仅报告。
 - ``--json``：把同一份结果输出为 JSON（stdout 只有 JSON）。
+- ``--preset NAME --preset-root DIR``：公开数据集预设模式（BUG-048）——构建预设数据集并
+  校验所有 label ∈ ``[0, num_classes)``（分割额外允许 ``ignore_index``），输出
+  ``id2label`` / 原生 id → 连续 label id 映射与类别分布；越界/未映射 id 退出码 1。
 
 严重问题（spec/标注扫描失败、未知类别、类别表为空、切分为空 train 等）会以退出码 1 结束；
 缺 JSON 的图片会被跳过并告警、warning 均不影响退出码。
@@ -38,6 +41,8 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
 import json
 import os
 import statistics
@@ -91,8 +96,34 @@ def build_parser() -> argparse.ArgumentParser:
         description="检查 DVX 数据集规格、标注质量与切分结果（只读）。",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
-    parser.add_argument("--spec", required=True, help="dvx_dataset.yaml 路径")
+    parser.add_argument("--spec", default=None, help="dvx_dataset.yaml 路径（与 --preset 二选一）")
     parser.add_argument("--json", action="store_true", help="以 JSON 输出（stdout 只有 JSON）")
+    # BUG-048：公开数据集预设模式，复用同一套 label 越界/映射校验
+    parser.add_argument(
+        "--preset",
+        default=None,
+        metavar="NAME",
+        help="公开数据集预设注册名（如 coco / voc_detection / cityscapes / ade20k / "
+        "voc_segmentation），与 --spec 二选一",
+    )
+    parser.add_argument(
+        "--preset-root",
+        default=None,
+        metavar="DIR",
+        help="--preset 的数据根目录（预设 root）",
+    )
+    parser.add_argument(
+        "--preset-split",
+        default="train",
+        choices=("train", "val"),
+        help="--preset 使用的 split（train/val，由 train=True/False 推导）",
+    )
+    parser.add_argument(
+        "--preset-year",
+        default=None,
+        metavar="YEAR",
+        help="--preset 的年份覆盖（COCO/VOC 的 year 参数）",
+    )
     parser.add_argument(
         "--split-preview",
         action="store_true",
@@ -115,7 +146,17 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """命令行入口；返回进程退出码（0 通过 / 1 存在严重问题）。"""
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+
+    if args.preset and args.spec:
+        parser.error("--spec 与 --preset 不能同时使用（二选一）")
+    if not args.preset and not args.spec:
+        parser.error("必须提供 --spec（DVX 规格）或 --preset（公开数据集预设）")
+    if args.preset:
+        if not args.preset_root:
+            parser.error("--preset 必须同时提供 --preset-root（预设数据根目录）")
+        return _run_preset(args)
 
     try:
         spec = load_spec(args.spec)
@@ -173,6 +214,188 @@ def _report_fatal(
         print(f"[check_dataset] 检查失败：\n{error}", file=sys.stderr)
         print("结论: 失败（退出码 1）", file=sys.stderr)
     return 1
+
+
+# ---------------------------------------------------------------------------
+# 公开数据集预设模式（BUG-048）
+# ---------------------------------------------------------------------------
+
+
+def _run_preset(args: argparse.Namespace) -> int:
+    """公开数据集预设模式入口：构建预设数据集 -> 校验 label 映射 -> 输出报告。"""
+    from dvisionix.data import build_dataset
+    from dvisionix.errors import DVisionixError
+
+    preset = str(args.preset)
+    root = args.preset_root
+    build_cfg: dict[str, Any] = {"type": preset, "train": args.preset_split == "train"}
+    if root is not None:
+        build_cfg["root"] = root
+    if args.preset_year is not None:
+        build_cfg["year"] = args.preset_year
+    try:
+        # pycocotools 等第三方加载器会向 stdout 打印日志；--json 契约要求 stdout 只有 JSON
+        with contextlib.redirect_stdout(io.StringIO()):
+            dataset = build_dataset(build_cfg)
+        report = _build_preset_report(args, dataset)
+    except (DVisionixError, OSError, ImportError, KeyError) as exc:
+        return _report_preset_fatal(args, preset, root, exc)
+    if args.json:
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+    else:
+        _print_preset_report(report)
+    return 0 if report["ok"] else 1
+
+
+def _report_preset_fatal(args: argparse.Namespace, preset: str, root: Any, exc: Exception) -> int:
+    """输出预设模式的致命错误（--json 时 stdout 仍为合法 JSON），返回 1。"""
+    payload: dict[str, Any] = {
+        "ok": False,
+        "preset": preset,
+        "preset_root": root,
+        "errors": [str(exc)],
+        "warnings": [],
+    }
+    if args.json:
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+    else:
+        print(f"[check_dataset] 预设 {preset} 检查失败：\n{exc}", file=sys.stderr)
+        print("结论: 失败（退出码 1）", file=sys.stderr)
+    return 1
+
+
+def _predicate_label_counts(
+    dataset: Any, num_classes: int, ignore_index: Any, distribution: dict, errors: list
+) -> tuple[set, int, str]:
+    """统计预设标注的 label 分布，返回 (越界 label 集合, ignore 计数, 统计单位)。"""
+    import numpy as np
+
+    task_type = str(getattr(dataset, "task_type", "") or "")
+    samples = list(getattr(dataset, "samples", []) or [])
+    out_of_range: set = set()
+    ignored = 0
+    if task_type == "segmentation":
+        for ref in samples:
+            try:
+                mask = dataset.load_mask(ref)
+            except DVisionixError as exc:
+                errors.append(f"mask 校验失败: {exc.message}")
+                continue
+            values, counts = np.unique(np.asarray(mask).reshape(-1), return_counts=True)
+            for value, count in zip(values.tolist(), counts.tolist()):
+                value, count = int(value), int(count)
+                if ignore_index is not None and value == int(ignore_index):
+                    ignored += count
+                elif 0 <= value < num_classes:
+                    distribution[dataset.classes[value]] += count
+                else:
+                    out_of_range.add(value)
+        return out_of_range, ignored, "pixels"
+
+    unit = "instances" if task_type == "detection" else "samples"
+    for ref in samples:
+        labels = ref.get("labels") if task_type == "detection" else [ref.get("label")]
+        if labels is None:
+            continue
+        for value in list(labels):
+            if value is None:
+                continue
+            value = int(value)
+            if 0 <= value < num_classes:
+                distribution[dataset.classes[value]] += 1
+            else:
+                out_of_range.add(value)
+    return out_of_range, ignored, unit
+
+
+def _build_preset_report(args: argparse.Namespace, dataset: Any) -> dict:
+    """组装预设模式的检查报告（可 JSON 序列化）。"""
+    errors: list[str] = []
+    warnings: list[str] = []
+    classes = list(getattr(dataset, "classes", []) or [])
+    num_classes = int(getattr(dataset, "num_classes", len(classes)))
+    ignore_index = getattr(dataset, "ignore_index", None)
+    raw_id_to_label = getattr(dataset, "raw_id_to_label", None)
+    id2label = getattr(dataset, "id2label", None)
+    label2id = getattr(dataset, "label2id", None)
+
+    if not classes or id2label is None or label2id is None:
+        errors.append("预设未暴露完整类别表（classes/id2label/label2id，BUG-048 契约）")
+    elif num_classes != len(classes):
+        errors.append(f"num_classes={num_classes} 与 classes 长度 {len(classes)} 不一致")
+
+    distribution = {name: 0 for name in classes}
+    out_of_range, ignored, unit = _predicate_label_counts(
+        dataset, num_classes, ignore_index, distribution, errors
+    )
+    if out_of_range:
+        allowed = f"0..{num_classes - 1}"
+        if ignore_index is not None:
+            allowed += f" 或 ignore_index={ignore_index}"
+        errors.append(
+            f"发现 {len(out_of_range)} 个越界/未映射 label id: "
+            f"{sorted(out_of_range)[:20]}（合法范围 {allowed}）"
+        )
+    if not getattr(dataset, "samples", None):
+        errors.append("未构造到任何样本")
+
+    report = {
+        "ok": not errors,
+        "preset": args.preset,
+        "preset_root": args.preset_root,
+        "split": args.preset_split,
+        "dataset_type": str(getattr(dataset, "task_type", "") or ""),
+        "num_classes": num_classes,
+        "classes": classes,
+        "id2label": id2label,
+        "label2id": label2id,
+        "raw_id_to_label": raw_id_to_label,
+        "ignore_index": ignore_index,
+        "total_samples": len(list(getattr(dataset, "samples", []) or [])),
+        "class_distribution": distribution,
+        "distribution_unit": unit,
+        "ignored_pixels": ignored,
+        "errors": errors,
+        "warnings": _dedupe(warnings),
+    }
+    return report
+
+
+def _print_preset_report(report: dict) -> None:
+    """人类可读输出：类别表 / id 映射 / 类别分布 / 结论。"""
+    print(
+        f"[check_dataset] 预设数据集: {report['preset']} "
+        f"(root={report['preset_root']}, split={report['split']}, "
+        f"type={report['dataset_type']})"
+    )
+    id2label = report.get("id2label") or {}
+    print(f"类别数: {report['num_classes']}")
+    if id2label:
+        pairs = [f"{int(index)}={name}" for index, name in sorted(id2label.items())]
+        print("id2label: " + ", ".join(pairs[:30]) + (" ..." if len(pairs) > 30 else ""))
+    raw_id_to_label = report.get("raw_id_to_label")
+    if raw_id_to_label:
+        pairs = [f"{int(raw)}->{int(label)}" for raw, label in sorted(raw_id_to_label.items())]
+        print(
+            "原生 id -> 连续 label id: "
+            + ", ".join(pairs[:30])
+            + (" ..." if len(pairs) > 30 else "")
+        )
+    print(f"样本数: {report['total_samples']}")
+    unit = report["distribution_unit"]
+    print(f"类别分布（{unit}）:")
+    for name, count in report["class_distribution"].items():
+        print(f"  {name}: {count}")
+    if report.get("ignore_index") is not None:
+        print(f"ignore_index: {report['ignore_index']}，忽略像素: {report['ignored_pixels']}")
+    for warning in report["warnings"]:
+        print(f"[warning] {warning}")
+    for error in report["errors"]:
+        print(f"[error] {error}", file=sys.stderr)
+    if report["ok"]:
+        print("结论: 通过（退出码 0）")
+    else:
+        print("结论: 失败（退出码 1）", file=sys.stderr)
 
 
 # ---------------------------------------------------------------------------

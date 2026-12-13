@@ -23,6 +23,7 @@ from typing import Any, Dict, List, Optional
 
 import numpy as np
 
+from ..errors import AnnotationError
 from ..registry import DATASETS
 from .base import BaseDataset
 from .collate import detection_collate, segmentation_collate
@@ -31,6 +32,300 @@ from .collate import detection_collate, segmentation_collate
 _DEFAULT_SPLIT = "train"
 #: 判断 ``root`` 是否为“按 split 分目录”布局的候选目录名。
 _KNOWN_SPLIT_DIRS = ("train", "val", "valid", "validation", "test", "trainval")
+
+
+# ---------------------------------------------------------------------------
+# 类别表与原生 id -> 连续 label id 映射（BUG-048 / DR-DATA-01）
+# ---------------------------------------------------------------------------
+#
+# 约定：``classes`` 的下标就是 label id。公开数据集的原生类别 id 往往不连续
+# （COCO category_id 1..90 稀疏、Cityscapes labelIds 0..33、ADE20K 0=未标注且
+# 类别从 1 开始），直接沿用会让标签越界或与 ``model.num_classes`` 错位。
+
+#: Pascal VOC 20 个前景类（检测 XML 用类别名，分割 labelIds 用 1..20 的顺序）。
+_VOC_CLASSES = [
+    "aeroplane",
+    "bicycle",
+    "bird",
+    "boat",
+    "bottle",
+    "bus",
+    "car",
+    "cat",
+    "chair",
+    "cow",
+    "diningtable",
+    "dog",
+    "horse",
+    "motorbike",
+    "person",
+    "pottedplant",
+    "sheep",
+    "sofa",
+    "train",
+    "tvmonitor",
+]
+
+#: Cityscapes 19 个 train 类，下标即 trainId。
+_CITYSCAPES_CLASSES = [
+    "road",
+    "sidewalk",
+    "building",
+    "wall",
+    "fence",
+    "pole",
+    "traffic light",
+    "traffic sign",
+    "vegetation",
+    "terrain",
+    "sky",
+    "person",
+    "rider",
+    "car",
+    "truck",
+    "bus",
+    "train",
+    "motorcycle",
+    "bicycle",
+]
+
+#: ADE20K（SceneParse150）150 个类别，下标即重映射后的 label id。
+_ADE20K_CLASSES = [
+    "wall",
+    "building",
+    "sky",
+    "floor",
+    "tree",
+    "ceiling",
+    "road",
+    "bed",
+    "windowpane",
+    "grass",
+    "cabinet",
+    "sidewalk",
+    "person",
+    "earth",
+    "door",
+    "table",
+    "mountain",
+    "plant",
+    "curtain",
+    "chair",
+    "car",
+    "water",
+    "painting",
+    "sofa",
+    "shelf",
+    "house",
+    "sea",
+    "mirror",
+    "rug",
+    "field",
+    "armchair",
+    "seat",
+    "fence",
+    "desk",
+    "rock",
+    "wardrobe",
+    "lamp",
+    "bathtub",
+    "railing",
+    "cushion",
+    "base",
+    "box",
+    "column",
+    "signboard",
+    "chest of drawers",
+    "counter",
+    "sand",
+    "sink",
+    "skyscraper",
+    "fireplace",
+    "refrigerator",
+    "grandstand",
+    "path",
+    "stairs",
+    "runway",
+    "case",
+    "pool table",
+    "pillow",
+    "screen door",
+    "stairway",
+    "river",
+    "bridge",
+    "bookcase",
+    "blind",
+    "coffee table",
+    "toilet",
+    "flower",
+    "book",
+    "hill",
+    "bench",
+    "countertop",
+    "stove",
+    "palm",
+    "kitchen island",
+    "computer",
+    "swivel chair",
+    "boat",
+    "bar",
+    "arcade machine",
+    "hovel",
+    "bus",
+    "towel",
+    "light",
+    "truck",
+    "tower",
+    "chandelier",
+    "awning",
+    "streetlight",
+    "booth",
+    "television receiver",
+    "airplane",
+    "dirt track",
+    "apparel",
+    "pole",
+    "land",
+    "bannister",
+    "escalator",
+    "ottoman",
+    "bottle",
+    "buffet",
+    "poster",
+    "stage",
+    "van",
+    "ship",
+    "fountain",
+    "conveyor belt",
+    "canopy",
+    "washer",
+    "plaything",
+    "swimming pool",
+    "stool",
+    "barrel",
+    "basket",
+    "waterfall",
+    "tent",
+    "bag",
+    "minibike",
+    "cradle",
+    "oven",
+    "ball",
+    "food",
+    "step",
+    "tank",
+    "trade name",
+    "microwave",
+    "pot",
+    "animal",
+    "bicycle",
+    "lake",
+    "dishwasher",
+    "screen",
+    "blanket",
+    "sculpture",
+    "hood",
+    "sconce",
+    "vase",
+    "traffic light",
+    "tray",
+    "ashcan",
+    "fan",
+    "pier",
+    "crt screen",
+    "plate",
+    "monitor",
+    "bulletin board",
+    "shower",
+    "radiator",
+    "glass",
+    "clock",
+    "flag",
+]
+
+#: Cityscapes labelIds -> trainId：0..18 恒等，其余已知 void id（19..33 / 255）→ ignore。
+_CITYSCAPES_RAW_TO_LABEL = {
+    **{label_id: label_id for label_id in range(len(_CITYSCAPES_CLASSES))},
+    **{raw_id: 255 for raw_id in range(19, 34)},
+    255: 255,
+}
+
+#: ADE20K：0 = 未标注 → ignore；1..150 → 0..149；255 原样作为 ignore。
+_ADE20K_RAW_TO_LABEL = {
+    0: 255,
+    **{raw_id: raw_id - 1 for raw_id in range(1, len(_ADE20K_CLASSES) + 1)},
+    255: 255,
+}
+
+#: VOC 分割 labelIds 0..20 已经 0-based 连续，255 是边界 ignore，保持不偏移。
+_VOC_SEGMENTATION_RAW_TO_LABEL = {index: index for index in range(len(_VOC_CLASSES) + 1)}
+_VOC_SEGMENTATION_RAW_TO_LABEL[255] = 255
+
+
+def _build_remap_lut(raw_id_to_label: Dict[int, int]) -> np.ndarray:
+    """把 ``原生 id -> label id`` 映射编译成 256 项查表；未登记的原始 id 记为 -1。"""
+    lut = np.full(256, -1, dtype=np.int64)
+    for raw_id, label_id in raw_id_to_label.items():
+        lut[int(raw_id)] = int(label_id)
+    return lut
+
+
+def _set_class_metadata(
+    dataset: Any,
+    classes: List[str],
+    raw_id_to_label: Optional[Dict[int, int]] = None,
+    ignore_index: Optional[int] = None,
+) -> None:
+    """写入统一的类别表元数据（``classes`` / ``id2label`` / ``label2id`` / ``num_classes``）。
+
+    ``classes`` 下标即 label id；``id2label`` 是 label id → 类别名，``label2id``
+    是反向表。检测/分割预设额外暴露 ``raw_id_to_label``（数据集原生 id → 连续
+    label id）与 ``ignore_index``，供调用方/``check_dataset`` 断言映射。
+    """
+    dataset.classes = list(classes)
+    dataset.num_classes = len(dataset.classes)
+    dataset.id2label = {index: name for index, name in enumerate(dataset.classes)}
+    dataset.label2id = {name: index for index, name in enumerate(dataset.classes)}
+    if raw_id_to_label is not None:
+        dataset.raw_id_to_label = {int(k): int(v) for k, v in raw_id_to_label.items()}
+    if ignore_index is not None:
+        dataset.ignore_index = int(ignore_index)
+
+
+class _MaskRemapMixin:
+    """把栅格 mask 的原生 id 重映射为连续 label id（BUG-048 / ``DR-DATA-01``）。
+
+    子类在类级提供 ``raw_id_to_label``（含 ``ignore_index``）；未登记的原始 id
+    不静默保留/丢弃，而是在取样本时抛 :class:`AnnotationError`。
+    """
+
+    raw_id_to_label: Dict[int, int] = {}
+    ignore_index: int = 255
+    _remap_lut: np.ndarray = None  # type: ignore[assignment]
+
+    def load_mask(self, sample: Dict[str, Any]) -> np.ndarray:
+        mask = super().load_mask(sample)
+        array = np.asarray(mask)
+        if array.ndim != 2:
+            raise AnnotationError(
+                f"{type(self).__name__}: mask 必须是二维 (H, W)，当前 shape={array.shape}",
+                hint="语义分割预设只支持单通道标签图，请检查 mask 文件/标注",
+            )
+        raw = array.astype(np.int64)
+        mapped = np.full(raw.shape, -1, dtype=np.int64)
+        valid = (raw >= 0) & (raw <= 255)
+        lut = self._remap_lut
+        if lut is None:  # pragma: no cover - 子类未配置映射表属编程错误
+            raise AnnotationError(f"{type(self).__name__}: 缺少 raw_id_to_label 映射表")
+        mapped[valid] = lut[raw[valid]]
+        invalid = np.unique(raw[mapped < 0])
+        if invalid.size:
+            raise AnnotationError(
+                f"{type(self).__name__}: mask 含未映射的原始 id {invalid.tolist()[:10]}",
+                hint=f"合法原始 id 见 raw_id_to_label（共 {len(self.raw_id_to_label)} 项）；"
+                "未知 id 会污染 label 空间，请修正标注文件",
+            )
+        return mapped
 
 
 def _resolve_split(train: Optional[bool], split: Optional[str]) -> str:
@@ -116,7 +411,7 @@ class _ImageFolderDataset(BaseDataset):
         super().__init__(
             samples, transforms=transforms, return_meta=kwargs.get("return_meta", False)
         )
-        self.classes = classes
+        _set_class_metadata(self, classes)
         self.split = effective_split
 
 
@@ -161,7 +456,7 @@ class CIFAR10Dataset(BaseDataset):
         super().__init__(
             samples, transforms=transforms, return_meta=kwargs.get("return_meta", False)
         )
-        self.classes = ds.classes
+        _set_class_metadata(self, list(ds.classes))
 
 
 @DATASETS.register()
@@ -196,7 +491,7 @@ class CIFAR100Dataset(CIFAR10Dataset):
         BaseDataset.__init__(
             self, samples, transforms=transforms, return_meta=kwargs.get("return_meta", False)
         )
-        self.classes = ds.classes
+        _set_class_metadata(self, list(ds.classes))
 
 
 @DATASETS.register()
@@ -227,6 +522,14 @@ class _CocoBaseDataset(BaseDataset):
         img_dir = os.path.dirname(annotation_file).rstrip("/")
         if img_dir.endswith("annotations"):
             img_dir = os.path.dirname(img_dir)
+        # BUG-048：COCO 的 category_id 是 1..90 的稀疏原始 id，必须先按标注文件自带的
+        # ``categories``（按 id 升序）重映射为连续 0-based，否则标签越界/head 索引错位。
+        category_ids = sorted(int(cat_id) for cat_id in coco.cats)
+        raw_id_to_label = {cat_id: index for index, cat_id in enumerate(category_ids)}
+        classes = [
+            str(coco.cats[cat_id].get("name", f"category_{cat_id}")) for cat_id in category_ids
+        ]
+        _set_class_metadata(self, classes, raw_id_to_label=raw_id_to_label)
         samples = []
         for img_id in coco.imgs:
             img_info = coco.imgs[img_id]
@@ -237,8 +540,15 @@ class _CocoBaseDataset(BaseDataset):
                 x, y, w, h = a["bbox"]
                 if w <= 0 or h <= 0:
                     continue
+                raw_id = int(a["category_id"])
+                if raw_id not in raw_id_to_label:
+                    raise AnnotationError(
+                        f"COCO 标注出现未登记的 category_id={raw_id}（标注文件 {annotation_file}）",
+                        hint=f"标注文件的 categories 共 {len(category_ids)} 项；"
+                        "未映射 id 会静默污染 label 空间（BUG-048），请修正标注/类别表",
+                    )
                 boxes.append([x, y, x + w, y + h])
-                labels.append(int(a["category_id"]))
+                labels.append(raw_id_to_label[raw_id])
             samples.append(
                 {
                     "image": os.path.join(img_dir, img_info["file_name"]),
@@ -277,6 +587,9 @@ class CocoDetectionDataset(_CocoBaseDataset):
         super().__init__(
             samples, transforms=transforms, return_meta=kwargs.get("return_meta", False)
         )
+        if not hasattr(self, "classes"):
+            # ``_build_samples`` 被子类/测试覆盖时仍保证类别表元数据存在（BUG-048 契约）
+            _set_class_metadata(self, [])
         self.split = effective_split
 
 
@@ -308,29 +621,10 @@ class VOCDetectionDataset(BaseDataset):
         )
         import numpy as np
 
-        VOC_LABELS = [
-            "aeroplane",
-            "bicycle",
-            "bird",
-            "boat",
-            "bottle",
-            "bus",
-            "car",
-            "cat",
-            "chair",
-            "cow",
-            "diningtable",
-            "dog",
-            "horse",
-            "motorbike",
-            "person",
-            "pottedplant",
-            "sheep",
-            "sofa",
-            "train",
-            "tvmonitor",
-        ]
-        cls_to_idx = {c: i for i, c in enumerate(VOC_LABELS)}
+        # BUG-048：VOC XML 的类别语义 id 是 1..20（官方 VOCdevkit 约定），连续 label
+        # id 为 0..19；这里显式暴露 原生 id -> label id 映射，拼错/未知类别名直接报错。
+        cls_to_idx = {name: index for index, name in enumerate(_VOC_CLASSES)}
+        raw_id_to_label = {index + 1: index for index in range(len(_VOC_CLASSES))}
         samples = []
         for img, target in ds:
             boxes, labels = [], []
@@ -338,11 +632,18 @@ class VOCDetectionDataset(BaseDataset):
                 diff = int(obj.get("difficult", 0))
                 if diff == 1:
                     continue
+                name = obj["name"]
+                if name not in cls_to_idx:
+                    raise AnnotationError(
+                        f"VOC 标注出现未登记的类别名 {name!r}",
+                        hint=f"VOC 检测共 {len(_VOC_CLASSES)} 类（见 classes）；"
+                        "未知类别名会静默污染 label 空间（BUG-048）",
+                    )
                 bb = obj["bndbox"]
                 x1, y1 = float(bb["xmin"]) - 1, float(bb["ymin"]) - 1
                 x2, y2 = float(bb["xmax"]) - 1, float(bb["ymax"]) - 1
                 boxes.append([x1, y1, x2, y2])
-                labels.append(cls_to_idx[obj["name"]])
+                labels.append(cls_to_idx[name])
             samples.append(
                 {
                     "image": img.filename if hasattr(img, "filename") else str(img),
@@ -353,16 +654,19 @@ class VOCDetectionDataset(BaseDataset):
         super().__init__(
             samples, transforms=transforms, return_meta=kwargs.get("return_meta", False)
         )
-        self.classes = VOC_LABELS
+        _set_class_metadata(self, _VOC_CLASSES, raw_id_to_label=raw_id_to_label)
         self.image_set = effective_split
         self.split = effective_split
 
 
-class _CityscapesBaseDataset(BaseDataset):
-    """Cityscapes 分割数据集。"""
+class _CityscapesBaseDataset(_MaskRemapMixin, BaseDataset):
+    """Cityscapes 分割数据集（mask 的 labelIds 在取样本时重映射为 trainIds）。"""
 
     task_type = "segmentation"
     collate_fn = staticmethod(segmentation_collate)
+    raw_id_to_label = dict(_CITYSCAPES_RAW_TO_LABEL)
+    ignore_index = 255
+    _remap_lut = _build_remap_lut(_CITYSCAPES_RAW_TO_LABEL)
 
     def _build_samples(self, root: str, split: str) -> List[Dict[str, Any]]:
         import os
@@ -401,16 +705,25 @@ class CityscapesDataset(_CityscapesBaseDataset):
             transforms=transforms,
             return_meta=kwargs.get("return_meta", False),
         )
+        _set_class_metadata(
+            self,
+            _CITYSCAPES_CLASSES,
+            raw_id_to_label=_CITYSCAPES_RAW_TO_LABEL,
+            ignore_index=255,
+        )
         self.split = effective_split
 
 
 @DATASETS.register()
 @DATASETS.register(name="ade20k")
-class ADE20KDataset(BaseDataset):
-    """ADE20K 分割数据集（ImageFolder 风格 ``images/{split}/ADE_train_*.jpg`` + ``annotations/{split}/ADE_train_*.png``）。"""
+class ADE20KDataset(_MaskRemapMixin, BaseDataset):
+    """ADE20K 分割数据集（``images/{split}/ADE_train_*.jpg`` + ``annotations/{split}/ADE_train_*.png``）。"""
 
     task_type = "segmentation"
     collate_fn = staticmethod(segmentation_collate)
+    raw_id_to_label = dict(_ADE20K_RAW_TO_LABEL)
+    ignore_index = 255
+    _remap_lut = _build_remap_lut(_ADE20K_RAW_TO_LABEL)
 
     def __init__(
         self,
@@ -434,16 +747,25 @@ class ADE20KDataset(BaseDataset):
         super().__init__(
             samples, transforms=transforms, return_meta=kwargs.get("return_meta", False)
         )
+        _set_class_metadata(
+            self,
+            _ADE20K_CLASSES,
+            raw_id_to_label=_ADE20K_RAW_TO_LABEL,
+            ignore_index=255,
+        )
         self.split = effective_split
 
 
 @DATASETS.register()
 @DATASETS.register(name="voc_segmentation")
-class VOCSegmentationDataset(BaseDataset):
-    """Pascal VOC 分割数据集。"""
+class VOCSegmentationDataset(_MaskRemapMixin, BaseDataset):
+    """Pascal VOC 分割数据集（labelIds 0..20 已 0-based，255 为边界 ignore）。"""
 
     task_type = "segmentation"
     collate_fn = staticmethod(segmentation_collate)
+    raw_id_to_label = dict(_VOC_SEGMENTATION_RAW_TO_LABEL)
+    ignore_index = 255
+    _remap_lut = _build_remap_lut(_VOC_SEGMENTATION_RAW_TO_LABEL)
 
     def __init__(
         self,
@@ -472,6 +794,12 @@ class VOCSegmentationDataset(BaseDataset):
         ]
         super().__init__(
             samples, transforms=transforms, return_meta=kwargs.get("return_meta", False)
+        )
+        _set_class_metadata(
+            self,
+            ["__background__"] + _VOC_CLASSES,
+            raw_id_to_label=_VOC_SEGMENTATION_RAW_TO_LABEL,
+            ignore_index=255,
         )
         self.image_set = effective_split
         self.split = effective_split
