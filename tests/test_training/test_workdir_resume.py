@@ -115,5 +115,8 @@ def test_auto_resume_roundtrip(tmp_path):
     model2 = SimpleCNN(num_classes=3, in_channels=3)
     result = t2.fit(model2)
     assert t2.current_epoch == 2  # 续训完成后停在最后一个 epoch（epoch 1、2）
-    assert len(result["history"]) == 2  # epoch 1,2
+    # BUG-028：history 在 resume 后是「首 session + 续训 session」的合并结果
+    # （epoch 0,1,2），而不是只有续训行的相对列表；第一行必须与首 session 一致。
+    assert len(result["history"]) == 3  # epoch 0 + epoch 1,2
+    assert result["history"][0] == t1.history[0]
     assert t2.global_step >= t1.global_step

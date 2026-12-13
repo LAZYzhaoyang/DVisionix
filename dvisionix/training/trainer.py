@@ -37,7 +37,11 @@ from .tasks import BaseTask
 #: 完整 checkpoint 的结构版本。
 #: 只要 checkpoint 的字段结构发生变化就必须递增，使旧文件被**明确拒绝**，
 #: 而不是按错误的结构解出一份看似正常的训练状态（ADR-0009）。
-CHECKPOINT_SCHEMA_VERSION = 1
+#:
+#: v2：新增 ``history`` / ``history_epochs``（训练历史与各行的绝对 epoch），
+#: 让 resume 后能写回「前 + 后」的 history.csv 与绝对 ``best_epoch``（BUG-028）；
+#: 旧 v1 文件缺少这些字段时按空历史加载，行为向后兼容。
+CHECKPOINT_SCHEMA_VERSION = 2
 
 
 def _unwrap_module(model: Any) -> Any:
@@ -450,6 +454,10 @@ class Trainer:
         #: 首个训练 batch 的字段校验只做一次（整个 fit 一次），避免每步开销。
         self._batch_fields_checked = False
         self.history: List[Dict[str, float]] = []
+        #: ``history`` 每行对应的**绝对 epoch**（下标与 history 对齐）。
+        #: resume 后 history 前缀来自 checkpoint，行序不再等于「0-based 行号」，
+        #: 因此 best_metrics.csv 的 best_epoch 必须用这里的绝对 epoch（BUG-028）。
+        self._history_epochs: List[int] = []
         self.teacher_logits = None  # DistillCallback 使用
 
     # ------------------------------------------------------------------
@@ -748,6 +756,7 @@ class Trainer:
                     self._broadcast_scheduler_state()
 
             self.history.append(epoch_logs)
+            self._history_epochs.append(epoch)
             # TensorBoard / JSONL：v1.0.0 建了 tb 目录却从不写入标量，
             # epoch 指标只落在 history.csv 里（ADR-0009）。
             # console 摘要已在 _run_epoch 里打印，这里不再重复。
@@ -1042,8 +1051,70 @@ class Trainer:
                 [s.cpu() if s.device.type != "cpu" else s for s in cuda_state]
             )
 
+    def _resolved_history_epochs(self) -> List[int]:
+        """返回与 ``self.history`` 对齐的绝对 epoch 列表（保存 checkpoint 用）。
+
+        正常训练路径下 ``_history_epochs`` 与 ``history`` 同步 append；只有外部代码
+        直接改写 ``history`` 时才会失配 —— 此时按「history 最后一行是当前 epoch、
+        行序连续」的不变量补全，避免写出长度不一致的 checkpoint 结构。
+        """
+        if len(self._history_epochs) == len(self.history):
+            return [int(epoch) for epoch in self._history_epochs]
+        start = int(self.current_epoch) + 1 - len(self.history)
+        return list(range(start, start + len(self.history)))
+
+    def _history_epoch(self, index: int) -> int:
+        """history 行下标 → 绝对 epoch；缺失映射时退回行号（旧/手工构造数据）。"""
+        epochs = self._resolved_history_epochs()
+        if 0 <= index < len(epochs):
+            return int(epochs[index])
+        return int(index)
+
+    def _restore_history(self, checkpoint: Dict[str, Any], path: str) -> None:
+        """从 checkpoint 恢复训练历史与各行的绝对 epoch（BUG-028）。
+
+        缺少 ``history`` 字段（v1 / v2.0.2 之前）→ 置空历史，行为向后兼容：
+        续训只写出本次 session 的行，不报错、不凭空造历史。
+        """
+        history = checkpoint.get("history")
+        epochs = checkpoint.get("history_epochs")
+        if history is None:
+            history = []
+        if not isinstance(history, list) or any(not isinstance(row, dict) for row in history):
+            raise ValueError(
+                f"checkpoint {path} 的 history 字段结构损坏：必须为 list[dict]"
+                f"（实际类型 {type(history).__name__}）。"
+            )
+        self.history = [dict(row) for row in history]
+        if not self.history:
+            self._history_epochs = []
+            return
+
+        valid_epochs = (
+            isinstance(epochs, list)
+            and len(epochs) == len(self.history)
+            and all(isinstance(e, int) and not isinstance(e, bool) for e in epochs)
+        )
+        if valid_epochs:
+            self._history_epochs = [int(e) for e in epochs]
+        else:
+            # 旧格式没有 history_epochs：history 的最后一行对应 saved_epoch=current_epoch-1，
+            # 行序连续 → 首行绝对 epoch = current_epoch - len(history)。
+            start = int(self.current_epoch) - len(self.history)
+            self._history_epochs = list(range(start, int(self.current_epoch)))
+        self.logger.info(
+            f"Restored {len(self.history)} history rows from checkpoint "
+            f"(epochs {self._history_epochs[0]}..{self._history_epochs[-1]})"
+        )
+
     def save_checkpoint(self, path: str) -> None:
-        """保存完整检查点（model/optimizer/scheduler/scaler/rng/callbacks/task + 元信息）。"""
+        """保存完整检查点（model/optimizer/scheduler/scaler/rng/callbacks/task + 元信息）。
+
+        除训练状态外还持久化 ``history`` / ``history_epochs``：resume 后
+        ``history.csv`` 必须能写出「续训前 + 续训后」的全部行，``best_metrics.csv``
+        的 ``best_epoch`` 必须是绝对 epoch 而非续训 session 的相对下标（BUG-028）。
+        历史每 epoch 只有一行小 dict（纯 float/int），体积可忽略。
+        """
         if not self._is_rank0():
             return
         checkpoint = {
@@ -1055,6 +1126,9 @@ class Trainer:
             "model_state_dict": (_unwrap_module(self.model).state_dict() if self.model else None),
             "optimizer_state_dict": self.optimizer.state_dict() if self.optimizer else None,
             "rng_state": self._collect_rng_state(),
+            # 训练历史（纯数据）与各行的绝对 epoch；resume 时恢复到 Trainer（BUG-028）
+            "history": [dict(row) for row in self.history],
+            "history_epochs": self._resolved_history_epochs(),
             **self._checkpoint_meta(),
         }
         if self.scaler is not None:
@@ -1222,6 +1296,8 @@ class Trainer:
 
         self.current_epoch = checkpoint.get("epoch", 0) + 1
         self.global_step = checkpoint.get("global_step", 0)
+        # BUG-028：恢复训练历史，续训结束时写出「前 + 后」全部行；best_epoch 用绝对 epoch
+        self._restore_history(checkpoint, path)
         self.logger.info(f"Checkpoint loaded from: {path}")
         self.logger.info(f"Resuming from epoch {self.current_epoch}, step {self.global_step}")
 
@@ -1271,7 +1347,9 @@ class Trainer:
                 writer = csv.DictWriter(f, fieldnames=keys)
                 writer.writeheader()
                 row = {k: epoch_logs.get(k, "") for k in keys if k != "best_epoch"}
-                row["best_epoch"] = idx
+                # BUG-028：续训后 history 前缀来自 checkpoint，行号 ≠ 绝对 epoch；
+                # 这里必须写绝对 epoch，否则 best_epoch 会退化成续训 session 的相对下标。
+                row["best_epoch"] = self._history_epoch(idx)
                 writer.writerow(row)
             self.logger.info(f"Best metrics exported to: {path}")
         except Exception as exc:  # pragma: no cover
