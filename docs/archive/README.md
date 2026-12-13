@@ -47,6 +47,8 @@
 | 26 | `docs/history/design/v2_p3_contract.md` | `docs/archive/v2-contracts/v2_p3_contract.md` + `decisions/0006` | 同上 | 已迁移(P4) |
 | 27 | `docs/history/design/v2_p4_contract.md` | `docs/archive/v2-contracts/v2_p4_contract.md` + `decisions/0007` | 同上 | 已迁移(P4) |
 | 28 | `docs/history/design/v2_p5_contract.md` | `docs/archive/v2-contracts/v2_p5_contract.md` + `decisions/0008` | 同上 | 已迁移(P4) |
+| 29 | `docs/_plan/p1-digest.md` | `docs/archive/p1-facts-digest.md` | P1 工作底稿归档（P7 清理临时目录） | 已归档(P7) |
+| 30 | `docs/_plan/p2-facts.md` | `docs/archive/p2-ids-and-findings.md` | P2 ID 宪法/审计事实底稿归档 | 已归档(P7) |
 
 ### 2.1 CodePlan 拆分表（根级 `CodePlan.md` 内容去向）
 

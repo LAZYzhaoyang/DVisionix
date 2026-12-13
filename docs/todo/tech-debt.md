@@ -3,7 +3,7 @@
 > 状态: 生效（P2 建立；条目随重构/清理 PR 更新）
 > 受众: maintainer / agent
 > 更新触发: 每次重构、清理、依赖升级或测试门禁变更时；条目修复后改状态；新增债只追加 `TD-xxx` 不复用
-> 相关: [README.md](README.md)、[bugs.md](bugs.md)（BUG 编号）、[unimplemented.md](unimplemented.md)（LIM 编号）、[p1-digest.md](../_plan/p1-digest.md)（事实底稿）
+> 相关: [README.md](README.md)、[bugs.md](bugs.md)（BUG 编号）、[unimplemented.md](unimplemented.md)（LIM 编号）、[p1-digest.md](../archive/p1-facts-digest.md)（事实底稿）
 
 ## 0. 使用说明
 
@@ -64,8 +64,8 @@
 
 | ID | 项 | 证据（file:line） | 影响 / 说明 | 建议优先级 |
 |---|---|---|---|---|
-| TD-030 | 重复数字与过时断言：测试/基线数字散落 ≥9 处、旧文档 18 条断言已过时 | `docs/_plan/p1-digest.md:83,85`（清单与逐条结论） | 文档漂移（违反 DR-DOC-01 的同步要求），数字口径不一 | 中 |
-| TD-031 | CodePlan 章节锚点/路径引用漂移（P1 基线 101 处 / 51 文件） | `docs/_plan/p1-digest.md:88-100`（迁移清点与处置原则） | 归档后产生死链/错误锚点，代码注释引用不可执行章节号 | 中 |
+| TD-030 | 重复数字与过时断言：测试/基线数字散落 ≥9 处、旧文档 18 条断言已过时 | `docs/archive/p1-facts-digest.md:83,85`（清单与逐条结论） | 文档漂移（违反 DR-DOC-01 的同步要求），数字口径不一 | 中 |
+| TD-031 | CodePlan 章节锚点/路径引用漂移（P1 基线 101 处 / 51 文件） | `docs/archive/p1-facts-digest.md:88-100`（迁移清点与处置原则） | 归档后产生死链/错误锚点，代码注释引用不可执行章节号 | 中 |
 
 ## 6. 打包 / 依赖（TD-032…TD-033）
 

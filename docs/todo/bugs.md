@@ -3,11 +3,11 @@
 > 状态: 生效（P2 建立；条目随修复 PR 更新）
 > 受众: agent / 维护者
 > 更新触发: 每个修复 PR 更新对应条目状态与验收要点；发现新缺陷时追加；发布时与 `roadmap.md`/`status.md` 对齐
-> 相关: [README.md](README.md)、[status.md](status.md)、[roadmap.md](roadmap.md)、[CHANGELOG.md](../../CHANGELOG.md)、[p2-facts.md](../_plan/p2-facts.md)（§5 冻结清单）
+> 相关: [README.md](README.md)、[status.md](status.md)、[roadmap.md](roadmap.md)、[CHANGELOG.md](../../CHANGELOG.md)、[p2-facts.md](../archive/p2-ids-and-findings.md)（§5 冻结清单）
 
 ## 0. 如何使用本文件
 
-- **编号冻结**：`BUG-001…BUG-055` 的 ID、标题、严重度来自 P2 冻结清单（`docs/_plan/p2-facts.md` §5），**不得改名或复用**；可补充细节（触发条件/影响/验收）。
+- **编号冻结**：`BUG-001…BUG-055` 的 ID、标题、严重度来自 P2 冻结清单（`docs/archive/p2-ids-and-findings.md` §5），**不得改名或复用**；可补充细节（触发条件/影响/验收）。
 - **状态流转**：`open` → `in_progress` → `fixed`；不修则 `wontfix` 并写明理由与 ADR。修复时**必须**同时更新：状态、证据行号（若代码移动）、修复验收要点（实际新增/修改的测试名）。
 - **证据格式**：`file:line`（行号以 P2 审计基线代码为准，版本/HEAD 见 [status.md](status.md)；代码移动后以 PR 中更新后的行号为准）。
 - **数字规则**：本文件不写测试数/覆盖率/版本等现状数字，统一链 `docs/todo/status.md`。
@@ -66,7 +66,7 @@
 | BUG-044 | MaskFormer full/实例-全景分割走 `tools/infer.py` 崩溃（dict 输出） | P1 | inference | open | `task_type: segmentation` + MaskFormer/Mask2Former full 模式 + `tools/infer.py`/`SegmentationPredictor` | `dvisionix/inference/predictors.py:476-487`；`dvisionix/models/segmenters/base.py:109-110` | dict 输出被当 tensor `argmax` → AttributeError；实例/全景分割推理不可用 | v2.1 | Predictor 支持 dict 输出走 `maskformer_decode`；单测 full 模型推理产出 `Results`；CLI E2E 覆盖 |
 | BUG-048 | 公开数据集预设类别 id 未重映射（COCO 1..90/Cityscapes labelIds/ADE20K 偏移） | P1 | data | open | COCO(1..90)/Cityscapes(labelIds)/ADE20K(0..149 偏移) 预设 + 训练/评估 | `dvisionix/data/presets.py:167-175,292,325-326` | 预设类别 id 未重映射 → 标签不连续/越界，loss/指标错乱或崩溃 | v2.1 | 每个预设提供连续映射（含 id2label 断言）；单测遍历标注断言 labels∈[0,num_classes)；`check_dataset` 同校验 |
 | BUG-049 | config schema 不校验 model/data/loss/metrics 子键 → 拼写错误静默失效 | P1 | config | open | `model`/`data`/`loss`/`metrics` 子键拼写错误（如 `model.num_class`） | `dvisionix/config/schema.py:181-190` | schema 只校验一层 → 子键错误静默失效，训练照跑但行为不符预期 | v2.1 | 子键白名单 + 未知键报错/告警；单测：拼错键触发 ConfigError；官方配置零误告警 |
-| BUG-054 | 文档与实现口径冲突：rank≠0 的 `val_*` 恒为 0（仅 task 指标成立）、`training.callbacks`/`gradient_clip_value` 配置无效 | P1 | docs/config | open | 按旧文档/README 配置 DDP、EMA、梯度裁剪、种子、导出守卫 | `docs/_plan/p1-digest.md:77`（6 条冲突索引）；`docs/quick_start.md:63-64`（`gradient_clip_value`/`training.callbacks` 承诺）；`docs/training_contracts.md`、`docs/data.md:397`、`docs/logging.md`、`docs/inference.md` | 文档与实现口径冲突：rank≠0 的 `val_*` 恒 0 只对 task 指标成立；`training.gradient_clip_value`/`training.callbacks` 不在 schema 白名单、写了静默不生效（实际键为 `gradient_clip_val`/`training.ema`）；DDP 需 2+ CUDA 卡的旧说法；`ema_last.pt`/`best.onnx` 无 rank0 守卫；DINO 去噪「已修复」的错误声明 | v2.1 | 文档逐条修正并登记（P3 指南同步）；`gradient_clip_value`/`callbacks` 键接线或文档删除；每条冲突有 BUG/TD 链接；`check_docs.py` 可校验的最小断言 |
+| BUG-054 | 文档与实现口径冲突：rank≠0 的 `val_*` 恒为 0（仅 task 指标成立）、`training.callbacks`/`gradient_clip_value` 配置无效 | P1 | docs/config | open | 按旧文档/README 配置 DDP、EMA、梯度裁剪、种子、导出守卫 | `docs/archive/p1-facts-digest.md:77`（6 条冲突索引）；`docs/quick_start.md:63-64`（`gradient_clip_value`/`training.callbacks` 承诺）；`docs/training_contracts.md`、`docs/data.md:397`、`docs/logging.md`、`docs/inference.md` | 文档与实现口径冲突：rank≠0 的 `val_*` 恒 0 只对 task 指标成立；`training.gradient_clip_value`/`training.callbacks` 不在 schema 白名单、写了静默不生效（实际键为 `gradient_clip_val`/`training.ema`）；DDP 需 2+ CUDA 卡的旧说法；`ema_last.pt`/`best.onnx` 无 rank0 守卫；DINO 去噪「已修复」的错误声明 | v2.1 | 文档逐条修正并登记（P3 指南同步）；`gradient_clip_value`/`callbacks` 键接线或文档删除；每条冲突有 BUG/TD 链接；`check_docs.py` 可校验的最小断言 |
 
 ## 4. P2（18 条，目标 v2.1 或 v2.2）
 

@@ -1,9 +1,6 @@
-# P1 事实底稿（临时工作区，P7 删除）
+# P1 事实底稿（历史底稿，P7 归档）
 
-> 状态: 草稿（临时参考，不属于正式文档体系）
-> 受众: agent（P2–P5 执行者）
-> 更新触发: P1 事实抽取完成时写入；P2–P5 期间如有新事实可追加；P6 由 `tools/check_docs.py --update-inventory` 固化后、P7 删除本目录
-> 相关: `docs/README.md`、`docs/contracts/_inventory.md`（P6 生成）、`docs/domain/`、`docs/todo/`
+> 历史快照（归档于 2026-12-13）：文档体系重构 P1/P2 阶段的工作底稿，**不再维护、不作为当前依据**。当前事实以 `docs/contracts/_inventory.md`、`docs/domain/`、`docs/todo/` 为准。 P1 旧文档盘点/引用清点/规则收割的浓缩底稿。
 
 本目录是 P1 四个只读审计（API inventory / 隐式规则收割 / 旧文档盘点 / CodePlan 引用清点）的**浓缩事实底稿**。内容以代码实测为准；引用行号基于 v2.0.1 HEAD `7c10e8f`。完整原始报告未落盘（在会话记录中），本文件保留执行必须的事实与规则。
 

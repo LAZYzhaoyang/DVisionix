@@ -1,11 +1,8 @@
-# P2 执行事实与 ID 宪法（临时，P7 删除）
+# P2 执行事实与 ID 宪法（历史底稿，P7 归档）
 
-> 状态: 草稿（P2 工作底稿）
-> 受众: P2 子智能体（decisions / domain / contracts×2 / architecture / todo）
-> 更新触发: P2 期间 ID 冻结后不再改；新增 ID 只追加不复用
-> 相关: `docs/_plan/p1-digest.md`、`docs/README.md`、`docs/_templates/`
+> 历史快照（归档于 2026-12-13）：文档体系重构 P1/P2 阶段的工作底稿，**不再维护、不作为当前依据**。当前事实以 `docs/contracts/_inventory.md`、`docs/domain/`、`docs/todo/` 为准。 P2 冻结 ID 宪法与审计事实底稿（BUG 编号来源）。
 
-本文件是 P2 所有文档的**事实与编号唯一依据**。写文档前必须读：`AGENTS.md`、`docs/README.md`、`docs/_templates/*.md`、本文件、`docs/_plan/p1-digest.md`，并**回到代码核实**（行号以 v2.0.1 HEAD `7c10e8f` 为准）。
+本文件曾是 P2 所有文档的**事实与编号依据**（已归档）。写当前文档前必须读：`AGENTS.md`、`docs/README.md`、`docs/_templates/*.md`、本文件、`docs/archive/p1-facts-digest.md`，并**回到代码核实**（行号以 v2.0.1 HEAD `7c10e8f` 为准）。
 
 ## 0. 写作与互操作硬规则
 
@@ -122,7 +119,7 @@ DR-TEST-01 markers 唯一 + `--strict-markers`；DR-TEST-02 CUDA 双标记与 im
 | BUG-051 | P2 | split_result 陈旧下标只查越界；det stratify=class 静默退化随机 | data | `data/dvx_dataset.py:326-358`；`data/spec/split.py:639-648` |
 | BUG-052 | P2 | 图像与 JSON 尺寸不一致无校验；check_dataset 只统计不判定 | data/tools | `data/parsers/labelme.py:408-445`；`tools/check_dataset.py:141-142,594-602` |
 | BUG-053 | P2 | 异常族声明未用（RegistryError/ExportError）且 registry 抛裸异常 | core | `errors.py:51-99`；`registry.py:54,80-82,109,138` |
-| BUG-054 | P1 | 文档与实现口径冲突：rank≠0 的 `val_*` 恒为 0（仅 task 指标成立）、`training.callbacks`/`gradient_clip_value` 配置无效 | docs/config | 见 `docs/_plan/p1-digest.md` §F |
+| BUG-054 | P1 | 文档与实现口径冲突：rank≠0 的 `val_*` 恒为 0（仅 task 指标成立）、`training.callbacks`/`gradient_clip_value` 配置无效 | docs/config | 见 `docs/archive/p1-facts-digest.md` §F |
 | BUG-055 | P2 | `ema_last.pt` 无 rank0 守卫（DDP 多 rank 竞争写） | training | `callbacks/ema.py:117-123` |
 
 ## 6. 审计背景速览（写文档时引用）

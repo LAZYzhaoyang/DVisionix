@@ -3,7 +3,7 @@
 > 状态: 生效
 > 受众: agent / 维护者
 > 更新触发: 新增领域规则或改变语义时；每季度评审一次；对应文件/代码位置变化时必须同步
-> 相关: `docs/contracts/00-conventions.md`、`docs/architecture/layers.yaml`、`docs/decisions/`、`docs/todo/bugs.md`（P2 交付）、`docs/_plan/p2-facts.md`（临时工作区，P7 删除）
+> 相关: `docs/contracts/00-conventions.md`、`docs/architecture/layers.yaml`、`docs/decisions/`、`docs/todo/bugs.md`（P2 交付）、`docs/archive/p2-ids-and-findings.md`（已归档）
 
 ## 1. 本目录是什么
 

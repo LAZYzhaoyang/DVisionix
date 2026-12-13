@@ -137,6 +137,8 @@
 | `v1.1-changes.md` | maintainer | v1.1 迁移指南（原 `docs/history/v1.1_changes.md`） | 永不更新 | 生效（已迁移） |
 | `v1.1-plan.md` | maintainer | v1.1/v1.1.1 执行计划与验收（原 `docs/history/v1.1_plan.md`） | 永不更新 | 生效（已迁移） |
 | `v2-contracts/`（5 份） | maintainer | v2 P0–P5 实现契约（原 `docs/history/design/`） | 永不更新 | 生效（已迁移） |
+| `p1-facts-digest.md` | maintainer | P1 工作底稿：旧文档盘点/CodePlan 引用清点/70 条规则候选 | 永不更新 | 生效（已归档） |
+| `p2-ids-and-findings.md` | maintainer | P2 工作底稿：冻结 ID 宪法 + 审计事实（BUG 编号来源） | 永不更新 | 生效（已归档） |
 
 ### 2.9 `docs/_templates/` — 文档模板（模板本身随流程变化维护）
 
@@ -220,5 +222,5 @@
 - 旧文档 → 新文档的逐篇映射见 `docs/archive/README.md` 的「迁移表」。
 - 原 `docs/history/` 内容将在 P4 移入 `docs/archive/` 并加统一 banner。
 - 原根级 `CodePlan.md` 内容在 P2 拆分后删除根文件，原文归档 `docs/archive/legacy-codeplan.md`。
-- `docs/_plan/` 是 P1 事实抽取的临时工作区（P7 删除）；其可自动生成部分在 P6 固化为 `docs/contracts/_inventory.md`，规则部分沉淀到 `docs/domain/`。
+- P1/P2 工作底稿已归档到 `docs/archive/{p1-facts-digest,p2-ids-and-findings}.md`；可自动生成部分已由 `docs/contracts/_inventory.md` 固化，规则沉淀到 `docs/domain/`。
 - `docs/_templates/` 是文档模板（属于文档体系的一部分，见 2.9）。

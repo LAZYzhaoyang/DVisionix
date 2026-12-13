@@ -16,7 +16,7 @@ P0 之前的文档体系围绕一份根级 `CodePlan.md`（P4 归档为快照，
    而归档正文实际为 N-1..N-14（`docs/history/v1.1_plan.md:282-299`）。
 2. **数字多处漂移**。同一测试基线在 README、CHANGELOG、CodePlan、旧 docs 中反复手写，
    历史值/当前值/文档声称值混在一起，无法判断哪个是权威（P1 盘点确认测试与基线数字
-   多处口径不一，见 P1 事实底稿 `docs/_plan/p1-digest.md` §G，临时目录 P7 删除）。
+   多处口径不一，见 P1 事实底稿 `docs/archive/p1-facts-digest.md` §G，临时目录 已归档）。
 3. **两类变更记录割裂**。`CHANGELOG.md`（时间线）与 CodePlan 第八章「行为变更登记」
    同时记录同一批语义变更，只改一处就会产生两个版本的故事。
 4. **隐式契约散落**。坐标约定、切分不变量、rank0 职责、产物格式等隐性规则散在代码注释
@@ -106,6 +106,6 @@ P0 之前的文档体系围绕一份根级 `CodePlan.md`（P4 归档为快照，
   [AGENTS.md](../../AGENTS.md)（agent 入口/硬约束）、
   [docs/_templates/README.md](../_templates/README.md)（模板与元信息规范）。
 - 迁移与归档：[docs/archive/README.md](../archive/README.md)（迁移表 + CodePlan 拆分表）。
-- 事实底稿（临时）：`docs/_plan/p1-digest.md`（旧文档盘点与规则收割，P7 删除，不进入正式文档体系）。
+- 事实底稿（已归档）：`docs/archive/p1-facts-digest.md`（旧文档盘点与规则收割，已归档）。
 - 后续：ADR-0011（测试基线、文档真相与归档策略）承接本 ADR 的「真相优先级」与
   「归档只读」两条，并定义数字的唯一来源与检查工具目标。

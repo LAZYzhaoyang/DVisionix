@@ -55,7 +55,7 @@
 > 原文在 `docs/archive/v1.1-plan.md`（P4 迁移前为 `docs/history/v1.1_plan.md`），
 > ADR-0009 只提炼结论与影响。
 >
-> 编号宪法：ADR 标题与编号由 `docs/_plan/p2-facts.md` §2 冻结，P2 起不再改动；
+> 编号宪法：ADR 标题与编号由 `docs/archive/p2-ids-and-findings.md` §2 冻结，P2 起不再改动；
 > 新增 ADR 只追加编号（当前最大 +1），不复用旧号。
 
 ## 4. 新增 ADR 流程
