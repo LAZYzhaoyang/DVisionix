@@ -49,6 +49,20 @@ class MultiScaleDeformableAttention(nn.Module):
         self.dropout = nn.Dropout(dropout)
         nn.init.normal_(self.level_embed, std=0.02)
 
+    def _normalize_weights(self, weights: torch.Tensor) -> torch.Tensor:
+        """对 ``(level, point)`` 联合做 softmax：每个 query/head 的权重总和为 1。
+
+        Args:
+            weights: (B, N, H, L, P) 的原始注意力 logits。
+
+        Returns:
+            同形状归一化权重。标准 Deformable DETR 语义是 ``(L*P)`` 维联合 softmax；
+            旧实现 ``softmax(dim=3).softmax(dim=4)`` 对 level 与 point 分别归一化，
+            权重总和为 ``L`` → 注意力输出尺度错误（`BUG-016`）。
+        """
+        B, N, H, L, P = weights.shape
+        return weights.reshape(B, N, H, L * P).softmax(dim=-1).reshape(B, N, H, L, P)
+
     def forward(self, query, value_list, reference_points):
         """query: (B, N, C)；value_list: List[(B, C, H, W)]（各层特征）；reference_points: (B, N, 2) 归一化。"""
         B, N, C = query.shape
@@ -62,7 +76,7 @@ class MultiScaleDeformableAttention(nn.Module):
         sample_locations = ref + offset  # (B, N, H, L, P, 2) 归一化 [0,1]
 
         weights = self.attention_weights(query).reshape(B, N, self.num_heads, L, self.num_points)
-        weights = weights.softmax(dim=3).softmax(dim=4)  # 对 level 与 point 分别 softmax
+        weights = self._normalize_weights(weights)  # (level, point) 联合 softmax
         values = [self.value_proj(v.permute(0, 2, 3, 1)).permute(0, 3, 1, 2) for v in value_list]
 
         sampled_list = []
@@ -124,7 +138,7 @@ class MultiScaleDeformableAttentionV2(MultiScaleDeformableAttention):
         sample_locations = ref + offset
 
         weights = self.attention_weights(query).reshape(B, N, self.num_heads, L, self.num_points)
-        weights = weights.softmax(dim=3).softmax(dim=4)
+        weights = self._normalize_weights(weights)  # (level, point) 联合 softmax
         values = [self.value_proj(v.permute(0, 2, 3, 1)).permute(0, 3, 1, 2) for v in value_list]
 
         sampled_list = []
