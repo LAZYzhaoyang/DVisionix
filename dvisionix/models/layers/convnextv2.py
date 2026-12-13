@@ -35,8 +35,9 @@ class ConvNeXtV2Block(nn.Module):
         x = self.pwconv1(x)
         x = self.act(x)
         x = self.pwconv2(x)
-        B, H, W, C = x.shape
-        x = self.grn(x.reshape(B, H * W, C)).reshape(B, H, W, C)  # GRN 在 (B, N, C) 上计算
+        # GRN 直接吃 channels_last (B, H, W, C)：空间维 L2 范数 + 按通道均值归一化，
+        # 与 ConvNeXtV2 官方实现顺序一致（`BUG-017`）。
+        x = self.grn(x)
         x = x.permute(0, 3, 1, 2)
         return residual + self.drop_path(x)
 
