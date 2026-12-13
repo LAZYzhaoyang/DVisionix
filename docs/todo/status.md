@@ -11,27 +11,27 @@
 
 | 项 | 值 | 来源 |
 |---|---|---|
-| 当前版本 | **v2.0.1**（未发版；P0 修复属于下一版本"v2.0.2 正确性收口"批次） | `dvisionix/__init__.py:26`（唯一来源） |
-| HEAD | **`5c3b316`**（P0 正确性修复批次最后一提交，BUG-010）；本文件同步提交后 HEAD 再前进一格，以 `git log` 为准 | `git log`（2026-12-13） |
-| 工作区 | **干净**；P0 修复批次 10 个提交已合并（`6668fe4`…`5c3b316`，BUG-001…BUG-010 fixed）；tags `v1.0.0`…`v2.0.1` 共 5 个 | `git status` / `git tag` |
-| 进行中批次 | **v2.0.2 正确性收口**：10 条 P0 已 fixed、未发版；P1 子集与 CHANGELOG/ADR 待做（见 [roadmap.md](roadmap.md)、[bugs.md](bugs.md)） | `docs/todo/bugs.md` / `docs/todo/roadmap.md` |
+| 当前版本 | **v2.0.1**（未发版；P0+P1 修复属于下一版本「v2.0.2 正确性收口 / v2.1 真实数据可信度」批次） | `dvisionix/__init__.py:26`（唯一来源） |
+| HEAD | **`5580b72`**（P1 修复批次最后一提交，BUG-054）；本文件同步提交后 HEAD 再前进一格，以 `git log` 为准 | `git log`（2026-12-14） |
+| 工作区 | **干净**；P1 修复批次 26 个提交已合并（`f1b3675`…`5580b72`，BUG-011…BUG-054 中 27 条 P1 fixed，其中 BUG-019 与 BUG-015 同提交 `cf23da2`）；tags `v1.0.0`…`v2.0.1` 共 5 个 | `git status` / `git log` / `git tag` |
+| 进行中批次 | **v2.0.2 正确性收口 + v2.1 真实数据可信度（P1 子集）**：P0 10 条 + P1 27 条全部 fixed、未发版；发布门禁待做（版本号/CHANGELOG/发布检查，见 [roadmap.md](roadmap.md)） | `docs/todo/bugs.md` / `docs/todo/roadmap.md` |
 | 最近发布 | v2.0.1（2026-11-20） | `CHANGELOG.md:10` |
 | 发布物 | 外层 `/data/lzy/DVisionix/DVisionix-v2.0.1.{bundle,tar.gz}` | 工作区实测 |
 
-## 2. 环境事实（本次会话实测，2026-12-13）
+## 2. 环境事实（本批实测，2026-12-14）
 
 | 项 | 值 | 验证命令 |
 |---|---|---|
 | 项目 conda 环境 | `/data/lzy/Env/condaEnvs/dvisionix`；Python **3.11.17**；torch **2.14.1+cu130**；CUDA 可用；**7** 张 RTX 5060 Ti | `$ENV/bin/python -V` / `python -c "import torch; ..."` |
 | 默认 shell python | **3.14.7**（miniconda），**无 torch / pytest / ruff** | `python -V`、`python -c "import torch"`（ModuleNotFoundError） |
-| CLI 入口 | `tools/` 8 个脚本 `--help` 全部可用（在项目环境内） | 逐条执行 `python tools/<x>.py --help` |
-| 分层检查 | **197** 个文件；**4** 条登记例外共命中 **20** 次；**0** 违规 | `python tools/check_layering.py` |
-| 测试代码规模 | 96 个测试 `.py` 文件（其中 86 个 `test_*.py`）；1002 个 `def test_`；40 处 parametrize（静态展开 ≈ 1154 收集）；P0 批次新增 8 个测试文件 / 64 条回归用例（942→1002，parametrize 展开 +4） | 静态 grep 统计（P0 修复后复核） |
+| CLI 入口 | `tools/` 10 个脚本（8 个命令行工具 + `check_docs.py`/`gen_docs_inventory.py` 两个文档工具）；8 个命令行工具 `--help` 可用（项目环境内） | `ls tools/*.py`、逐条 `python tools/<x>.py --help` |
+| 分层检查 | **198** 个文件；**4** 条登记例外共命中 **20** 次；**0** 违规 | `python tools/check_layering.py`（2026-12-14 复核） |
+| 测试代码规模 | 125 个测试 `.py` 文件（其中 **114** 个 `test_*.py`）；**1334** 个 `def test_`；**64** 处 `parametrize`；P1 批次新增 **28** 个测试文件 / +**332** 个 `def test_`（P0 时点：96 个测试 `.py`、86 个 `test_*.py`、1002 个 `def test_`、40 处 parametrize），收集用例 1153 → **1567**（+414；相对 P0 前的 1089 基线 +478） | 静态 grep 统计（`find tests -name 'test_*.py'`、`grep -rE "def test_" tests --include='*.py'`、`grep -rE "@pytest.mark.parametrize"`） |
 | 文档规模（重构前） | 24 篇 md（顶层 16 + history 8）；8,366 行 | `wc -l` |
-| 文档规模（P0 文档同步后） | `docs/` 下 78 篇 md / 12,933 行（含 archive 11、_templates 7）；**当前文档 59 篇**；目录局部导航 12 个（+根 AGENTS.md）；稳定 ID 313 个（DR 74 / ADR 12 / BUG 55 / TD 36 / LIM 20 / C 116） | `find docs -name '*.md' \| wc -l` / `python tools/check_docs.py --json` |
-| 库规模 | 197 个 .py / 25,337 行；`tools/` 9 个脚本（8 业务 CLI + `check_docs.py`） | `find ... | wc -l` |
-| 注册表规模（**运行时实测**，import 6 个触发模块后） | 13 个 Registry：MODELS 36 / BACKBONES 26 / NECKS 6 / HEADS 83 / LAYERS 58 / DATASETS 23 / TRANSFORMS 40 / TASKS 8 / LOSSES 48 / METRICS 29 / EXPORTERS 2 / OPTIMIZERS 4 / SCHEDULERS 9；合计 **372 条注册 / 190 个唯一实现**（按对象 id 去重） | 项目环境 introspection（2026-12-13 复算） |
-| 注册表规模（旧 setup 日志，v1.1.1 时点，仅历史参考） | MODELS 34 / BACKBONES 26 / HEADS 83 / LOSSES 48 / DATASETS 23 / METRICS 29 / TASKS 7 | `/data/lzy/DVisionix/setup_env_install.log` |
+| 文档规模（P1 文档同步后） | `docs/` 下 **78** 篇 md / **12,959** 行（含 archive 11、_templates 7、todo 6）；**当前文档 59 篇**；目录局部导航 12 个（+根 AGENTS.md）；稳定 ID **319** 个（DR 74 / ADR 12 / BUG 55 / TD 42 / LIM 20 / C 116） | `find docs -name '*.md'` / `python tools/check_docs.py --json` |
+| 库规模 | **198** 个 .py / **29,392** 行；`tools/` 10 个脚本 | `find dvisionix -name '*.py'`、`wc -l` |
+| 注册表规模（**运行时实测**，import 6 个触发模块后） | 13 个 Registry：MODELS 36 / BACKBONES 26 / NECKS 6 / HEADS 83 / LAYERS 58 / DATASETS 23 / TRANSFORMS 40 / TASKS 8 / LOSSES 48 / METRICS 29 / EXPORTERS 2 / OPTIMIZERS 4 / SCHEDULERS 9；合计 **372 条注册 / 190 个唯一实现**（按对象 id 去重）；P1 批次无新增注册组件，值沿用 P0 复算 | 项目环境 introspection（2026-12-13 复算；P1 diff 无新增 register） |
+| 真实数据（仓库外只读） | `project/data/` 4 套：cls / det / multicls / seg；det 624/1646 JSON 含 `pred_score` 伪标签（37.9%）；近重复 group 审计：跨 split group/总 group = cls 176/200、det 134/172、multicls 66/66、seg 10/19（旧默认 ratio 口径） | P2/P1 只读审计（`tools/check_dataset.py`，不写数据） |
 | 惰性导入事实 | 仅 `import dvisionix` 时 10 个注册表均为 0；使用注册表前必须 import 对应子模块（`models`/`training`/`data`/`metrics`/`export`） | P1 introspection |
 
 ## 3. 测试基线（策略与当前值）
@@ -40,36 +40,41 @@
 
 | 基线 | 值 | 状态 |
 |---|---|---|
-| 本次会话实测（2026-12-13，项目环境，P0 修复批次后） | **1153 passed / 1 skipped / 0 failed（107.06s，全量含 slow E2E/打包）**；`-m "not slow"` 为 **1132 passed / 1 skipped / 21 deselected（72s）** | `python -m pytest tests -q` / `python -m pytest tests -q -m "not slow"`（P0 修复后实测） |
-| 上一基线（2026-12-13 P6 收口，P0 修复前） | 1089 passed / 1 skipped / 0 failed（86.76s）；`-m "not slow"` 为 1069 passed / 1 skipped / 20 deselected（58.74s） | 旧值；P0 批次新增 64 条回归用例，故 +64（见 §2「测试代码规模」） |
-| 文档声称（v2.0.1，GPU 开发机） | 1089 passed / 1 skipped / 0 failed | 以上一基线复现一致；P0 修复后以本表首行为准 |
-| CPU CI 静态预期 | ≈ 1075 passed / 15 skipped（5 CUDA + 1 ddp smoke + 1 onnxscript + 8 真实数据） | 静态推算（本机有 GPU，故与上面实测不同） |
+| 本次会话实测（2026-12-14，项目环境，P1 修复批次后） | **1567 passed / 1 skipped / 0 failed（129.00s，全量含 slow E2E/打包）**；`-m "not slow"` 为 **1544 passed / 1 skipped / 23 deselected（87.77s）** | `python -m pytest tests -q` / `python -m pytest tests -q -m "not slow"`（P1 修复后实测） |
+| 上一基线（2026-12-13 P0 修复批次后） | 1153 passed / 1 skipped / 0 failed（107.06s）；`-m "not slow"` 为 1132 passed / 1 skipped / 21 deselected（72s） | 旧值；P1 批次新增 414 条收集用例（含 27 条 P1 回归与其参数化） |
+| P0 修复前基线（2026-12-13 P6 收口） | 1089 passed / 1 skipped / 0 failed（86.76s） | 历史值；P0+P1 合计 +478（见 §2「测试代码规模」） |
+| 文档声称（v2.0.1，GPU 开发机） | 1089 passed / 1 skipped / 0 failed | 已被 P0/P1 基线取代 |
+| CPU CI 静态预期 | ≈**1489** passed / 15 skipped（5 CUDA + 1 ddp smoke + 1 onnxscript + 8 真实数据） | 静态推算：P0 基线 ≈1075 + P1 新增 414 |
 | 覆盖率 | 文档声称 91%（门禁 ≥90%，仅 CI 命令行） | 未在本次运行（`--cov` 由 CI 执行） |
-| mypy | 本次实测 **140 errors / 47 files**（mypy 2.4.0，信息性、非阻断；旧文档基线 121/39，版本不同） | `mypy`（2026-12-13） |
-| ruff / black | ✅ 本次实测全绿（ruff 0.17.0 / black 26.10.1；CI 固定 ruff 0.16.1 / black 26.5.1，版本双源待收口） | `ruff check` / `black --check`（2026-12-13） |
+| mypy | 上次实测 **140 errors / 47 files**（mypy 2.4.0，信息性、非阻断；旧文档基线 121/39，版本不同）；P1 批次未复跑 | `mypy`（2026-12-13） |
+| ruff / black | ✅ 本次复核全绿（ruff 0.17.0 / black 26.10.1；CI 固定 ruff 0.16.1 / black 26.5.1，版本双源待收口） | `ruff check` / `black --check`（2026-12-14） |
+| 2 卡 NCCL 真机回归 | ✅ P1 批次发布前人工验证：检测/分类训练 2 卡 NCCL 回归通过（GPU 专属路径不进 CPU CI，见 `TD-023`） | P1 批次人工记录 |
 
-> P0 批次已验证：`pytest tests -q` ✅（全量 1153/1，快测 1132/1）、`ruff/black` ✅、`check_layering` ✅、`check_docs` ✅、`gen_docs_inventory --check` ✅（459 行 inventory 已随 P0 重生成）；mypy 140/47（信息性）；覆盖率待 CI。
+> P1 批次已验证：`pytest tests -q` ✅（全量 1567/1，快测 1544/1）、`ruff/black` ✅、`check_layering` ✅、`check_docs` ✅（0 error / 1 warning）、2 卡 NCCL 检测/分类回归 ✅；`gen_docs_inventory --check` ❌（`docs/contracts/_inventory.md` 与代码不一致，需文档批次重生成）；mypy 140/47（信息性）；覆盖率待 CI。
 
 ## 4. 已知阻塞与高风险（详见 [bugs.md](bugs.md)）
 
-- **P0 级**：无（v2.0.2 修复批次已修 10 条，见 [bugs.md](bugs.md) 的 `fixed` 记录）。
-- **统计**：open 45（P0 0 / P1 27 / P2 18）；fixed 10（P0，v2.0.2 修复批次）。
-- **P1 级（27 条 open）**：检测/模型正确性（YOLOv9 PGI 辅助头 stride、多尺度可变形注意力、损失 batch 归一化、骨干语义）；真实数据方法学（近重复跨 split、伪标签、seg 口径）；训练产物与恢复（resume 的 history/best_epoch、EarlyStopping 在 DDP/compile 下恢复）；训练入口（YAML list 配置、LinearEvalTask monitor、分类指标类空间）；导出/推理（dynamo eval、MaskFormer 推理）；配置 schema 子键与文档口径。
-- **P2 级（18 条 open）**：DDP 工程项（sampler `drop_last`、RNG、EMA 累积、`ema_last.pt` rank0 守卫）、指标/导出边界（全景阈值、MaskAP 资源、verify 假通过、sidecar mean/std）、推理 CLI 输出/阈值/覆盖等。
-- **方法论风险**：真实数据近重复跨 split（同帧多相机/连续帧/跨任务同源）；det 37.9% GT 为自动标注（`pred_score`）；seg `ignore_index=255` 空转且 `__background__` 计入 mIoU。
-- **功能缺口**：多任务分类推理/导出缺失；ONNX/TensorRT 运行时未实现（TRT 仅占位）；letterbox/padding 反变换不可表达；`DVXDataset` 未注册 `DATASETS`。
+- **P0 级**：无（v2.0.2 批次 10 条已 fixed）。
+- **P1 级**：无（v2.0.2/v2.1 批次 27 条已 fixed，见 [bugs.md](bugs.md) §3 的 `fixed@<commit>` 与回归测试记录）。
+- **统计**：open **18（全为 P2）**；fixed **37**（P0 10 + P1 27）；in_progress 0。
+- **P2 级（18 条 open，目标 v2.1/v2.2）**：DDP 工程项（`DistributedSampler` drop_last、RNG、EMA 累积、`ema_last.pt` rank0 守卫、scheduler/compile 语义）、指标正确性（全景阈值、MaskAP 资源、torchmetrics 哨兵、多标签指标）、导出/推理边界（sidecar mean/std、verify 假通过、infer CLI 输出/阈值/schema）、配置键接线与异常族（`checkpoint.filename`、`pretrained_backbone`、`RegistryError`）、数据边界（split 指纹、det 分层退化、尺寸不一致校验）。
+- **P1 行为变更带来的方法学风险（需发布时写入 CHANGELOG）**：DETR 系 loss 改为按 batch 归一化 + CenterNet 官方公式 → 历史 loss 曲线/best 判据不可比；可变形注意力联合 softmax、GRN/Swin 语义对齐、CircleLoss 输入契约变化 → 历史模型结果不可比；checkpoint **schema v2**（新增 history 持久化）→ 外部工具/旧加载器需升级；resume 后 `history.csv` 合并、`best_epoch` 绝对 epoch → 产物口径变化；预设类别 id 连续 0-based → 历史标签映射不可比；letterbox 反变换与 full 模式推理结果字段语义已明确。
+- **真实数据默认配置仍存的残留风险**：`pred_score_min` 默认 `None`（不配置仍会用伪标签）、`splits.group_by` 默认 `None`（不配置仍按旧 ratio 切分、近重复跨 split）、分割指标默认仍含背景类（需显式 `exclude_background: true` 才排除）；公开数据集真实下载链路仍无联网 E2E（`TD-036`）。
+- **性能/验证待决**：Mask2Former 多尺度改造使 CPU forward+backward **+17%**（是否接受待用户决策，`TD-037`）；P1 新 DDP 语义仅 CPU gloo 2 rank 验证（`TD-040`）；PANet 同 stride 组合存在 DDP 未使用参数（`TD-041`）。
+- **功能缺口（详见 [unimplemented.md](unimplemented.md)）**：多任务分类推理/导出缺失；ONNX/TensorRT 运行时未实现（TRT 仅占位）；切片/小目标、批量推理、量化/FP16、TTA 缺失；`DVXDataset` 未注册 `DATASETS`；`seg_mode: query` 未实现；多节点 DDP 未验证。
 
 ## 5. 门禁状态
 
 | 门禁 | 当前状态 | 备注 |
 |---|---|---|
-| ruff / black | ✅ 全绿（P0 批次后实测：ruff 0.17.0 / black 26.10.1） | 见第 3 节 |
-| pytest 全量（含 slow） | ✅ 1153 passed / 1 skipped（快测 1132 passed / 1 skipped / 21 deselected） | 项目环境实测（P0 修复批次后） |
-| 分层检查 | ✅ 197 文件 / 4 例外 20 命中 / 0 违规 | `tools/check_layering.py`（P0 批次后实测） |
-| 文档检查 | ✅ 0 错误 0 警告（59 篇当前文档 / 835 链接 / 313 ID / 12 局部导航） | `python tools/check_docs.py`（P0 文档同步后实测） |
-| 文档清单漂移 | ✅ `python tools/gen_docs_inventory.py --check` 通过（459 行清单已随 P0 重生成） | `python tools/gen_docs_inventory.py --check`（P0 文档同步后实测） |
+| ruff / black | ✅ 全绿（P1 批次后复核：ruff 0.17.0 / black 26.10.1） | 见第 3 节 |
+| pytest 全量（含 slow） | ✅ 1567 passed / 1 skipped（快测 1544 passed / 1 skipped / 23 deselected） | 项目环境实测（P1 修复批次后） |
+| 2 卡 NCCL 真机回归 | ✅ 检测/分类训练通过（P1 批次人工验证） | GPU 专属路径不进 CPU CI（`TD-023`） |
+| 分层检查 | ✅ 198 文件 / 4 例外 20 命中 / 0 违规 | `tools/check_layering.py`（P1 批次后实测） |
+| 文档检查 | ✅ 0 错误 **1 警告**（59 篇当前文档 / 837 链接 / 319 ID / 12 局部导航） | `python tools/check_docs.py`；警告为 `docs/contracts/05-training.md:187` 合法说明缺 BUG/TD 链接（`stale_claim.missing_link`，留给文档批次） |
+| 文档清单漂移 | ❌ `python tools/gen_docs_inventory.py --check` **失败**（`docs/contracts/_inventory.md` 与当前代码不一致） | 需文档批次执行重生成；P1 代码批次未改 inventory |
 | 打包契约 | ✅ 含在全量 pytest 中通过（slow 门禁） | `pytest tests -q` |
-| 发布门禁 | 现状：打 tag 直接发布，无测试依赖、无版本一致性校验（待修，见 `TD-028`） | 代码事实 |
+| 发布门禁 | 现状：打 tag 直接发布，无测试依赖、无版本一致性校验（待修，见 `TD-028`）；P0/P1 修复未发版 | 代码事实 |
 
 ## 6. 更新记录
 
@@ -81,3 +86,4 @@
 | 2026-12-13 | P6 收口：`tools/check_docs.py` 全绿、`tools/gen_docs_inventory.py` 生成 459 行清单、CI 接入两项文档门禁；全量测试 1089 passed / 1 skipped；ruff/black/layering 全绿 | P6 实测 |
 | 2026-12-13 | P0 正确性修复批次（BUG-001…BUG-010 fixed）：全量 1153 passed / 1 skipped；同步 `bugs.md`（fixed 状态 + `fixed@commit` + 测试名）、`roadmap.md`（v2.0.2 进度）、`tech-debt.md`（新增 3 条遗留）、本文件基线与门禁 | P0 修复后实测 |
 | 2026-12-13 | P0 修复后的文档同步（A/B 路）：inventory 已随 P0 重生成（459 行），`gen_docs_inventory --check` 恢复通过；用户指南 / 未实现清单按修复事实改写 | P0 文档同步 |
+| 2026-12-14 | **P1 修复批次（BUG-011…BUG-054 共 27 条 fixed，26 个提交）**：全量 1567 passed / 1 skipped、快测 1544 / 1 / 23 deselected；同步 `bugs.md`（27 条 fixed + `fixed@commit` + 测试名 + 行为变更）、`roadmap.md`（v2.0.2 代码范围完成、v2.1 提前完成 19 条）、`tech-debt.md`（关闭 2 条、缩窄 9 条、新增 6 条 P1 遗留）、`unimplemented.md`（LIM-005/007/008 已实现、LIM-010 边界补充）、`docs/todo/README.md` 计数 | P1 修复后实测（`python -m pytest tests -q`） |
