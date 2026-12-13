@@ -23,7 +23,7 @@ import torch
 import torch.distributed as dist
 import torch.multiprocessing as mp
 
-from dvisionix.training import ClassificationTask, Trainer
+from dvisionix.training import Callback, ClassificationTask, Trainer
 
 pytestmark = pytest.mark.ddp
 
@@ -91,6 +91,36 @@ class _ConstantModel(torch.nn.Module):
         logits = torch.zeros(x.shape[0], self.num_classes, device=x.device)
         logits[:, 0] = 1.0 + self.dummy
         return logits
+
+
+class _LRRecorder(Callback):
+    """记录每个 epoch 末（scheduler step + 广播之后）的 param group lr。"""
+
+    def __init__(self):
+        self.lrs = []
+
+    def on_epoch_end(self, trainer, epoch, logs):
+        self.lrs.append(float(trainer.optimizer.param_groups[0]["lr"]))
+
+
+class _RankDependentMetricTask(ClassificationTask):
+    """验证结束时返回随 rank 方向相反的指标，用于制造 rank 间 monitor 差异。
+
+    旧实现（scheduler 各 rank 独立 step）下：rank0 的指标持续"改善"，rank1 的
+    持续"恶化"，ReduceLROnPlateau 会在 rank1 上降低 LR 而 rank0 不降 → LR 与权重
+    静默分叉。修复后只有 rank0 step 并广播 LR，各 rank 必须保持一致。
+    """
+
+    def __init__(self, rank: int, scheduler_cfg: dict):
+        super().__init__(num_classes=NUM_CLASSES, scheduler_cfg=scheduler_cfg)
+        self._rank = int(rank)
+        self._epochs = 0
+
+    def on_validation_epoch_end(self):
+        super().on_validation_epoch_end()  # 正常 compute+reset 分类指标，返回值不用
+        self._epochs += 1
+        sign = 1.0 if self._rank else -1.0
+        return {"rank_marker": sign * float(self._epochs)}
 
 
 def _expected_accuracy() -> float:
@@ -258,6 +288,74 @@ def _worker_fit_history(rank: int, world_size: int, port: int, queue) -> None:
             dist.destroy_process_group()
 
 
+def _worker_scheduler_lr(rank: int, world_size: int, port: int, queue, monitor: str) -> None:
+    """glue 子进程（BUG-003）：训练 2 个 epoch，回传每个 epoch 末的 lr 与最终参数。
+
+    ``monitor="rank_marker"`` 时用 ``_RankDependentMetricTask`` 制造 rank 间 monitor
+    差异（旧实现会分叉）；``monitor="val_loss"`` 时用全局 val_loss（指标一致场景）。
+    """
+    try:
+        os.environ["MASTER_ADDR"] = "127.0.0.1"
+        os.environ["MASTER_PORT"] = str(port)
+        os.environ["RANK"] = str(rank)
+        os.environ["WORLD_SIZE"] = str(world_size)
+        dist.init_process_group(backend="gloo", rank=rank, world_size=world_size)
+
+        dataset = _FixedDataset()
+        sampler = torch.utils.data.distributed.DistributedSampler(
+            dataset, num_replicas=world_size, rank=rank, shuffle=False, drop_last=True
+        )
+        loader = torch.utils.data.DataLoader(dataset, batch_size=BATCH_SIZE, sampler=sampler)
+
+        current_rank = dist.get_rank()
+        plateau_cfg = {
+            "type": "reduce_on_plateau",
+            "mode": "min",
+            "factor": 0.5,
+            "patience": 0,
+        }
+        if monitor == "rank_marker":
+            plateau_cfg["monitor"] = "val_rank_marker"
+            task = _RankDependentMetricTask(current_rank, plateau_cfg)
+        else:
+            plateau_cfg["monitor"] = "val_loss"
+            task = ClassificationTask(num_classes=NUM_CLASSES, scheduler_cfg=plateau_cfg)
+
+        recorder = _LRRecorder()
+        model = _ConstantModel()
+        trainer = Trainer(
+            task,
+            loader,
+            loader,
+            max_epochs=2,
+            device="cpu",
+            strategy="ddp",
+            seed=0,
+            log_interval=999,
+            callbacks=[recorder],
+        )
+        trainer.fit(model)
+
+        queue.put(
+            {
+                "ok": True,
+                "rank": current_rank,
+                "lrs": list(recorder.lrs),
+                "param": float(model.dummy.detach()),
+            }
+        )
+        dist.barrier()
+    except Exception as exc:  # pragma: no cover - 仅在子进程失败时触发
+        import traceback
+
+        queue.put(
+            {"ok": False, "error": f"{type(exc).__name__}: {exc}", "tb": traceback.format_exc()}
+        )
+    finally:
+        if dist.is_initialized():
+            dist.destroy_process_group()
+
+
 @pytest.fixture(scope="module")
 def gloo_ready():
     """确保本环境能真正跑起 CPU gloo 子进程，否则给出明确原因后跳过。"""
@@ -285,7 +383,7 @@ def _run_two_processes() -> dict:
     return result
 
 
-def _run_two_processes_with(worker) -> dict:
+def _run_two_processes_with(worker, extra_args=()) -> dict:
     """启动两个 gloo 进程，取回**每个** rank 的结果（按 rank 索引）。
 
     用于比较 rank0 / rank1 的标量是否一致（BUG-002 验收要求两者相同）。
@@ -294,7 +392,12 @@ def _run_two_processes_with(worker) -> dict:
     queue = ctx.Queue()
     port = _free_port()
     try:
-        mp.spawn(worker, args=(WORLD_SIZE, port, queue), nprocs=WORLD_SIZE, join=True)
+        mp.spawn(
+            worker,
+            args=(WORLD_SIZE, port, queue) + tuple(extra_args),
+            nprocs=WORLD_SIZE,
+            join=True,
+        )
     except Exception as exc:
         if queue.empty():
             raise AssertionError(
@@ -427,3 +530,42 @@ def test_fit_history_val_loss_is_global(gloo_ready):
     assert losses[0] == pytest.approx(
         losses[1], abs=1e-6
     ), f"fit 产出的 history val_loss 各 rank 不一致：{losses}"
+
+
+def test_scheduler_lr_stays_in_sync_when_monitors_diverge(gloo_ready):
+    """BUG-003：DDP 下 scheduler 只由 rank0 step，LR 必须广播到其它 rank。
+
+    monitor 用随 rank 方向相反的 ``val_rank_marker``：旧实现里 rank0 指标持续改善、
+    rank1 持续恶化，``ReduceLROnPlateau(patience=0)`` 只在 rank1 上降 LR →
+    两个 rank 的 LR 序列与参数静默分叉。修复后 rank0 单独 step 并广播，必须一致。
+    """
+    if not dist.is_available():
+        pytest.skip("torch.distributed 不可用")
+
+    result = _run_two_processes_with(_worker_scheduler_lr, extra_args=("rank_marker",))
+    rank0, rank1 = result[0], result[1]
+    assert len(rank0["lrs"]) == 2 and len(rank1["lrs"]) == 2
+    assert rank0["lrs"] == pytest.approx(
+        rank1["lrs"], abs=1e-12
+    ), f"各 rank 的 LR 序列分叉：rank0={rank0['lrs']} rank1={rank1['lrs']}"
+    assert rank0["param"] == pytest.approx(
+        rank1["param"], abs=1e-9
+    ), "LR 分叉会让各 rank 的权重更新量不同，最终参数不一致"
+
+
+def test_scheduler_lr_stays_in_sync_with_consistent_plateau_monitor(gloo_ready):
+    """BUG-003（指标一致场景）：plateau 的 monitor=val_loss 在各 rank 上一致时不分叉。
+
+    BUG-002 把 val_loss 变成全局值后，各 rank 看到同一个 plateau 输入；
+    本用例锁定该组合行为：LR 序列一致且两个 epoch 都被 step 过。
+    """
+    if not dist.is_available():
+        pytest.skip("torch.distributed 不可用")
+
+    result = _run_two_processes_with(_worker_scheduler_lr, extra_args=("val_loss",))
+    rank0, rank1 = result[0], result[1]
+    assert len(rank0["lrs"]) == 2 and len(rank1["lrs"]) == 2
+    assert rank0["lrs"] == pytest.approx(
+        rank1["lrs"], abs=1e-12
+    ), f"plateau(monitor=val_loss) 下 LR 序列分叉：rank0={rank0['lrs']} rank1={rank1['lrs']}"
+    assert rank0["param"] == pytest.approx(rank1["param"], abs=1e-9)

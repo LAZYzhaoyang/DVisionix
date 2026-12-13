@@ -530,6 +530,66 @@ class Trainer:
         dist.broadcast_object_list(flag, src=0)
         self.stop_training = bool(flag[0])
 
+    def _broadcast_scheduler_state(self) -> None:
+        """把 rank0 完成 epoch 级 step 后的 LR / scheduler 状态同步给其它 rank。
+
+        epoch 级 scheduler 只由 rank0 step（见 ``fit``）：带 monitor 的 scheduler
+        依赖验证指标，而任务级指标只在 rank0 上完整，各 rank 独立 step 会让 LR
+        与优化器状态静默分叉（`DR-TRAIN-13`，`BUG-003`）。
+
+        广播两类内容：
+
+        - 各 param group 的 ``lr``：非 rank0 的 scheduler 不再 step，优化器里的
+          LR 必须显式同步，否则各 rank 用不同学习率更新权重；
+        - scheduler 的 ``state_dict``（可序列化时）：让非 rank0 的内部计数器
+          （如 plateau 的 ``best`` / ``num_bad_epochs``）与 rank0 保持一致，避免
+          后续复用该状态时出现分叉。个别自定义 scheduler 的状态不可 pickle 时
+          退化为只同步 LR —— 状态广播失败不能让各 rank 在集合通信上失步。
+        """
+        if not self.is_distributed or self.optimizer is None:
+            return
+        import torch.distributed as dist
+
+        if not (dist.is_available() and dist.is_initialized()):
+            return
+
+        payload: Optional[Dict[str, Any]] = None
+        if self._is_rank0():
+            scheduler_state = None
+            if self.scheduler is not None and hasattr(self.scheduler, "state_dict"):
+                candidate = self.scheduler.state_dict()
+                try:
+                    import pickle
+
+                    pickle.dumps(candidate)
+                except Exception:  # pragma: no cover - 仅自定义 scheduler 会触发
+                    self.logger.warning("scheduler.state_dict 不可序列化，DDP 下只同步 LR")
+                    candidate = None
+                scheduler_state = candidate
+            payload = {
+                "lr": [float(group["lr"]) for group in self.optimizer.param_groups],
+                "scheduler_state": scheduler_state,
+            }
+
+        objects: List[Any] = [payload]
+        dist.broadcast_object_list(objects, src=0)
+        received = objects[0]
+        if received is None:  # pragma: no cover - rank0 总会给出 payload
+            return
+
+        # 先恢复 scheduler 内部状态（非 rank0），再按 rank0 的 LR 写回 param_groups：
+        # LRScheduler.load_state_dict 不会改优化器的 lr，顺序反过来会被覆盖。
+        state = received.get("scheduler_state")
+        if (
+            state is not None
+            and not self._is_rank0()
+            and self.scheduler is not None
+            and hasattr(self.scheduler, "load_state_dict")
+        ):
+            self.scheduler.load_state_dict(state)
+        for group, lr in zip(self.optimizer.param_groups, received.get("lr") or []):
+            group["lr"] = float(lr)
+
     def _make_distributed_loader(self, loader: DataLoader, shuffle: bool) -> DataLoader:
         if not self.is_distributed:
             return loader
@@ -671,14 +731,21 @@ class Trainer:
             # 这里**不能**再调用一次：它在已重置的累加器上会算出全 0
             # 并覆盖上面的正确值（v1.0.0 的 history.csv 里那列裸 accuracy 正是这么来的）。
 
-            # 学习率调度（epoch 级）
+            # 学习率调度（epoch 级）：DDP 下只允许 rank0 step，再把 LR（以及可序列化
+            # 的 scheduler 状态）广播给其它 rank。scheduler 若带 monitor（如
+            # ReduceLROnPlateau），其输入依赖验证指标，而任务级指标只在 rank0 上完整；
+            # 各 rank 独立 step 会让 LR / 优化器状态静默分叉（`DR-TRAIN-13`，`BUG-003`）。
+            # 单进程路径与 monitor 语义（键缺失则不 step）保持不变。
             if self.scheduler is not None:
-                if self.scheduler_monitor is not None:
-                    metric = epoch_logs.get(self.scheduler_monitor)
-                    if metric is not None:
-                        self.scheduler.step(metric)
-                else:
-                    self.scheduler.step()
+                if self._is_rank0():
+                    if self.scheduler_monitor is not None:
+                        metric = epoch_logs.get(self.scheduler_monitor)
+                        if metric is not None:
+                            self.scheduler.step(metric)
+                    else:
+                        self.scheduler.step()
+                if self.is_distributed:
+                    self._broadcast_scheduler_state()
 
             self.history.append(epoch_logs)
             # TensorBoard / JSONL：v1.0.0 建了 tb 目录却从不写入标量，
