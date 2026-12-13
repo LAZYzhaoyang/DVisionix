@@ -30,6 +30,15 @@ SEQ_BB = {"type": "sequential_backbone", "stages": STAGES, "features_only": True
 # ---------- D-1：内置骨干 ----------
 
 
+#: 检测组合用 out_indices：这些内置骨干的 stage 数 > 3（如 MobileNetV3 每 block 一个
+#: stage），显式选 3 层让 FCOS 的 strides 与特征层数一一对应（BUG-023 构建期校验）。
+DET_OUT_INDICES = {
+    "convnext_backbone": [1, 2, 3],
+    "cspdarknet_backbone": [2, 3, 4],
+    "mobilenetv3_backbone": [4, 7, 13],
+}
+
+
 @pytest.mark.parametrize(
     "name", ["convnext_backbone", "cspdarknet_backbone", "mobilenetv3_backbone"]
 )
@@ -51,7 +60,11 @@ def test_builtin_backbones_cls_and_det(name):
         {
             "type": "fcos",
             "num_classes": 3,
-            "backbone": {"type": name, "features_only": True},
+            "backbone": {
+                "type": name,
+                "features_only": True,
+                "out_indices": DET_OUT_INDICES[name],
+            },
             "neck": {"type": "fpn", "out_channels": 64},
             "head": {"type": "fcos_head", "num_classes": 3, "strides": [8, 16, 32]},
         }

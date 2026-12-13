@@ -47,11 +47,17 @@ def test_swinv2_backbone_cls_and_det():
     with torch.no_grad():
         out = m(torch.randn(1, 3, 32, 32))
     assert out.shape == (1, 5)
+    # SwinV2 有 5 个 stage（含 stem）；显式选 3 层使 strides 与特征层数一致（BUG-023）
     m2 = build_model(
         {
             "type": "fcos",
             "num_classes": 3,
-            "backbone": {**kw, "type": "swinv2_backbone", "features_only": True},
+            "backbone": {
+                **kw,
+                "type": "swinv2_backbone",
+                "features_only": True,
+                "out_indices": [2, 3, 4],
+            },
             "neck": {"type": "fpn", "out_channels": 64},
             "head": {"type": "fcos_head", "num_classes": 3, "strides": [8, 16, 32]},
         }

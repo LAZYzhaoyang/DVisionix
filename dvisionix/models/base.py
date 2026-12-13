@@ -4,13 +4,16 @@
 """模型基类与任务类型契约。
 
 教学模型（SimpleCNN / SimpleSegmentationModel / GridDetectionModel）已迁移到
-``dvisionix.models.toy``，本文件只保留 ``BaseModel`` 契约。
+``dvisionix.models.toy``，本文件只保留 ``BaseModel`` 契约与组件装配共享工具
+（如多尺度头 ``in_channels_list`` 解析，`DR-MODEL-04`）。
 """
 
-from typing import ClassVar, Optional
+from typing import ClassVar, List, Optional, Sequence, Tuple
 
 import torch
 import torch.nn as nn
+
+from ..errors import ConfigError
 
 # 合法任务类型集合，用于校验 BaseModel.task_type
 TASK_TYPES = {"classification", "detection", "segmentation"}
@@ -120,4 +123,62 @@ def model_task_types(model: nn.Module) -> tuple[str, ...]:
     return ()
 
 
-__all__ = ["BaseModel", "TASK_TYPES", "model_task_types"]
+def resolve_multi_scale_in_channels(
+    in_channels: Optional[int],
+    in_channels_list: Optional[Sequence[int]],
+    *,
+    owner: str,
+) -> Tuple[int, Optional[List[int]]]:
+    """解析多尺度头的输入通道声明（`DR-MODEL-04` 装配契约）。
+
+    装配器对声明 ``input_style="multi_scale"`` 的头注入 ``in_channels_list``
+    （每层通道），本函数把它折叠成该头内部共享卷积使用的统一通道数；同时兼容
+    历史/单测里直接构造头时传入的 ``in_channels``（统一通道）。
+
+    Args:
+        in_channels: 兼容旧构造方式的统一通道数；与 ``in_channels_list`` 不能冲突。
+        in_channels_list: 装配器注入的逐层通道列表。
+        owner: 报错时使用的组件名（如 ``FCOSHead``）。
+
+    Returns:
+        ``(统一通道数, 逐层通道列表或 None)``；走兼容 ``in_channels`` 时列表为 ``None``。
+
+    Raises:
+        ConfigError: 两者都缺失、列表为空、列表非等宽、或两者取值冲突。
+    """
+    if in_channels_list is not None:
+        channels = [int(c) for c in in_channels_list]
+        if not channels:
+            raise ConfigError(
+                f"{owner}: in_channels_list 不能为空",
+                hint="多尺度头需要每一层特征通道；请检查 backbone.out_indices / "
+                "neck.num_outs 与装配器注入的 in_channels_list",
+            )
+        if in_channels is not None and any(int(in_channels) != c for c in channels):
+            raise ConfigError(
+                f"{owner}: in_channels={int(in_channels)} 与 in_channels_list={channels} 冲突",
+                hint="多尺度头由装配器自动注入 in_channels_list，不要再显式配置 "
+                "in_channels；单测直接构造时可只传 in_channels",
+            )
+        unique = sorted(set(channels))
+        if len(unique) > 1:
+            raise ConfigError(
+                f"{owner}: 各层输入通道不一致 {channels}，该头逐层共享卷积权重，无法直接消费",
+                hint="请使用 FPN/PANet 并把 out_channels 设为 int 统一各层通道"
+                "（DR-MODEL-04 / DR-MODEL-06），或改用逐层 1x1 投影的检测头",
+            )
+        return channels[0], channels
+    if in_channels is None:
+        raise ConfigError(
+            f"{owner}: 需要 in_channels 或 in_channels_list",
+            hint="多尺度头由装配器注入 in_channels_list；直接构造时传统一 in_channels",
+        )
+    return int(in_channels), None
+
+
+__all__ = [
+    "BaseModel",
+    "TASK_TYPES",
+    "model_task_types",
+    "resolve_multi_scale_in_channels",
+]

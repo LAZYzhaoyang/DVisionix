@@ -27,10 +27,10 @@ def test_input_style_attributes():
     from dvisionix.models.heads.segmentation.segformer import SegFormerHead
     from dvisionix.models.heads.segmentation.unet import UNetDecoder
 
-    for cls in (UNetDecoder, SegFormerHead, MaskFormerHead, RTDETRHead):
+    # BUG-023：FCOS 等多尺度检测头已显式声明 input_style（装配器注入 in_channels_list）
+    for cls in (UNetDecoder, SegFormerHead, MaskFormerHead, RTDETRHead, FCOSHead):
         assert cls.input_style == "multi_scale", cls.__name__
-    for cls in (FCOSHead, ClsHead):
-        assert getattr(cls, "input_style", "single_scale") == "single_scale", cls.__name__
+    assert getattr(ClsHead, "input_style", "single_scale") == "single_scale"
 
 
 def test_multiscale_injection_with_neck():

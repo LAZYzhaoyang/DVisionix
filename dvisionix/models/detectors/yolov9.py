@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Optional
 from ...errors import ConfigError
 from ...registry import BACKBONES, HEADS, MODELS, NECKS
 from ..base import BaseModel
+from .base import head_input_channels, validate_head_strides
 from .yolo import yolo_decode
 
 
@@ -66,12 +67,24 @@ class YOLOv9Detector(BaseModel):
             self.neck = None
             self.in_channels = self.backbone.out_channels[-1]
 
+        # 主头同样是多尺度头：按 input_style 声明注入 in_channels_list（`DR-MODEL-04`），
+        # 并记录特征层数用于 strides 一致性校验（`BUG-023`）。
+        self.num_feature_levels = len(head_input_channels(self.backbone, self.neck))
+        head_type = head.get("type") if isinstance(head, dict) else str(head)
+        head_cls = (
+            HEADS.get(head_type) if isinstance(head_type, str) and head_type in HEADS else None
+        )
+        is_multi = getattr(head_cls, "input_style", "single_scale") == "multi_scale"
         head_cfg = dict(head)
-        head_cfg.setdefault("in_channels", self.in_channels)
+        if is_multi:
+            head_cfg.setdefault("in_channels_list", head_input_channels(self.backbone, self.neck))
+        else:
+            head_cfg.setdefault("in_channels", self.in_channels)
         if num_classes is not None:
             head_cfg.setdefault("num_classes", num_classes)
         self.head = HEADS.build(head_cfg)
         self.strides = list(getattr(self.head, "strides", (8, 16, 32)))
+        validate_head_strides(self.strides, self.num_feature_levels, type(self).__name__)
         self.num_classes = getattr(self.head, "num_classes", num_classes)
 
         self.aux_stage_index = int(aux_stage_index)

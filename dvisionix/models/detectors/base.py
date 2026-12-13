@@ -11,9 +11,49 @@ from typing import Any, Dict, Optional
 
 import torch
 
+from ...errors import ConfigError
 from ...registry import BACKBONES, HEADS, NECKS
 from ..base import BaseModel
 from ..postprocess import batched_nms
+
+
+def head_input_channels(backbone, neck) -> list:
+    """多尺度头输入通道：有 neck 时取 neck 输出通道列表，否则取 backbone 多尺度通道。
+
+    与 :meth:`SingleStageDetector._head_input_channels` 同一语义，抽成模块级函数供
+    其它装配器（如 ``YOLOv9Detector``）复用，避免硬编码头名单（`DR-MODEL-04`/`06`）。
+    """
+    if neck is not None:
+        neck_out = getattr(neck, "out_channels", None)
+        if isinstance(neck_out, (list, tuple)):
+            return list(neck_out)
+        if neck_out is not None:
+            num_outs = getattr(neck, "num_outs", None) or len(backbone.out_channels)
+            return [int(neck_out)] * int(num_outs)
+    return list(backbone.out_channels)
+
+
+def validate_head_strides(
+    strides,
+    num_feature_levels: int,
+    owner: str,
+    *,
+    source: str = "head.strides",
+) -> None:
+    """构建期校验 ``strides`` 层数与实际特征层数一致（`BUG-023` / `DR-MODEL-04`）。
+
+    strides 多 -> decode/损失逐层索引越界崩溃；strides 少 -> 多余预测层被静默丢弃。
+    两种都属于配置错误，构建期直接抛 :class:`ConfigError`，禁止静默丢层。
+    """
+    strides = list(strides)
+    if len(strides) != int(num_feature_levels):
+        raise ConfigError(
+            f"{owner}: {source} 层数 {len(strides)} 与特征层数 {num_feature_levels} 不一致"
+            f"（strides={strides}）",
+            hint="strides 必须与 backbone.out_indices / neck.num_outs 选出的特征层一一对应："
+            "检查 backbone 输出层数、neck 配置与 head.strides / 检测器 strides，"
+            "不要多写或少写（多则索引越界、少则静默丢层）",
+        )
 
 
 class SingleStageDetector(BaseModel):
@@ -21,9 +61,12 @@ class SingleStageDetector(BaseModel):
 
     Args:
         backbone: 骨干配置（自动 features_only=True）。
-        head: 检测头配置（自动注入 in_channels）。
+        head: 检测头配置（按 head.input_style 自动注入 in_channels_list / in_channels）。
         neck: 颈部配置（可选，自动注入 in_channels）。
         out_indices: 骨干输出层级（可选）。
+
+    构建期同时记录 ``num_feature_levels`` 并校验头声明的 ``strides`` 层数
+    （``BUG-023`` / ``DR-MODEL-04``）。
     """
 
     def __init__(
@@ -71,6 +114,10 @@ class SingleStageDetector(BaseModel):
         self.head = HEADS.build(head_cfg)
         self.num_classes = getattr(self.head, "num_classes", head_cfg.get("num_classes"))
 
+        #: 多尺度特征层数（strides 一致性校验与消费方对齐用，`BUG-023`）。
+        self.num_feature_levels = len(self._head_input_channels())
+        self._validate_head_strides()
+
     def extract_features(self, x: torch.Tensor):
         """backbone -> neck 特征提取，返回多尺度特征列表。"""
         feats = self.backbone(x)
@@ -80,14 +127,18 @@ class SingleStageDetector(BaseModel):
 
     def _head_input_channels(self):
         """多尺度头输入通道：有 neck 时取 neck 输出通道列表，否则取 backbone 多尺度。"""
-        if self.neck is not None:
-            neck_out = getattr(self.neck, "out_channels", None)
-            if isinstance(neck_out, (list, tuple)):
-                return list(neck_out)
-            if neck_out is not None:
-                num_outs = getattr(self.neck, "num_outs", None) or len(self.backbone.out_channels)
-                return [neck_out] * int(num_outs)
-        return list(self.backbone.out_channels)
+        return head_input_channels(self.backbone, self.neck)
+
+    def _validate_head_strides(self) -> None:
+        """构建期校验 head 声明的 ``strides`` 与特征层数一致（`BUG-023`）。
+
+        只看头自身的 ``strides`` 元数据（FCOS / YOLO 系）；strides 属检测器配置的
+        模型（如 RetinaNet 的 anchor 生成器）在各自构造器里显式校验。
+        """
+        strides = getattr(self.head, "strides", None)
+        if strides is None:
+            return
+        validate_head_strides(strides, self.num_feature_levels, type(self).__name__)
 
     def forward(self, x: torch.Tensor, **kwargs):
         """原始预测（多尺度 dict），后处理由 decode 完成。"""

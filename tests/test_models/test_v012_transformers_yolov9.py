@@ -46,12 +46,19 @@ def test_transformer_backbones_cls_and_det(bb):
     out = m(torch.randn(1, 3, 32, 32))
     assert out.shape == (1, 5)
 
-    strides = [8] if bb["type"] == "vit_backbone" else [8, 16, 32]
+    if bb["type"] == "vit_backbone":
+        # ViT 单尺度输出：FCOS 只消费 1 层特征
+        det_backbone = {**bb, "features_only": True}
+        strides = [8]
+    else:
+        # Swin 有 5 个 stage（含 stem）；显式选 3 层使 strides 与特征层数一致（BUG-023）
+        det_backbone = {**bb, "features_only": True, "out_indices": [2, 3, 4]}
+        strides = [8, 16, 32]
     m2 = build_model(
         {
             "type": "fcos",
             "num_classes": 3,
-            "backbone": {**bb, "features_only": True},
+            "backbone": det_backbone,
             "neck": {"type": "fpn", "out_channels": 64},
             "head": {"type": "fcos_head", "num_classes": 3, "strides": strides},
         }

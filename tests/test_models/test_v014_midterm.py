@@ -63,6 +63,15 @@ def test_new_layers(name, cfg, in_shape, out_shape):
 # ---------- 新骨干 ----------
 
 
+#: 检测组合用 out_indices：EfficientNetLite 每个 block 一个 stage（17 层），显式选
+#: 4 层（stride 4/8/16/32）让 FCOS strides 与特征层数一一对应（BUG-023 构建期校验）。
+DET_OUT_INDICES = {
+    "convnextv2_backbone": None,
+    "efficientnet_lite_backbone": [2, 4, 6, 12],
+    "mit_backbone": None,
+}
+
+
 @pytest.mark.parametrize(
     "name,kw",
     [
@@ -85,11 +94,14 @@ def test_new_backbones_cls_and_det(name, kw):
     with torch.no_grad():
         out = m(torch.randn(1, 3, 32, 32))
     assert out.shape == (1, 5)
+    det_backbone = {**kw, "type": name, "features_only": True}
+    if DET_OUT_INDICES[name] is not None:
+        det_backbone["out_indices"] = DET_OUT_INDICES[name]
     m2 = build_model(
         {
             "type": "fcos",
             "num_classes": 3,
-            "backbone": {**kw, "type": name, "features_only": True},
+            "backbone": det_backbone,
             "neck": {"type": "fpn", "out_channels": 64},
             "head": {"type": "fcos_head", "num_classes": 3, "strides": [4, 8, 16, 32]},
         }

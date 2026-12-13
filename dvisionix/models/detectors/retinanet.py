@@ -21,7 +21,7 @@ import torch
 from ...registry import MODELS
 from ..layers.anchors import AnchorGenerator, delta2bbox
 from ..postprocess import batched_nms
-from .base import SingleStageDetector
+from .base import SingleStageDetector, validate_head_strides
 
 
 @MODELS.register()
@@ -44,6 +44,11 @@ class RetinaNetDetector(SingleStageDetector):
         if num_classes is not None and "num_classes" not in head_cfg:
             head_cfg["num_classes"] = num_classes
         super().__init__(backbone, head_cfg, neck, out_indices)
+        # BUG-023：strides 与特征层数必须一致（anchor 生成器只校验 strides/base_sizes 长度，
+        # 不校验特征层数；不一致时逐层 anchor 会错配或静默丢层）。
+        validate_head_strides(
+            strides, self.num_feature_levels, type(self).__name__, source="strides"
+        )
         self.anchor_gen = AnchorGenerator(strides=strides, base_sizes=base_sizes)
         if getattr(self.head, "num_anchors", None) != self.anchor_gen.num_anchors:
             raise ValueError(
