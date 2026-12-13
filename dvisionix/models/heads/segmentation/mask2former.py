@@ -24,6 +24,8 @@ class Mask2FormerHead(BaseModel):
       memory，也各自预测掩码后上采样到最细分辨率融合（`BUG-024`）。只取最细层
       会让其余层成为无梯度的死参数，DDP 默认 `find_unused_parameters=False` 时
       第二个迭代报 unused parameters 中断。
+    - mask attention 对「预测掩码全为背景」的 query 回退为无 mask 注意力，避免整行
+      `-inf` 让 softmax 产生 NaN（`BUG-026`，见 `_build_attn_mask`）。
 
     输出契约与 MaskFormerHead full 模式一致（pred_logits / pred_masks / semantic_logits），
     可复用 MaskFormerLoss（支持真实实例 GT）与 maskformer_decode / panoptic_decode。
@@ -195,12 +197,17 @@ def _build_attn_mask(mask_logits, level_hw):
     可被该 query 关注；背景位置加 ``-inf`` 屏蔽。多尺度 memory 的每个尺度都用同一条
     最细尺度掩码概率插值到该尺度分辨率后再判定前景。
 
+    **全背景回退（`BUG-026`）**：若某个 query 在某一层的预测掩码全为背景，该层没有任何
+    可见位置，整行 ``-inf`` 会让 softmax 分母为 0 → NaN。此时该 query 在**该层**回退为
+    无 mask 注意力（该层所有位置可见，掩码为 0）；掩码全部层都回退时整行掩码恒为 0，
+    与「不传 ``attn_mask``」逐元素等价。部分背景的 query 不受影响，仍只关注预测前景。
+
     Args:
         mask_logits: 上一轮 mask logits，(B, Q, H0, W0)。
         level_hw: memory 各尺度的分辨率列表（最精细在前）。
 
     Returns:
-        加性注意力掩码，(B, Q, ΣHW)，前景位置 0、背景位置 ``-inf``。
+        加性注意力掩码，(B, Q, ΣHW)，前景位置 0、背景位置 ``-inf``；全背景回退位置为 0。
     """
     probs = mask_logits.sigmoid()
     rows = []
@@ -212,13 +219,14 @@ def _build_attn_mask(mask_logits, level_hw):
         else:
             level_probs = probs
         keep = level_probs.flatten(2) > 0.5
-        rows.append(
-            torch.where(
-                keep,
-                torch.zeros_like(keep, dtype=probs.dtype),
-                torch.full_like(keep, float("-inf"), dtype=probs.dtype),
-            )
+        row = torch.where(
+            keep,
+            torch.zeros_like(keep, dtype=probs.dtype),
+            torch.full_like(keep, float("-inf"), dtype=probs.dtype),
         )
+        # 该层整行全背景 → 回退为无 mask（全 0），保证 softmax 分母非零。
+        row = row.masked_fill(~keep.any(dim=-1, keepdim=True), 0.0)
+        rows.append(row)
     return torch.cat(rows, dim=-1)
 
 
