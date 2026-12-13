@@ -102,7 +102,13 @@ _SPEC_KEYS = {
 _TASK_KEYS = {"name", "path", "classes"}
 _SPLIT_KEYS = {"mode", "ratio", "seed", "stratify", "list_file", "dir_map"}
 _PARSE_KEYS = {"recursive", "image_ext", "labelme"}
-_LABELME_KEYS = {"ignore_labels", "image_data", "shape_types"}
+_LABELME_KEYS = {
+    "ignore_labels",
+    "image_data",
+    "shape_types",
+    "pred_score_field",
+    "pred_score_min",
+}
 
 
 # ---------------------------------------------------------------------------
@@ -156,6 +162,9 @@ class ParseConfig:
         labelme_ignore_labels: labelme 中直接丢弃的标签名。
         labelme_image_data: labelme 内嵌 ``imageData`` 的处理方式（ignore / error）。
         labelme_shape_types: labelme 形状类型 -> 目标任务（detection / segmentation）。
+        labelme_pred_score_field: 形状里自动标注置信度字段名（默认 ``pred_score``）。
+        labelme_pred_score_min: 伪标签置信度阈值；``None``（默认）表示不过滤，
+            低于阈值的形状整条丢弃（矩形/多边形一致处理，见 ``BUG-012``）。
     """
 
     recursive: bool = True
@@ -165,6 +174,8 @@ class ParseConfig:
     labelme_shape_types: dict[str, str] = field(
         default_factory=lambda: dict(DEFAULT_LABELME_SHAPE_TYPES)
     )
+    labelme_pred_score_field: str = "pred_score"
+    labelme_pred_score_min: float | None = None
 
 
 @dataclass
@@ -492,6 +503,28 @@ class DVXDatasetSpec:
                     f"parse.labelme.shape_types[{shape!r}] 的目标任务非法: {target!r}",
                     hint=f"可选值: {list(LABELME_SHAPE_TARGETS)}",
                 )
+        if (
+            not isinstance(parse.labelme_pred_score_field, str)
+            or not parse.labelme_pred_score_field.strip()
+        ):
+            raise DatasetSpecError(
+                "parse.labelme.pred_score_field 必须是非空字符串"
+                f"（当前为 {parse.labelme_pred_score_field!r}）",
+                hint="默认是 pred_score；自动标注工具写别的字段名时才需要改",
+            )
+        pred_score_min = parse.labelme_pred_score_min
+        if pred_score_min is not None:
+            if isinstance(pred_score_min, bool) or not isinstance(pred_score_min, (int, float)):
+                raise DatasetSpecError(
+                    "parse.labelme.pred_score_min 必须是数字或 null"
+                    f"（当前为 {pred_score_min!r}）",
+                    hint="例如 0.5；写 null（或不写）表示不过滤",
+                )
+            if not 0.0 <= float(pred_score_min) <= 1.0:
+                raise DatasetSpecError(
+                    f"parse.labelme.pred_score_min 必须在 [0, 1] 内（当前为 {pred_score_min!r}）",
+                    hint="pred_score 是 [0, 1] 的置信度；越界阈值会丢弃全部或不过滤任何伪标签",
+                )
 
     def _validate_splits(self) -> None:
         """校验切分配置（mode / ratio / stratify / list_file / dir_map）。"""
@@ -732,6 +765,8 @@ def _parse_parse_config(raw: Any) -> ParseConfig:
     ignore_labels: Any = defaults.labelme_ignore_labels
     image_data: Any = defaults.labelme_image_data
     shape_types: Any = dict(defaults.labelme_shape_types)
+    pred_score_field: Any = defaults.labelme_pred_score_field
+    pred_score_min: Any = defaults.labelme_pred_score_min
     if labelme_raw is not None:
         if not isinstance(labelme_raw, Mapping):
             raise DatasetSpecError(
@@ -746,6 +781,10 @@ def _parse_parse_config(raw: Any) -> ParseConfig:
             )
         if "image_data" in labelme:
             image_data = labelme["image_data"]
+        if "pred_score_field" in labelme:
+            pred_score_field = labelme["pred_score_field"]
+        if "pred_score_min" in labelme:
+            pred_score_min = labelme["pred_score_min"]
         if "shape_types" in labelme:
             shape_types_raw = labelme["shape_types"]
             if not isinstance(shape_types_raw, Mapping):
@@ -761,6 +800,8 @@ def _parse_parse_config(raw: Any) -> ParseConfig:
         labelme_ignore_labels=ignore_labels,
         labelme_image_data=image_data,
         labelme_shape_types=shape_types,
+        labelme_pred_score_field=pred_score_field,
+        labelme_pred_score_min=pred_score_min,
     )
 
 

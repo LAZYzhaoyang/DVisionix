@@ -22,6 +22,11 @@
   JSON 缺这两个字段时用 ``cv2`` 读取图片实际尺寸兜底并告警（不静默推断）；
 - ``imageData`` 非空时按 ``spec.parse.labelme.image_data`` 处理：
   ``ignore`` 容忍并在 ``meta["image_data_present"]`` 记账，``error`` 直接报错；
+- 自动标注伪标签：形状可带置信度字段（``spec.parse.labelme.pred_score_field``，
+  默认 ``pred_score``）；配置 ``spec.parse.labelme.pred_score_min`` 后，低于阈值的
+  形状整条丢弃（矩形与多边形一致处理）。不带该字段的形状视为人工标注、始终保留；
+  ``meta["pseudo_total"]`` / ``meta["pseudo_dropped"]`` 分别记录带分数的形状数与
+  被丢弃数（默认不配置阈值时全部保留，计数只用于审计，见 ``BUG-012``）；
 - 缺失同名 ``.json`` 的图片**跳过**（不报错），扫描结束后汇总为**一次**
   ``UserWarning``，消息含跳过数量与最多 10 个示例相对路径；``"shapes": []`` 的 JSON
   仍作为**负样本**保留；
@@ -49,6 +54,7 @@ segmentation 只要 ``polygon``（具体由 ``spec.parse.labelme.shape_types`` �
 from __future__ import annotations
 
 import json
+import math
 import os
 import warnings
 from collections.abc import Mapping, Sequence
@@ -88,6 +94,8 @@ class _ParsedLabelme:
         skipped_shapes: 因形状类型不匹配或退化而跳过的形状数。
         image_size: ``(H, W)``，来自 ``imageHeight`` / ``imageWidth``；缺失为 None。
         image_data_present: ``imageData`` 是否非空（内嵌了图像数据）。
+        pseudo_total: 带自动标注置信度字段的形状数（不区分最终是否保留）。
+        pseudo_dropped: 因低于 ``pred_score_min`` 阈值被整条丢弃的形状数。
     """
 
     polygons: list[np.ndarray] = field(default_factory=list)
@@ -97,6 +105,8 @@ class _ParsedLabelme:
     skipped_shapes: int = 0
     image_size: tuple[int, int] | None = None
     image_data_present: bool = False
+    pseudo_total: int = 0
+    pseudo_dropped: int = 0
 
 
 # ---------------------------------------------------------------------------
@@ -109,6 +119,8 @@ def parse_labelme_file(
     class_table: ClassTable,
     ignore_labels: Sequence[str],
     allowed_shape_types: Sequence[str],
+    pred_score_field: str = "pred_score",
+    pred_score_min: float | None = None,
 ) -> tuple[list[np.ndarray], list[int], list[int], int]:
     """解析单个 labelme JSON（契约 P1-6 的签名）。
 
@@ -118,6 +130,10 @@ def parse_labelme_file(
         ignore_labels: 直接丢弃的 label（例如 ``__ignore__`` / ``__background__``）。
         allowed_shape_types: 参与解析的形状类型；其余类型计入跳过数。
             detection 传 ``("rectangle",)``，segmentation 传 ``("polygon",)``。
+        pred_score_field: 自动标注置信度字段名（默认 ``pred_score``）。
+        pred_score_min: 伪标签置信度阈值；``None``（默认）表示不过滤，低于阈值的
+            形状整条丢弃（``BUG-012``）。注意本函数只返回计数、不返回伪标签统计，
+            需要审计数字请用 :func:`scan_labelme` 的 ``SampleRef.meta``。
 
     Returns:
         四元组 ``(多边形列表, 多边形类别 id 列表, 矩形框类别 id 列表, 跳过的形状数)``：
@@ -126,12 +142,21 @@ def parse_labelme_file(
         - 多边形类别 id 列表：与多边形列表等长；
         - 矩形框类别 id 列表：与矩形框等长（**只有 id**；框坐标请用
           :func:`scan_labelme` 得到的 ``SampleRef.boxes``，详见 ``dvisionix.data.spec.scan``）；
-        - 跳过的形状数：形状类型不匹配或退化（如顶点不足）的形状数。
+        - 跳过的形状数：形状类型不匹配或退化（如顶点不足）的形状数；低于
+          ``pred_score_min`` 被丢弃的伪标签**不计入**跳过数（单独记账）。
 
     Raises:
-        AnnotationError: 文件缺失/无法读取/JSON 语法错误/结构非法，或 label 未登记。
+        AnnotationError: 文件缺失/无法读取/JSON 语法错误/结构非法，或 label 未登记，
+            或置信度字段值不是 ``[0, 1]`` 内的有限数值。
     """
-    parsed = _read_labelme(json_path, class_table, ignore_labels, allowed_shape_types)
+    parsed = _read_labelme(
+        json_path,
+        class_table,
+        ignore_labels,
+        allowed_shape_types,
+        pred_score_field=pred_score_field,
+        pred_score_min=pred_score_min,
+    )
     return parsed.polygons, parsed.polygon_labels, parsed.box_labels, parsed.skipped_shapes
 
 
@@ -153,7 +178,9 @@ def scan_labelme(root: str, spec: DVXDatasetSpec, class_table: ClassTable) -> li
     Returns:
         样本列表（``rel_path`` 相对 ``spec.root``，posix 风格），按 ``rel_path`` 升序。
         每个样本的 ``meta`` 含 ``skipped_shapes``（跳过形状数）、``shape_count``
-        （实际使用的形状数）与 ``image_data_present``（是否内嵌图像数据）。
+        （实际使用的形状数）、``image_data_present``（是否内嵌图像数据）以及
+        ``pseudo_total`` / ``pseudo_dropped``（带自动标注置信度的形状数 / 因低于
+        阈值被丢弃的形状数，见 ``BUG-012``）。
         全部图片都缺 JSON 时返回空列表（同样告警），由 ``build_splits`` 报空数据集。
 
     Raises:
@@ -170,11 +197,15 @@ def scan_labelme(root: str, spec: DVXDatasetSpec, class_table: ClassTable) -> li
     allowed_shape_types = _allowed_shape_types(spec)
     ignore_labels = tuple(spec.parse.labelme_ignore_labels)
     image_data_mode = spec.parse.labelme_image_data
+    pred_score_field = spec.parse.labelme_pred_score_field
+    pred_score_min = spec.parse.labelme_pred_score_min
     extensions = {extension.lower() for extension in spec.parse.image_ext}
 
     refs: list[SampleRef] = []
     skipped_missing_json: list[str] = []
     image_data_count = 0
+    pseudo_total_count = 0
+    pseudo_dropped_count = 0
     # labelme 没有"类别目录"这一层：recursive=False 表示只看根目录下的图片，不进入任何子目录
     scan_dirs = iter_dirs(root_path, True) if spec.parse.recursive else [root_path]
     for dirpath in scan_dirs:
@@ -187,7 +218,16 @@ def scan_labelme(root: str, spec: DVXDatasetSpec, class_table: ClassTable) -> li
                 # 缺失标注不是数据错误：跳过该图片，扫描结束后统一告警（见模块 docstring）
                 skipped_missing_json.append(rel_path_posix(image_path, spec.root))
                 continue
-            parsed = _read_labelme(json_path, class_table, ignore_labels, allowed_shape_types)
+            parsed = _read_labelme(
+                json_path,
+                class_table,
+                ignore_labels,
+                allowed_shape_types,
+                pred_score_field=pred_score_field,
+                pred_score_min=pred_score_min,
+            )
+            pseudo_total_count += parsed.pseudo_total
+            pseudo_dropped_count += parsed.pseudo_dropped
             if parsed.image_data_present:
                 if image_data_mode == "error":
                     raise AnnotationError(
@@ -225,6 +265,8 @@ def scan_labelme(root: str, spec: DVXDatasetSpec, class_table: ClassTable) -> li
                         "skipped_shapes": parsed.skipped_shapes,
                         "shape_count": shape_count,
                         "image_data_present": parsed.image_data_present,
+                        "pseudo_total": parsed.pseudo_total,
+                        "pseudo_dropped": parsed.pseudo_dropped,
                     },
                 )
             )
@@ -239,6 +281,14 @@ def scan_labelme(root: str, spec: DVXDatasetSpec, class_table: ClassTable) -> li
         warnings.warn(
             f"{image_data_count} 个 labelme JSON 内嵌了 imageData，"
             "已按 parse.labelme.image_data=ignore 忽略（计数见各样本 meta）",
+            UserWarning,
+            stacklevel=2,
+        )
+    if pseudo_dropped_count:
+        warnings.warn(
+            f"{pseudo_total_count} 个标注形状带自动标注置信度（{pred_score_field}），"
+            f"其中 {pseudo_dropped_count} 个低于阈值 {pred_score_min} 已作为伪标签丢弃"
+            "（计数见各样本 meta.pseudo_dropped；阈值来自 parse.labelme.pred_score_min）",
             UserWarning,
             stacklevel=2,
         )
@@ -263,8 +313,16 @@ def _read_labelme(
     class_table: ClassTable,
     ignore_labels: Sequence[str],
     allowed_shape_types: Sequence[str],
+    *,
+    pred_score_field: str = "pred_score",
+    pred_score_min: float | None = None,
 ) -> _ParsedLabelme:
-    """读取并解析一个 labelme JSON，返回本模块私有的中间结构。"""
+    """读取并解析一个 labelme JSON，返回本模块私有的中间结构。
+
+    伪标签过滤顺序（``BUG-012``）：``ignore_labels`` 与形状类型检查之后、未知 label
+    与 points 校验之前——低于阈值的自动标注形状整条丢弃，不参与后续任何校验/统计
+    （矩形与多边形一致）。不带置信度字段的形状视为人工标注，始终保留。
+    """
     data = _load_json(json_path)
     shapes = data.get("shapes", [])
     if shapes is None:
@@ -308,6 +366,13 @@ def _read_labelme(
         if shape_type not in allowed:
             parsed.skipped_shapes += 1
             continue
+        if pred_score_field in shape:
+            score = _read_pred_score(shape[pred_score_field], pred_score_field, position, json_path)
+            if score is not None:
+                parsed.pseudo_total += 1
+                if pred_score_min is not None and score < pred_score_min:
+                    parsed.pseudo_dropped += 1
+                    continue
         if not class_table.has(label):
             unknown.add(label)
             continue
@@ -342,6 +407,40 @@ def _read_labelme(
             "（顺序即 label id）",
         )
     return parsed
+
+
+def _read_pred_score(value: Any, field: str, position: int, json_path: str) -> float | None:
+    """读取并校验单个形状的自动标注置信度（``BUG-012``）。
+
+    规则：
+
+    - 字段值为 ``null`` 视为"没有置信度"（人工标注），返回 ``None``；
+    - 其余必须是 ``[0, 1]`` 内的有限数值（``bool`` 不算数字），否则报错；
+    - 不在 ``[0, 1]`` 内说明字段语义与 `parse.labelme.pred_score_min` 的 [0, 1]
+      阈值不一致，必须显式报错而不是按错误量纲比较。
+    """
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise AnnotationError(
+            f"labelme JSON 的 shapes[{position}] 的 {field} 必须是数值或 null: {json_path}"
+            f"（当前为 {value!r}）",
+            hint=f"自动标注置信度应为 [0, 1] 的数值；人工标注请省略 {field} 字段",
+        )
+    score = float(value)
+    if not math.isfinite(score):
+        raise AnnotationError(
+            f"labelme JSON 的 shapes[{position}] 的 {field} 必须是有限数值: {json_path}"
+            f"（当前为 {value!r}）",
+            hint=f"请检查自动标注导出；NaN/inf 无法用于阈值过滤（字段名 {field}）",
+        )
+    if not 0.0 <= score <= 1.0:
+        raise AnnotationError(
+            f"labelme JSON 的 shapes[{position}] 的 {field} 必须在 [0, 1] 内: {json_path}"
+            f"（当前为 {value!r}）",
+            hint="pred_score 是概率置信度；若数据用 0~100 量纲，请先在数据准备阶段归一化",
+        )
+    return score
 
 
 def _load_json(json_path: str) -> dict[str, Any]:

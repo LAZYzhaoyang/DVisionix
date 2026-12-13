@@ -14,6 +14,9 @@
   - classification：目录型数据无独立标注，只报告跳过形状为 0。
 - ``--split-preview``：按 ``spec.splits`` 调用 ``build_splits``，打印每个 split 的样本数、
   每类分布与 warning。
+- 伪标签审计（``BUG-012``）：labelme 数据输出「带自动标注置信度的样本/形状比例」；
+  ``--pred-score-min FLOAT`` 临时覆盖 ``parse.labelme.pred_score_min`` 做阈值审计
+  （不改 spec 文件），并报告阈值过滤后的保留比例。
 - ``--json``：把同一份结果输出为 JSON（stdout 只有 JSON）。
 
 严重问题（spec/标注扫描失败、未知类别、类别表为空、切分为空 train 等）会以退出码 1 结束；
@@ -24,6 +27,7 @@
     python tools/check_dataset.py --spec project/data/det/dvx_dataset.yaml
     python tools/check_dataset.py --spec project/data/cls/dvx_dataset.yaml --split-preview
     python tools/check_dataset.py --spec project/data/seg/dvx_dataset.yaml --json
+    python tools/check_dataset.py --spec project/data/det/dvx_dataset.yaml --pred-score-min 0.5
 """
 
 from __future__ import annotations
@@ -54,6 +58,17 @@ from dvisionix.errors import (  # noqa: E402
 ROUND_DIGITS = 6
 
 
+def _score_threshold(raw: str) -> float:
+    """argparse 类型：伪标签置信度阈值，必须是 [0, 1] 内的数字。"""
+    try:
+        value = float(raw)
+    except ValueError as exc:  # pragma: no cover - argparse 会先拦截明显非法输入
+        raise argparse.ArgumentTypeError(f"阈值必须是数字（收到 {raw!r}）") from exc
+    if not 0.0 <= value <= 1.0:
+        raise argparse.ArgumentTypeError(f"阈值必须在 [0, 1] 内（收到 {raw!r}）")
+    return value
+
+
 # ---------------------------------------------------------------------------
 # 入口
 # ---------------------------------------------------------------------------
@@ -72,6 +87,13 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="按 spec.splits 构建切分并打印每个 split 的样本数与每类分布",
     )
+    parser.add_argument(
+        "--pred-score-min",
+        type=_score_threshold,
+        default=None,
+        metavar="FLOAT",
+        help="临时覆盖 parse.labelme.pred_score_min 做伪标签阈值审计（不改 spec 文件）",
+    )
     return parser
 
 
@@ -83,6 +105,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         spec = load_spec(args.spec)
     except DatasetSpecError as exc:
         return _report_fatal(args, os.path.abspath(args.spec), exc)
+    if args.pred_score_min is not None:
+        # 只影响本次审计的扫描行为，不写回 spec 文件（DR-DATA-03 只读）
+        spec.parse.labelme_pred_score_min = float(args.pred_score_min)
 
     try:
         refs = scan_samples(spec)
@@ -146,6 +171,9 @@ def _build_report(spec: DVXDatasetSpec, refs: list[SampleRef], split_preview: bo
 
     quality = _quality_report(spec, refs)
     warnings.extend(quality.pop("_warnings", []))
+    if quality.get("applicable"):
+        # 伪标签审计只对 labelme 布局（检测/分割）有意义（BUG-012）
+        quality["pseudo_labels"] = _pseudo_label_report(spec, refs)
 
     split_report = None
     if split_preview:
@@ -274,6 +302,53 @@ def _quality_report(spec: DVXDatasetSpec, refs: list[SampleRef]) -> dict:
         "skipped_shapes": 0,
         "samples_with_skipped_shapes": 0,
         "_warnings": [],
+    }
+
+
+def _pseudo_label_report(spec: DVXDatasetSpec, refs: list[SampleRef]) -> dict:
+    """统计自动标注伪标签比例与阈值过滤效果（``BUG-012``，只读审计）。
+
+    口径：
+
+    - ``samples_with_score``：至少有一个形状带置信度字段的样本数；比例用
+      「本 split 的全部样本」作分母（扫描后仍是全部样本，过滤只丢形状/整图变负样本）；
+    - ``shapes_with_score``：带置信度字段的形状数（扫描前的伪标签总数，来自
+      ``meta.pseudo_total``）；
+    - ``shapes_dropped``：因低于 ``pred_score_min`` 被整条丢弃的形状数
+      （``meta.pseudo_dropped``）；未配置阈值时恒为 0；
+    - ``kept_ratio``：阈值过滤后保留的带分数形状占比，无伪标签时为 1.0。
+    """
+    field = spec.parse.labelme_pred_score_field
+    threshold = spec.parse.labelme_pred_score_min
+    samples_with_score = 0
+    samples_with_dropped = 0
+    shapes_with_score = 0
+    shapes_dropped = 0
+    for ref in refs:
+        total = int(ref.meta.get("pseudo_total", 0) or 0)
+        dropped = int(ref.meta.get("pseudo_dropped", 0) or 0)
+        if total:
+            samples_with_score += 1
+        if dropped:
+            samples_with_dropped += 1
+        shapes_with_score += total
+        shapes_dropped += dropped
+    total_samples = len(refs)
+    shapes_kept = shapes_with_score - shapes_dropped
+    return {
+        "applicable": True,
+        "field": field,
+        "threshold": threshold,
+        "samples_total": total_samples,
+        "samples_with_score": samples_with_score,
+        "samples_with_score_ratio": _round(
+            samples_with_score / total_samples if total_samples else 0.0
+        ),
+        "samples_partially_dropped": samples_with_dropped,
+        "shapes_with_score": shapes_with_score,
+        "shapes_dropped": shapes_dropped,
+        "shapes_kept": shapes_kept,
+        "kept_ratio": _round(shapes_kept / shapes_with_score if shapes_with_score else 1.0),
     }
 
 
@@ -548,6 +623,26 @@ def _print_quality(quality: dict, data_type: str) -> None:
         f"  跳过的形状: {quality['skipped_shapes']}"
         f"（涉及 {quality['samples_with_skipped_shapes']} 个样本）"
     )
+    pseudo = quality.get("pseudo_labels")
+    if isinstance(pseudo, Mapping):
+        field = pseudo["field"]
+        threshold = pseudo["threshold"]
+        print("  伪标签（自动标注置信度）:")
+        threshold_text = "未启用（全部保留）" if threshold is None else f">= {threshold}"
+        print(f"    字段: {field}    阈值: {threshold_text}")
+        print(
+            f"    带 {field} 的样本: {pseudo['samples_with_score']}/{pseudo['samples_total']}"
+            f"（{pseudo['samples_with_score_ratio']:.1%}）"
+        )
+        line = (
+            f"    带 {field} 的形状: {pseudo['shapes_with_score']}"
+            f"，阈值过滤后保留 {pseudo['shapes_kept']}"
+            f"（{pseudo['kept_ratio']:.1%}）"
+        )
+        line += f"，丢弃 {pseudo['shapes_dropped']}"
+        if pseudo["samples_partially_dropped"]:
+            line += f"（涉及 {pseudo['samples_partially_dropped']} 个样本）"
+        print(line)
 
 
 def _print_split_preview(split: dict) -> None:
