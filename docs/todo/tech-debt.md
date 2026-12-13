@@ -74,9 +74,18 @@
 | TD-032 | 依赖声明缺口：`onnxscript` 未进 `export`/`full` extras；`requirements.txt` 是指向 `.[full,dev]` 的指针 | `pyproject.toml:66-90`；`requirements.txt:13`；`dvisionix/export/onnx_exporter.py:264-270` | dynamo 导出按默认安装不可用；`pip install -r` 会装全套重依赖而非最小运行集 | 中 |
 | TD-033 | 依赖安全审计仅信息性（`continue-on-error`），无基线/triage 流程 | `.github/workflows/ci.yml:1-14`（门禁分级注释）、audit job | CVE 不阻断发布，也无人负责定期 triage | 低 |
 
-## 7. 清理批次建议（维护者速查）
+## 7. P0 修复批次遗留与验证缺口（TD-034…TD-036）
+
+| ID | 项 | 证据（file:line） | 影响 / 说明 | 建议优先级 |
+|---|---|---|---|---|
+| TD-034 | DDP 下 `train_*` epoch 标量仍为各 rank 本地分片（`DR-TRAIN-13` 部分修复） | `dvisionix/training/trainer.py:798-845`（`_run_epoch` 训练循环本地累计）、`:961-983`（`_accumulate_step_logs`）、`:858-894`（仅验证路径走 `_gather_scalar_stats` 全局聚合） | 验证标量已按样本加权全局化（BUG-002），但 `history.csv` 的 `train_loss` 等 `train_*` 仍由各 rank 本地分片写入 → 多卡 `train_loss` 曲线口径未统一、与 `val_*` 不对称（单卡不受影响）；修 BUG-002 时未一并处理 | 中 |
+| TD-035 | DINO / RT-DETR-full 框细化在概率空间累加（P1 缺陷，与本批 BUG-005 不是同一根因） | `dvisionix/models/heads/detection/dino.py:206-214`（`box_acc = box_acc + delta` 后统一 `sigmoid()`，`init_boxes` 已来自 sigmoid）、`dvisionix/models/heads/detection/rtdetr_full.py:117,135`（`sel_boxes` 已 sigmoid，再 `(init_boxes + delta).sigmoid()`） | 逐层框细化增量应作用于线性/logit 空间；当前在概率空间累加 → 步长随框尺度漂移、定位精度受损。P0 批次只修了 DN 目标与注意力（BUG-005），本项未修 | 中 |
+| TD-036 | 公开数据集预设只用 monkeypatch/临时目录单测，真实下载链路未联网 E2E | `tests/test_data/test_preset_splits.py:133-147`（`monkeypatch` 伪造 `_build_samples`）、`:72-130`（`tmp_path` 目录布局）；`tests/test_data/test_preset_collate.py:89-107,137-149`（伪造 COCO/Cityscapes 样本）；对照 `tests/test_data/test_acceptance_real_data.py:124-140`（无 `project/data` 即 `skipif`） | BUG-007、BUG-008 的修复在「构造参数/目录布局」层有回归证据，但 COCO/VOC/Cityscapes/ADE20K 的真实下载→解析→collate→训练链路未验证 → 预设「真实可用」仍缺端到端证据；建议 v2.1 前补最小 E2E（或文档明确标注「未联网验证」） | 中 |
+
+## 8. 清理批次建议（维护者速查）
 
 1. **v2.0.2 前**：TD-001、TD-002、TD-006、TD-008、TD-010（接线/死代码，零行为风险）、TD-023、TD-028（CI 门禁，与 BUG 回归测试一起落地）。
 2. **v2.1 数据/指标批次**：TD-007、TD-014、TD-018、TD-019、TD-022（与 BUG-006、BUG-015、BUG-023、BUG-039 同批）、TD-026、TD-027（补对拍）。
 3. **v2.2 部署批次**：TD-020、TD-021（性能）、TD-032（依赖声明）。
 4. **v3 模型库瘦身**：TD-005、TD-011、TD-012、TD-013、TD-016、TD-017 决策「补齐语义或移出核心集」，见 `roadmap.md` 的 RM-v3-03。
+5. **P0 修复批次遗留**：TD-034（`train_*` 标量口径）随 v2.0.2 DDP 收口；TD-035（框细化概率空间）随 v2.1 检测正确性；TD-036（公开数据集真实链路 E2E）v2.1 前补最小 E2E 或文档标注。

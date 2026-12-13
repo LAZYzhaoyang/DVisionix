@@ -18,7 +18,7 @@
 
 | 里程碑 | ID 前缀 | 周期 | 优先级 | 主题 | 状态 |
 |---|---|---|---|---|---|
-| v2.0.2 正确性收口 | `RM-v2.0.2-xx` | 2–3 周 | P0 | P0 全修 + 高优 P1；**不加新功能** | planned |
+| v2.0.2 正确性收口 | `RM-v2.0.2-xx` | 2–3 周 | P0 | P0 全修 + 高优 P1；**不加新功能** | in_progress（P0 子集完成，P1 子集待做） |
 | v2.1 真实数据可信度 | `RM-v2.1-xx` | 6–8 周 | P1 | 泄漏/伪标签/指标口径/模型正确性/评估方法学 | planned |
 | v2.2 部署闭环 | `RM-v2.2-xx` | 6–8 周 | P1 | ORT 运行时、导出契约、批处理与基准 | planned |
 | v3 领域能力与工程门禁 | `RM-v3-xx` | 按需 | P2 | 领域联合任务、主动学习、模型库瘦身、CI/发布门禁 | planned |
@@ -29,12 +29,14 @@
 
 | ID | 目标 | 范围 | 验收标准 | 依赖 BUG | 优先级 | 预估 |
 |---|---|---|---|---|---|---|
-| RM-v2.0.2-01 | DDP 正确性收口：验证/早停/调度器/EMA 在真实多 rank 下可信 | DDP 下 decode unwrap、验证标量 all-reduce、scheduler rank 语义、EMA 设备、resume 产物与早停恢复 | CPU gloo 2 进程新用例覆盖 fit 全流程；2 卡真机回归；各 rank 指标/LR/权重一致 | BUG-001、BUG-002、BUG-003、BUG-004、BUG-028、BUG-029 | P0 | 5–7 人日 |
-| RM-v2.0.2-02 | 检测模型正确性：DINO 去噪、FCOS 分配、YOLOv9 PGI | DN 目标/隔离、FCOS scale 语义、PGI 辅助头 stride | 受控输入单测 + 官方配置 E2E；正样本数/目标值断言 | BUG-005、BUG-006、BUG-011 | P0 | 5–7 人日 |
-| RM-v2.0.2-03 | 公开数据集预设可用（train/val、collate、分割背景类） | 预设 split 语义、`collate_fn` 遮蔽、`init_dataset` 分割草稿 | 预设 train/val 不同源；检测/分割预设首 batch 可 collate；seg 草稿含 `__background__` | BUG-007、BUG-008、BUG-009 | P0 | 3–4 人日 |
-| RM-v2.0.2-04 | 训练入口与导出正确性 | DDP 导出竞争写、YAML list 配置、dynamo eval 模式 | DDP 仅 rank0 导出；list 配置 E2E 通过；dynamo ONNX 与 eval 一致 | BUG-010、BUG-030、BUG-042 | P0 | 3–4 人日 |
+| RM-v2.0.2-01 | **进行中（P0 子集完成，P1 子集待做）** — DDP 正确性收口：验证/早停/调度器/EMA 在真实多 rank 下可信 | DDP 下 decode unwrap、验证标量 all-reduce、scheduler rank 语义、EMA 设备、resume 产物与早停恢复 | CPU gloo 2 进程新用例覆盖 fit 全流程；2 卡真机回归；各 rank 指标/LR/权重一致 | BUG-001、BUG-002、BUG-003、BUG-004、BUG-028、BUG-029 | P0 | 5–7 人日 |
+| RM-v2.0.2-02 | **进行中（P0 子集完成，P1 子集待做）** — 检测模型正确性：DINO 去噪、FCOS 分配、YOLOv9 PGI | DN 目标/隔离、FCOS scale 语义、PGI 辅助头 stride | 受控输入单测 + 官方配置 E2E；正样本数/目标值断言 | BUG-005、BUG-006、BUG-011 | P0 | 5–7 人日 |
+| RM-v2.0.2-03 | **进行中（P0 子集完成：BUG-007、BUG-008、BUG-009；无 P1 子项，待发布门禁验收）** — 公开数据集预设可用（train/val、collate、分割背景类） | 预设 split 语义、`collate_fn` 遮蔽、`init_dataset` 分割草稿 | 预设 train/val 不同源；检测/分割预设首 batch 可 collate；seg 草稿含 `__background__` | BUG-007、BUG-008、BUG-009 | P0 | 3–4 人日 |
+| RM-v2.0.2-04 | **进行中（P0 子集完成，P1 子集待做）** — 训练入口与导出正确性 | DDP 导出竞争写、YAML list 配置、dynamo eval 模式 | DDP 仅 rank0 导出；list 配置 E2E 通过；dynamo ONNX 与 eval 一致 | BUG-010、BUG-030、BUG-042 | P0 | 3–4 人日 |
 | RM-v2.0.2-05 | 指标与 monitor 正确性 | LinearEvalTask 默认指标、分类指标类空间增长 | `best.pt`/`best_metrics.csv` 产出；多 batch 指标维度正确 | BUG-036、BUG-037 | P1 | 2–3 人日 |
-| RM-v2.0.2-06 | 回归与一致性门禁 | 每条修复的回归测试、CPU DDP fit 用例、文档-代码一致检查 | 17 条 BUG 全部有测试名与断言；CI 新增 DDP fit 用例；相关文档段落与实现一致 | BUG-001、BUG-002、BUG-003、BUG-004、BUG-005、BUG-006、BUG-007、BUG-008、BUG-009、BUG-010、BUG-011、BUG-028、BUG-029、BUG-030、BUG-036、BUG-037、BUG-042 | P0 | 3–4 人日 |
+| RM-v2.0.2-06 | 回归与一致性门禁 | 每条修复的回归测试、CPU DDP fit 用例、文档-代码一致检查 | 17 条 BUG 全部有测试名与断言；CI 新增 DDP fit 用例；相关文档段落与实现一致；**进度：10 条 P0 回归测试已落地（`bugs.md` fixed 记录含测试名与断言），CI DDP fit 用例待补（TD-023）** | BUG-001、BUG-002、BUG-003、BUG-004、BUG-005、BUG-006、BUG-007、BUG-008、BUG-009、BUG-010、BUG-011、BUG-028、BUG-029、BUG-030、BUG-036、BUG-037、BUG-042 | P0 | 3–4 人日 |
+
+> **v2.0.2 进度（2026-12-13 P0 修复批次）**：P0 子集 BUG-001…BUG-010 已全部 `fixed`（提交与测试名见 [bugs.md](bugs.md)）；`RM-v2.0.2-01`/`02`/`04` 仍含 P1 子项（BUG-028、BUG-029、BUG-011、BUG-030、BUG-042），`RM-v2.0.2-05` 的 P1 子项（BUG-036、BUG-037）尚未开始；`RM-v2.0.2-03` 的 P0 子集即其全部范围。测试基线数字见 [status.md](status.md)。
 
 **发布门禁**：RM-v2.0.2-01 至 RM-v2.0.2-06 全部 done + `pytest tests -q` 通过 + 无新增 P0/P1 bug + `status.md`/`CHANGELOG` 更新。
 
@@ -90,7 +92,7 @@
 | 原条目 | 原内容/优先级 | 修订 | 修订理由 / 去向 |
 |---|---|---|---|
 | B. 检索训练（原优先级最高） | `EmbeddingModel` + SupCon + PK 采样 + Recall@K/mAP@K | **降级为条件项**：仅在真实需求出现时立项（`RM-v3-06`） | 无真实检索需求；且缺 embedding 评估方法学，先做 v2.1 的真实数据评估体系（E）更划算 |
-| C. 公开数据集 adapter | COCO/VOC/Cityscapes/ADE20K → DVX converter | **降级**：v2.1 先最小修复现有预设（BUG-007、BUG-008、BUG-048），v3 再决定 converter 或移除（`RM-v3-04`） | 现有预设实现有缺陷（train/val 同源、collate 失效、类别 id 未映射），与真实工业数据关系弱，先修可用性再谈 adapter |
+| C. 公开数据集 adapter | COCO/VOC/Cityscapes/ADE20K → DVX converter | **降级**：v2.1 先最小修复现有预设（BUG-007、BUG-008、BUG-048），v3 再决定 converter 或移除（`RM-v3-04`） | P2 审计时预设实现有缺陷（train/val 同源、collate 失效、类别 id 未映射）；train/val 与 collate 已在 P0 批次 `fixed`（BUG-007、BUG-008），类别 id 重映射（BUG-048）待 v2.1；与真实工业数据关系弱，先修可用性再谈 adapter |
 | D. ONNX/TensorRT 运行时推理 | 列为第 3 项 | **提前到 v2.2 首位**（`RM-v2.2-01`、`RM-v2.2-02`） | 导出已交付（P5）但运行时未闭环，部署价值受阻；先于检索/数据集 adapter |
 | P1 torchmetrics 迁移 | 新增 backend 分支、与内置对拍 | **并入 v2.1 指标正确性**（`RM-v2.1-06`） | 与 mAP/MaskAP 参考对拍（TD-027）同批做，避免两次改指标口径 |
 | P2 模型库继续扩充 | 更多骨干/检测/分割组件 | **降级**：v3 先瘦身与标注验证等级（`RM-v3-03`），再按真实需求扩充 | 现有组件存在简化实现（TD-011、TD-012、TD-013、TD-014、TD-015、TD-016、TD-017），继续扩充会放大「未验证实现」债 |
