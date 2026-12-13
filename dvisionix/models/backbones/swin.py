@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # 作者: Zhaoyang Li
-# 用途: Swin Transformer 骨干（window attention + shifted window + patc...
+# 用途: Swin Transformer 骨干（window attention + shifted window + patch merging，compact）。
 """Swin Transformer 骨干（window attention + shifted window + patch merging，compact）。"""
 
 from typing import List, Optional, Sequence
@@ -11,7 +11,11 @@ import torch.nn.functional as F
 
 from ...registry import BACKBONES
 from ..layers import DropPath, LayerNorm2d, PatchMerging, WindowAttention
-from ..layers.window_attention import window_partition, window_reverse
+from ..layers.window_attention import (
+    build_shift_window_mask,
+    window_partition,
+    window_reverse,
+)
 from .feature import FeatureBackboneBase
 
 
@@ -21,7 +25,10 @@ class SwinBackbone(FeatureBackboneBase):
     """Swin-lite 骨干：patch embed（4x4 stride4）+ 4 个 stage（PatchMerging + N 个 SwinBlock）。
 
     features_only=True 输出 stride 4/8/16/32 四个多尺度特征。
-    说明：shifted window 采用 cyclic shift + 反向 shift 的 compact 近似（未加严格 attention mask）。
+    shifted-window 采用标准 Swin 的 cyclic shift + region attention mask（`BUG-018`）：
+    shift>0 的块先 pad 到窗口整数倍、循环移位后划分窗口，并传入未移位 region 标签构造的
+    mask，保证被循环移位卷到一起的跨边界 token 不互相 attend。整体为 lite/compact 堆叠
+    （4x4 patch embed、stage 级 PatchMerging、自适应窗口），权重与官方 Swin 不可直接互导。
     """
 
     def __init__(
@@ -73,8 +80,8 @@ class _SwinBlock(nn.Module):
     ):
         super().__init__()
         self.dim = dim
-        self.window_size = window_size
-        self.shift_size = shift_size
+        self.window_size = int(window_size)
+        self.shift_size = int(shift_size)
         self.norm1 = nn.LayerNorm(dim)
         self.attn = WindowAttention(dim, num_heads, window_size)
         self.norm2 = nn.LayerNorm(dim)
@@ -82,34 +89,34 @@ class _SwinBlock(nn.Module):
         self.drop_path = nn.Identity() if drop_path == 0 else DropPath(drop_path)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """Swin 骨干前向：输出多尺度特征列表（features_only）或全局池化向量。"""
+        """Swin 块前向：x (B, C, H, W) -> 同形状输出；shift>0 时窗口外注意力被 mask。"""
         B, C, H, W = x.shape
         x = x.permute(0, 2, 3, 1)  # (B, H, W, C)
         shortcut = x
         y = self.norm1(x)
         # 自适应窗口：特征图小于配置窗口时按实际尺寸
         ws = min(self.window_size, H, W)
-        shift = min(self.shift_size, ws) if self.shift_size > 0 else 0
-        if shift > 0:
-            y = torch.roll(y, shifts=(-shift, -shift), dims=(1, 2))
-        # 尺寸不能整除窗口时补零，处理后裁剪
+        shift = self.shift_size % ws if self.shift_size > 0 and ws > 0 else 0
+        # 官方 Swin 顺序：先 pad 到窗口整数倍，再 cyclic shift，最后划分窗口与构造 mask
         pad_h = (ws - H % ws) % ws
         pad_w = (ws - W % ws) % ws
+        H_pad, W_pad = H + pad_h, W + pad_w
         if pad_h or pad_w:
             y = F.pad(y, (0, 0, 0, pad_w, 0, pad_h))
+        attn_mask = None
+        if shift > 0:
+            y = torch.roll(y, shifts=(-shift, -shift), dims=(1, 2))
+            attn_mask = build_shift_window_mask(H_pad, W_pad, ws, shift, device=y.device)
         y = window_partition(y, ws)  # (B*nW, ws*ws, C)
-        y = self.attn(y)
-        y = window_reverse(y, ws, H + pad_h, W + pad_w)
-        if pad_h or pad_w:
-            y = y[:, :H, :W, :]
+        y = self.attn(y) if attn_mask is None else self.attn(y, attn_mask)
+        y = window_reverse(y, ws, H_pad, W_pad)
         if shift > 0:
             y = torch.roll(y, shifts=(shift, shift), dims=(1, 2))
+        if pad_h or pad_w:
+            y = y[:, :H, :W, :]
         x = shortcut + self.drop_path(y)
         x = x + self.drop_path(self.mlp(self.norm2(x)))
         return x.permute(0, 3, 1, 2)
-
-
-__all__ = ["SwinBackbone"]
 
 
 __all__ = ["SwinBackbone"]
