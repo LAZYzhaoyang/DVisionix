@@ -21,6 +21,30 @@ from ...utils import move_to_device
 from ..optim import build_optimizer, build_scheduler
 
 
+def _unwrap_model(model: Any) -> Any:
+    """剥掉 DDP / ``torch.compile`` 的包装，返回任务真正需要的模型对象。
+
+    ``Trainer.fit`` 传给任务的是**包装后**的模型：DDP 的 ``DistributedDataParallel``
+    （内层在 ``.module``）与 ``torch.compile`` 的 ``OptimizedModule``（内层在
+    ``._orig_mod``）。包装层只代理前向；模型自定义方法/类属性（``decode``、
+    ``needs_batch``、``task_names``、``num_classes`` 等）不会被转发，直接访问会抛
+    ``AttributeError`` 或静默取到错误默认值 —— 前者让 DDP 验证步直接崩溃
+    （`DR-MODEL-03` 的 decode 在 DDP 下失效，见 ``BUG-001``），后者会让需要 batch
+    的检测器丢掉训练上下文。
+
+    本工具放在 ``tasks.base`` 而不是 ``trainer``：``trainer`` 在模块级 import 了
+    ``tasks``，任务反向 import trainer 会形成循环依赖。
+    """
+    seen: set[int] = set()
+    while model is not None and id(model) not in seen:
+        seen.add(id(model))
+        inner = getattr(model, "module", None) or getattr(model, "_orig_mod", None)
+        if inner is None or inner is model:
+            break
+        model = inner
+    return model
+
+
 def _merge_legacy_hyperparams(
     optimizer_cfg: Dict[str, Any],
     learning_rate: Optional[float],

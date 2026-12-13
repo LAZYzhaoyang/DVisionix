@@ -12,7 +12,7 @@ import torch.nn.functional as F
 from ...metrics import MaskAveragePrecision, PanopticQuality
 from ...models.losses import MaskFormerLoss, compute_loss
 from ..evaluation import panoptic_decode
-from .base import BaseTask, _merge_legacy_hyperparams
+from .base import BaseTask, _merge_legacy_hyperparams, _unwrap_model
 
 
 class MaskFormerTask(BaseTask):
@@ -91,13 +91,18 @@ class MaskFormerTask(BaseTask):
     def validation_step(
         self, model: nn.Module, batch: Dict[str, Any], device: torch.device
     ) -> Dict[str, Any]:
-        """MaskFormer 验证步：mask/全景指标更新。"""
+        """MaskFormer 验证步：mask/全景指标更新。
+
+        ``decode`` 是模型自定义方法：DDP / ``torch.compile`` 包装层只代理前向，
+        不转发它，直接 ``model.decode`` 会 AttributeError（`DR-MODEL-03`，`BUG-001`）。
+        因此先剥掉包装拿真实模型再 decode；前向仍走包装模型，保证 DDP 语义不变。
+        """
         images = self.to_device(batch["image"], device)
         with torch.no_grad():
             preds = model(images)
             image_hw = (images.shape[2], images.shape[3])
             loss, extras = compute_loss(self.loss, preds, batch, device=device)
-            masks_list, scores_list, labels_list = model.decode(
+            masks_list, scores_list, labels_list = _unwrap_model(model).decode(
                 preds,
                 image_hw,
                 score_threshold=self.score_threshold,

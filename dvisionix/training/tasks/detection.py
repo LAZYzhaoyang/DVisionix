@@ -10,7 +10,7 @@ import torch.nn as nn
 
 from ...metrics import get_preset_metrics
 from ...models.losses import GridDetectionLoss, compute_loss
-from .base import BaseTask, _merge_legacy_hyperparams
+from .base import BaseTask, _merge_legacy_hyperparams, _unwrap_model
 
 
 class DetectionTask(BaseTask):
@@ -64,7 +64,9 @@ class DetectionTask(BaseTask):
     ) -> Dict[str, Any]:
         """单步训练：模型前向（附 batch）+ 检测损失。"""
         images = self.to_device(batch["image"], device)
-        if getattr(model, "needs_batch", False):
+        # 包装层（DDP / torch.compile）不转发类属性：必须从真实模型读 needs_batch，
+        # 否则需要 batch 的检测器（如 DINO 去噪）会静默退化成不带 batch 的前向。
+        if getattr(_unwrap_model(model), "needs_batch", False):
             preds = model(images, batch=batch)
         else:
             preds = model(images)
@@ -75,13 +77,18 @@ class DetectionTask(BaseTask):
     def validation_step(
         self, model: nn.Module, batch: Dict[str, Any], device: torch.device
     ) -> Dict[str, Any]:
-        """单步验证：前向 + decode + 检测指标更新。"""
+        """单步验证：前向 + decode + 检测指标更新。
+
+        ``decode`` 是模型自定义方法：DDP / ``torch.compile`` 包装层只代理前向，
+        不转发它，直接 ``model.decode`` 会 AttributeError（`DR-MODEL-03`，`BUG-001`）。
+        因此先剥掉包装拿真实模型再 decode；前向仍走包装模型，保证 DDP 语义不变。
+        """
         images = self.to_device(batch["image"], device)
         with torch.no_grad():
             preds = model(images)
             image_hw = (images.shape[2], images.shape[3])
             loss, extras = compute_loss(self.loss, preds, batch, image_hw=image_hw, device=device)
-            boxes_list, scores_list, labels_list = model.decode(
+            boxes_list, scores_list, labels_list = _unwrap_model(model).decode(
                 preds,
                 image_hw,
                 score_threshold=self.score_threshold,

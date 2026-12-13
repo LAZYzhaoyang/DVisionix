@@ -34,7 +34,7 @@ import torch.nn as nn
 from ...errors import ConfigError, TaskDataMismatchError
 from ...metrics import BaseMetric, MetricCollection, get_preset_metrics
 from ...models.losses import CrossEntropy, compute_loss
-from .base import BaseTask, _merge_legacy_hyperparams
+from .base import BaseTask, _merge_legacy_hyperparams, _unwrap_model
 
 #: 指标配置里的"选择器"键：出现这些键说明该字典是单条指标配置而非 {任务: 模板}。
 _METRIC_SELECTOR_KEYS = ("type", "_name_")
@@ -43,26 +43,6 @@ _METRIC_SELECTOR_KEYS = ("type", "_name_")
 # ---------------------------------------------------------------------------
 # 模块级工具
 # ---------------------------------------------------------------------------
-def _unwrap_model(model: Any) -> Any:
-    """剥掉 DDP / ``torch.compile`` 的包装，拿到真实模型。
-
-    验证步的键全集依赖 ``model.task_names``，而 Trainer 传给任务的是包装后的模型；
-    DDP 的 ``task_names`` 不在包装层上，读不到就会退化成"按本 batch 任务取键"，
-    各 rank 键不一致 → ``all_gather`` 崩溃。
-
-    与 ``training.trainer._unwrap_module`` 同义；这里不能直接复用，因为 trainer
-    在模块级 import 了 ``tasks``，反向 import 会形成循环依赖。
-    """
-    seen: set[int] = set()
-    while model is not None and id(model) not in seen:
-        seen.add(id(model))
-        inner = getattr(model, "module", None) or getattr(model, "_orig_mod", None)
-        if inner is None or inner is model:
-            break
-        model = inner
-    return model
-
-
 def _as_task_list(value: Any) -> list[str]:
     """把 ``batch["task"]`` 规整成 ``list[str]``。"""
     if isinstance(value, str):
