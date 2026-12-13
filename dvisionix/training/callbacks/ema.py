@@ -61,13 +61,17 @@ class EMA(Callback):
         **resume 语义**：从 checkpoint 恢复时 ``load_state_dict`` 已经写入影子权重，
         此时必须保留它而不是用当前模型权重重新初始化 —— v1.0.0 会无条件重建，
         等于每次续训都把 EMA 状态清零（ADR-0009 的 resume 一致性要求）。
+
+        续训的影子来自 CPU checkpoint（``Trainer.load_checkpoint`` 一律
+        ``map_location="cpu"``），而模型可能已在 CUDA 上；引用对重建时必须把影子
+        搬到模型张量所在设备，否则首个 batch 的原地 ``add_`` 直接 device mismatch
+        （`DR-TRAIN-05`，`BUG-004`）。
         """
         model_state = trainer.model.state_dict()
 
         if self.shadow:
-            # 续训路径：保留已恢复的影子，只重建引用对
-            self._keys = [key for key in self._keys if key in self.shadow and key in model_state]
-            self._pairs = [(self.shadow[key], model_state[key]) for key in self._keys]
+            # 续训路径：保留已恢复的影子，只重建引用对（顺带修复设备/dtype）
+            self._rebuild_pairs(model_state)
             return
 
         self._keys = []
@@ -80,6 +84,25 @@ class EMA(Callback):
             self.shadow[key] = shadow
             self._pairs.append((shadow, value))
 
+    def _rebuild_pairs(self, model_state: Dict[str, torch.Tensor]) -> None:
+        """按当前模型张量重建「影子 -> 模型张量」引用对，并保证设备/dtype 一致。
+
+        - 过滤掉已不在模型里的键（模型结构变化时不允许影子继续参与更新）；
+        - 影子统一搬到对应模型张量的设备、并保持 ``float32``（EMA 只做浮点平均）；
+        - 缓存引用对供 ``on_batch_end`` 原地更新使用。
+        """
+        keys = [key for key in self._keys if key in self.shadow and key in model_state]
+        pairs: List[tuple] = []
+        for key in keys:
+            value = model_state[key]
+            shadow = self.shadow[key]
+            if shadow.device != value.device or shadow.dtype != torch.float32:
+                shadow = shadow.detach().to(device=value.device, dtype=torch.float32)
+                self.shadow[key] = shadow
+            pairs.append((shadow, value))
+        self._keys = keys
+        self._pairs = pairs
+
     def on_batch_end(
         self, trainer: Any, batch_idx: int, logs: Dict[str, float], mode: str, batch=None
     ) -> None:
@@ -89,9 +112,21 @@ class EMA(Callback):
         ``shadow[k] = decay * shadow[k] + (1 - decay) * v.float()``，
         每步都为每个参数新建一个张量 —— 对一个 25M 参数的模型相当于每步
         多分配 100MB，实测 EMA 开销占训练总耗时 **17%**（目标 < 3%）。
+
+        防御：正常情况下引用对在 ``on_train_begin`` 已对齐设备；若模型在回调初始化
+        之后又被搬到别的设备（如外部 ``.to(device)`` / 换卡 resume），这里自动
+        重建引用对而不是让首个 batch 抛 device mismatch（`DR-TRAIN-05`）。
         """
         if mode != "train":
             return
+        if self._pairs and self._pairs[0][0].device != self._pairs[0][1].device:
+            _log(
+                trainer,
+                "warning",
+                "EMA 影子与模型张量设备不一致，已按当前模型重建引用对"
+                "（on_train_begin 之后模型被搬运过）",
+            )
+            self._rebuild_pairs(trainer.model.state_dict())
         with torch.no_grad():
             decay = self._effective_decay(trainer)
             weight = 1.0 - decay
@@ -115,11 +150,13 @@ class EMA(Callback):
         trainer.model.load_state_dict(self._saved)
 
     def on_train_end(self, trainer: Any) -> None:
-        """训练结束：按 save_final 导出 ema_last.pt。"""
+        """训练结束：按 save_final 导出 ema_last.pt（纯 CPU float state_dict）。"""
         if not self.save_final or not getattr(trainer, "work_dir", None):
             return
         path = os.path.join(trainer.work_dir, "ema_last.pt")
-        torch.save({k: v.float() for k, v in self.shadow.items()}, path)
+        # 影子可能已在 CUDA 上（resume 后被搬到模型设备）：导出前统一 .cpu()，
+        # 保证产物是设备无关的纯权重、可被 map_location 无关地加载（DR-ART-06）。
+        torch.save({k: v.float().cpu() for k, v in self.shadow.items()}, path)
         _log(trainer, "info", f"EMA 权重已导出到 {path}")
 
     def state_dict(self) -> Dict[str, Any]:

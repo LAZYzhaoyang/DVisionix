@@ -165,3 +165,123 @@ def test_legacy_state_dict_without_keys_is_supported():
     restored = EMA()
     restored.load_state_dict(legacy)
     assert set(restored._keys) == set(ema.shadow)
+
+
+# ---------------------------------------------------------------------------
+# GPU + resume 设备一致性（BUG-004）
+# ---------------------------------------------------------------------------
+_CUDA_AVAILABLE = torch.cuda.is_available()
+
+
+def _make_resumed_ema_on(model, **kwargs):
+    """模拟一次「GPU 训练 → CPU checkpoint → resume」的 EMA 状态恢复。
+
+    真实链路：``Trainer.save_checkpoint`` 里 EMA 的 ``state_dict`` 被
+    ``torch.save`` 序列化，``Trainer.load_checkpoint`` 用
+    ``torch.load(map_location="cpu")`` 读回 → 影子全部在 CPU；而模型已在 CUDA 上。
+    """
+    source = EMA(decay=0.9, **kwargs)
+    source.on_train_begin(_FakeTrainer(model))
+    with torch.no_grad():
+        model.fc.weight.add_(1.0)
+    source.on_batch_end(_FakeTrainer(model), 0, {}, "train")
+
+    state = source.state_dict()
+    # map_location="cpu" 的效果：影子张量回到 CPU
+    state["shadow"] = {key: value.detach().cpu() for key, value in state["shadow"].items()}
+    resumed = EMA(decay=0.9, **kwargs)
+    resumed.load_state_dict(state)
+    assert resumed.shadow and all(value.device.type == "cpu" for value in resumed.shadow.values())
+    return resumed
+
+
+@pytest.mark.cuda
+@pytest.mark.skipif(not _CUDA_AVAILABLE, reason="需要 CUDA 设备验证跨设备搬运")
+def test_resume_moves_cpu_shadow_to_cuda_model():
+    """BUG-004：CPU checkpoint 恢复的 shadow 必须搬到模型设备后才能参与更新。"""
+    device = torch.device("cuda:0")
+    model = _ModelWithIntBuffer().to(device)
+    resumed = _make_resumed_ema_on(model)
+    trainer = _FakeTrainer(model)
+
+    resumed.on_train_begin(trainer)  # 修复点：重建引用对时把 shadow 搬到模型设备
+
+    assert resumed._pairs, "resume 后必须重建引用对"
+    for key, (shadow, value) in zip(resumed._keys, resumed._pairs):
+        assert shadow.device == value.device == device, f"{key} 的 shadow/value 设备不一致"
+        assert shadow.dtype == torch.float32
+        assert torch.equal(shadow, resumed.shadow[key])
+
+    # 首个 batch 的原地更新不应再抛 device mismatch
+    with torch.no_grad():
+        model.fc.weight.add_(1.0)
+    resumed.on_batch_end(trainer, 0, {}, "train")
+
+
+@pytest.mark.cuda
+@pytest.mark.skipif(not _CUDA_AVAILABLE, reason="需要 CUDA 设备验证跨设备搬运")
+def test_on_batch_end_heals_device_mismatch_defensively():
+    """on_batch_end 的防御分支：引用对设备不一致时自动重建而不是崩溃。"""
+    device = torch.device("cuda:0")
+    model = _ModelWithIntBuffer().to(device)
+    ema = EMA(decay=0.9)
+    trainer = _FakeTrainer(model)
+    ema.on_train_begin(trainer)
+
+    # 人为制造「shadow 在 CPU、value 在 GPU」的引用对（模拟未走 on_train_begin 的搬运）
+    ema._pairs = [(shadow.detach().cpu(), value) for shadow, value in ema._pairs]
+
+    with torch.no_grad():
+        model.fc.weight.add_(1.0)
+    ema.on_batch_end(trainer, 0, {}, "train")  # 不应抛 device mismatch
+
+    for shadow, value in ema._pairs:
+        assert shadow.device == value.device == device
+    # 防御分支重建后，影子状态仍是原 shadow 字典里的对象（原地更新语义不变）
+    assert set(ema.shadow) == set(ema._keys)
+
+
+@pytest.mark.cuda
+@pytest.mark.skipif(not _CUDA_AVAILABLE, reason="需要 CUDA 设备验证 save_final")
+def test_save_final_exports_cpu_tensors(tmp_path):
+    """save_final 写盘前必须 .cpu()：产物与会话设备无关。"""
+    model = _ModelWithIntBuffer().to(torch.device("cuda:0"))
+    ema = EMA(decay=0.9, save_final=True)
+    trainer = _FakeTrainer(model)
+    trainer.work_dir = str(tmp_path)
+    ema.on_train_begin(trainer)
+    assert any(value.device.type == "cuda" for value in ema.shadow.values())
+
+    ema.on_train_end(trainer)
+
+    path = tmp_path / "ema_last.pt"
+    assert path.exists()
+    state = torch.load(path, map_location="cpu", weights_only=True)
+    assert state, "ema_last.pt 不应为空"
+    assert all(value.device.type == "cpu" for value in state.values())
+
+
+@pytest.mark.unit
+def test_on_train_begin_rebuilds_pairs_via_helper_in_resume_branch(monkeypatch):
+    """resume 分支必须走设备对齐的 ``_rebuild_pairs``（CPU 可跑的模拟断言）。"""
+    model = _ModelWithIntBuffer()
+    ema = EMA(decay=0.9)
+    ema.on_train_begin(_FakeTrainer(model))
+    saved = {key: value.clone() for key, value in ema.shadow.items()}
+
+    calls = []
+    original = EMA._rebuild_pairs
+
+    def _tracked(self, model_state):
+        calls.append(len(model_state))
+        return original(self, model_state)
+
+    monkeypatch.setattr(EMA, "_rebuild_pairs", _tracked)
+    resumed = EMA(decay=0.9)
+    resumed.load_state_dict({**ema.state_dict()})
+    resumed.on_train_begin(_FakeTrainer(model))
+
+    assert calls, "resume 分支必须调用 _rebuild_pairs 做设备/dtype 对齐"
+    assert set(resumed._keys) == set(saved)
+    for shadow, value in resumed._pairs:
+        assert shadow.device == value.device
