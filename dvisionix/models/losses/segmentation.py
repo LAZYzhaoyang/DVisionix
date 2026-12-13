@@ -7,7 +7,7 @@ import torch
 import torch.nn.functional as F
 
 from ...registry import LOSSES
-from .base import BaseLoss
+from .base import BaseLoss, _batch_mean
 from .classification import CrossEntropy
 
 
@@ -93,6 +93,9 @@ class MaskFormerLoss(BaseLoss):
     """Mask2Former 风格 mask 分类损失：匈牙利匹配（类 + Dice 代价）+ CE + Dice + BCE。
 
     输入 preds：{"pred_logits": (B, Q, C+1), "pred_masks": (B, Q, H, W)}（MaskFormerHead full 模式）。
+
+    每张图独立匹配/求均值后，对 batch 图像数取均值（`BUG-015`）；``loss`` 与各子项
+    同一归一化口径，不随 batch size 线性增长。
     """
 
     def __init__(
@@ -212,6 +215,13 @@ class MaskFormerLoss(BaseLoss):
                 total_bce = total_bce + F.binary_cross_entropy_with_logits(
                     mask_logits[pred_idx], gm
                 )
+
+        # 逐图 CE / Dice / BCE 已在本图内取均值，再对图像数取均值（`BUG-015`）：
+        # 旧实现直接累加 → loss 与 batch size 成正比。
+        num_images = len(batch["mask"])
+        total_cls = _batch_mean(total_cls, num_images)
+        total_dice = _batch_mean(total_dice, num_images)
+        total_bce = _batch_mean(total_bce, num_images)
 
         total = (
             self.cls_weight * total_cls

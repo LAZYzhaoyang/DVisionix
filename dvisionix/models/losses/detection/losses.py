@@ -15,7 +15,7 @@ import torch.nn.functional as F
 from ....registry import LOSSES
 from ...layers.anchors import AnchorGenerator, bbox2delta
 from ...postprocess import box_iou
-from ..base import BaseLoss
+from ..base import BaseLoss, _batch_mean
 from .assigner import ATSSAssigner, FCOSAssigner, GridAssigner, MaxIoUAssigner, TaskAlignedAssigner
 from .box_loss import GIoULoss
 from .matcher import HungarianMatcher
@@ -537,7 +537,11 @@ class YOLOLoss(BaseLoss):
 @LOSSES.register()
 @LOSSES.register(name="detr_detection")
 class DETRLoss(BaseLoss):
-    """DETR set-based 损失：匈牙利匹配 + CE(cls) + L1 + GIoU(box)。"""
+    """DETR set-based 损失：匈牙利匹配 + CE(cls) + L1 + GIoU(box)。
+
+    每张图独立匹配/求均值后，对 batch 图像数取均值（``BUG-015``）；``loss`` 与各子项
+    同一归一化口径，不随 batch size 线性增长。
+    """
 
     def __init__(
         self,
@@ -619,6 +623,13 @@ class DETRLoss(BaseLoss):
                 total_l1 = total_l1 + F.l1_loss(pb, gb)
                 pb_px = self._xywh_norm_to_px(pb, img_w, img_h)
                 total_giou = total_giou + self.giou(pb_px, gt_boxes[gt_idx])
+
+        # 逐图 CE / L1 / GIoU 已各自在本图内取均值，再对图像数取均值（`BUG-015`）：
+        # 旧实现直接累加 → loss 与 batch size 成正比。
+        num_images = len(batch["boxes"])
+        total_cls = _batch_mean(total_cls, num_images)
+        total_l1 = _batch_mean(total_l1, num_images)
+        total_giou = _batch_mean(total_giou, num_images)
 
         total = (
             self.cls_weight * total_cls
@@ -730,6 +741,10 @@ class OneToOneYOLOLoss(BaseLoss):
                     total_reg + self.giou(pred_boxes_all[pos_mask], box_target[pos_mask]).mean()
                 )
 
+        # 逐图 BCE / GIoU 已在本图内取均值，再对图像数取均值（`BUG-015`）。
+        num_images = len(batch["boxes"])
+        total_cls = _batch_mean(total_cls, num_images)
+        total_reg = _batch_mean(total_reg, num_images)
         total = self.cls_weight * total_cls + self.reg_weight * total_reg
         return {"loss": total, "cls_loss": total_cls, "giou_loss": total_reg}
 
@@ -737,7 +752,18 @@ class OneToOneYOLOLoss(BaseLoss):
 @LOSSES.register()
 @LOSSES.register(name="centernet_detection")
 class CenterNetLoss(BaseLoss):
-    """CenterNet 损失：penalty-reduced Focal（热图）+ L1（宽高 / 偏移，仅中心点）。"""
+    """CenterNet 损失：penalty-reduced Focal（热图）+ L1（宽高 / 偏移，仅中心点）。
+
+    公式按官方 CenterNet（``CenterNetFocalLoss`` / ``RegLoss``）：
+
+    - 负样本 focal 权重为 ``(1-hm)^4``（旧实现多乘一个 ``(1-hm)`` → ``(1-hm)^5``，
+      对应 `BUG-019` 的根因）；
+    - 热图 focal 按该图正样本数 ``num_pos`` 归一化（不是全图 mean）；
+    - ``wh`` / ``offset`` 的 L1 只统计正中心、按该图正样本元素取均值；
+    - 每张图归一化后再对 batch 图像数取均值（`BUG-015`），保证 loss 不随 batch size
+      线性增长；某图无正样本时该图贡献 0（不产生 NaN），整批无正样本时 loss=0
+      且保持计算图连通（空 GT 是合法输入）。
+    """
 
     def __init__(
         self,
@@ -795,11 +821,13 @@ class CenterNetLoss(BaseLoss):
         wh_pred = preds["wh"]
         off_pred = preds["offset"]
         B, C, H, W = hm_pred.shape
+        num_images = len(batch["boxes"])
         total_hm = torch.tensor(0.0, device=device)
         total_wh = torch.tensor(0.0, device=device)
         total_off = torch.tensor(0.0, device=device)
+        has_positive = False
 
-        for b in range(len(batch["boxes"])):
+        for b in range(num_images):
             boxes = batch["boxes"][b].to(device).float()
             labels = batch["labels"][b].to(device).long()
             hm_t, wh_t, off_t, reg_mask = self._build_targets(boxes, labels, H, W, device)
@@ -808,17 +836,34 @@ class CenterNetLoss(BaseLoss):
             # 恰好 1.0，而 fp16 里 1-1e-4 也舍入为 1.0，clamp 上界失效 → (1-pred).log() = -inf。
             pred = hm_pred[b].float().sigmoid().clamp(1e-4, 1 - 1e-4)
             pos = hm_t.eq(1).float()
-            neg = 1.0 - hm_t
-            loss_hm = -(
-                pos * (1 - pred) ** 2 * pred.log()
-                + neg * (1 - hm_t) ** 4 * pred**2 * (1 - pred).log()
-            )
-            total_hm = total_hm + loss_hm.mean()
+            # 官方 focal：负项权重 = (1-hm)^4（高斯峰值附近权重更小），不是 (1-hm)^5。
+            neg_weight = (1.0 - hm_t) ** 4
+            pos_loss = pos * (1 - pred) ** 2 * pred.log()
+            neg_loss = neg_weight * pred**2 * (1 - pred).log()
+            num_pos = int(pos.sum().item())
+            if num_pos > 0:
+                has_positive = True
+                # 按该图正样本数归一化（官方 sum/num_pos）：前景极稀疏时不被全图 mean 稀释。
+                total_hm = total_hm + -(pos_loss + neg_loss).sum() / num_pos
+            # num_pos == 0：该图没有前景中心，热图 focal 缺少归一化分母，贡献 0（不产生 NaN）。
 
             if reg_mask.any():
+                # RegLoss 口径：sum(L1) / num_pos 正样本元素数 == F.l1_loss 的逐元素均值。
                 total_wh = total_wh + F.l1_loss(wh_pred[b][:, reg_mask], wh_t[:, reg_mask])
                 total_off = total_off + F.l1_loss(off_pred[b][:, reg_mask], off_t[:, reg_mask])
 
+        if not has_positive:
+            # 整批（或空 batch）无正样本：loss 恒为 0，但必须保持计算图连通以便 backward
+            # （否则 head 的 wh/off 参数在该 batch 上完全无梯度，DDP 下会触发未使用参数）。
+            zero = 0.0
+            total_hm = total_hm + hm_pred.float().sum() * zero
+            total_wh = total_wh + wh_pred.float().sum() * zero
+            total_off = total_off + off_pred.float().sum() * zero
+
+        # 逐图已按 num_pos 归一化，再对 batch 图像数取均值（`BUG-015`）。
+        total_hm = _batch_mean(total_hm, num_images)
+        total_wh = _batch_mean(total_wh, num_images)
+        total_off = _batch_mean(total_off, num_images)
         total = (
             self.hm_weight * total_hm + self.wh_weight * total_wh + self.offset_weight * total_off
         )
@@ -952,6 +997,10 @@ class DINOLoss(BaseLoss):
                 gb_px = self.main._xywh_norm_to_px(gb, img_w, img_h)
                 total_l1 = total_l1 + F.l1_loss(pb, gb)
                 total_giou = total_giou + GIoULoss()(pb_px, gb_px)
+        # 去噪分支同样逐图累加，必须与主分支一样按 batch 图像数取均值（`BUG-015`）。
+        total_cls = _batch_mean(total_cls, B)
+        total_l1 = _batch_mean(total_l1, B)
+        total_giou = _batch_mean(total_giou, B)
         # 三个分量都用主分支的权重：旧写法 giou 项漏乘 giou_weight（主分支默认 2.0），
         # 使去噪分支的 GIoU 与主分支不同权，dn_weight 的实际含义被扭曲。
         dn_loss = (
@@ -1009,6 +1058,11 @@ class DINOLoss(BaseLoss):
                     pb_px = self.main._xywh_norm_to_px(pb, img_w, img_h)
                     total_giou = total_giou + w * self.main.giou(pb_px, gt_px)
 
+        # 与 DETRLoss 一致：逐图累加后按 batch 图像数取均值（`BUG-015`）。
+        num_images = len(batch["boxes"])
+        total_cls = _batch_mean(total_cls, num_images)
+        total_l1 = _batch_mean(total_l1, num_images)
+        total_giou = _batch_mean(total_giou, num_images)
         total = (
             self.main.cls_weight * total_cls
             + self.main.bbox_weight * total_l1

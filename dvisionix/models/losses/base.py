@@ -21,6 +21,19 @@ from ...registry import LOSSES
 LossSpec = Union["BaseLoss", "LossComposer", Dict[str, Any], str]
 
 
+def _batch_mean(value: torch.Tensor, batch_size: int) -> torch.Tensor:
+    """把「逐图独立标量累加」换算成 batch 均值（``batch_size<=0`` 时归零）。
+
+    DETR 系损失按官方语义先对每张图求独立标量（匹配/归一化都在单图内完成）再累加；
+    若末尾不除以图像数，loss 会与 batch size 成正比 → 等效学习率随 batch 漂移、
+    ``val_loss`` 跨 batch 不可比（`BUG-015`）。逐图归一化后对 batch 取均值也保证
+    ``bs=1``（逐图 forward 再平均）与整批 forward 数值一致。
+    """
+    if batch_size <= 0:
+        return value * 0.0
+    return value / batch_size
+
+
 class BaseLoss(nn.Module):
     """所有损失函数的基类。
 
