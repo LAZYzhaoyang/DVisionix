@@ -30,7 +30,9 @@ from .transforms import TransformPipeline
 _logger = get_logger("dvisionix.data")
 
 # collate_fn 可选：默认 None，DataLoader 会用 PyTorch 默认 collate；
-# 检测/分割如需变长 pad，dataset 自己在 ``collate_fn`` 属性上挂。
+# 检测/分割如需变长 pad，子类在**类级** ``collate_fn`` 上挂
+# （通常是 ``collate_fn = staticmethod(detection_collate)``），
+# ``__init__`` 未显式传参时会自动回退到类级属性（BUG-008 / DR-BOX-09）。
 CollateFn = Optional[Callable[[List[Dict[str, Any]]], Dict[str, Any]]]
 
 
@@ -44,7 +46,8 @@ class BaseDataset(Dataset):
             按任务含 ``label`` / ``boxes``+``labels`` / ``mask``，可扩展其它字段。
         transforms: ``TransformPipeline``（或可调用对象）。为 None 时只做 ``load_image``。
         load_image: 自定义图像加载函数 ``sample -> np.ndarray``；默认用 ``cv2.imread`` 读路径。
-        collate_fn: 变长 pad 时挂上的 collate 函数（如 ``detection_collate``）。
+        collate_fn: 变长 pad 时挂上的 collate 函数（如 ``detection_collate``）；
+            缺省（None）时回退到子类**类级** ``collate_fn``（BUG-008），仍未定义则为 None。
         return_meta: 是否透传 ``meta`` 字段。
 
     子类标准写法（最简形态）::
@@ -71,6 +74,16 @@ class BaseDataset(Dataset):
         self.samples: List[Dict[str, Any]] = list(samples)
         self.transforms = transforms
         self.load_image_fn = load_image
+        # BUG-008 / DR-BOX-09：显式参数优先；缺省时回退到子类类级 collate_fn。
+        # 必须用 ``type(self)`` 做 getattr 以走描述符协议——预设把 collate 挂成
+        # ``staticmethod(...)``，类属性访问会解析为底层函数；若直接写
+        # ``self.collate_fn = collate_fn``（None）会永久遮蔽类属性，检测/分割
+        # DataLoader 于是退回默认 collate，变长 boxes/mask 首个 batch 崩溃。
+        if collate_fn is None:
+            collate_fn = getattr(type(self), "collate_fn", None)
+            if isinstance(collate_fn, staticmethod):
+                # 防御：类属性若在类体外交付为未绑定 staticmethod 对象，手动解包。
+                collate_fn = collate_fn.__func__
         self.collate_fn = collate_fn
         self.return_meta = return_meta
         # 每个未知字段名只告警一次，避免逐样本刷屏
