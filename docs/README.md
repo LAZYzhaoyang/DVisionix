@@ -65,7 +65,7 @@
 | `07-inference.md` | agent | `PreprocessSpec`/`Pipeline`/`Results`/`Predictor`/CLI | 推理 API 变化时 | 生效 |
 | `08-export.md` | agent | `BaseExporter`/`EXPORTERS`/`ExportResult`/`VerifyReport`/metadata/sidecar | 导出 API 变化时 | 生效 |
 | `09-tools-cli.md` | agent | 8 个 CLI 的参数、退出码、产物、错误契约 | CLI 变化时 | 生效 |
-| `_inventory.md` | agent | **自动生成**：注册表键、公开导出、CLI、异常、配置键（`check_docs.py --update-inventory`） | 代码变化时重新生成 | 待写(P6) |
+| `_inventory.md` | agent | **自动生成**：注册表键、公开导出、CLI、异常、配置键、测试口径（`python tools/gen_docs_inventory.py`） | 代码变化后重新生成；CI 用 `--check` 校验漂移 | 生效（自动生成） |
 
 ### 2.4 `docs/domain/` — 领域规则与隐性契约（`DR-xxx`）
 
@@ -211,8 +211,8 @@
 
 ## 5. 校验
 
-- 交付命令：`python tools/check_docs.py`（P6 交付）：检查相对链接与路径存在、索引完整性、元信息头四行、稳定 ID 唯一性与引用锚点、archive 隔离、`status.md` 版本与 `dvisionix/__init__.py` 一致、`AGENTS.md` 行数上限。
-- CI：P6 接入 quality job；未接入前由 PR 清单人工保证。
+- 交付命令：`python tools/check_docs.py`：检查相对链接与路径存在、索引完整性、元信息头四行、稳定 ID 唯一性与引用锚点、`status.md` 版本与 `dvisionix/__init__.py` 一致、根/局部 `AGENTS.md` 规范。另有 `python tools/gen_docs_inventory.py --check`（清单漂移）。
+- CI：`quality` job 运行 `check_docs.py`；`test` job 运行 `gen_docs_inventory.py --check`（见 `.github/workflows/ci.yml`）。
 - 本页自身也在索引中（`docs/README.md`）。
 
 ## 6. 迁移状态

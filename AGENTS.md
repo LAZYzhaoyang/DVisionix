@@ -9,7 +9,7 @@
 - DVisionix 是**配置驱动 + 注册表插件化**的 PyTorch 视觉算法工具箱：分类 / 目标检测 / 语义分割 / 路由式多任务分类 / SimCLR / 线性评估；组件覆盖骨干-颈部-头-检测器-损失-指标-任务-回调。
 - 代码分层（依赖自上而下）：`config`+`registry` → `data` → `models` → `training` → `metrics` / `inference` / `export`；入口脚本在 `tools/`。
 - 真实使用场景：汽车外观工业检测（`/data/lzy/DVisionix/project/data` 下 4 套数据，**仓库外、只读**）。
-- 当前健康度：单卡训练链路可用；多卡与部分真实数据链路存在已知 P0/P1 缺陷（`docs/todo/bugs.md`，待 P2 建立），改动前先查 `docs/todo/`。
+- 当前健康度：单卡训练链路可用；多卡与部分真实数据链路存在已知 P0/P1 缺陷（`docs/todo/bugs.md`），改动前先查 `docs/todo/`。
 
 ## 2. 环境与常用命令
 
@@ -35,7 +35,8 @@ pip install -e .[dev,full]     # 首次安装
 | 静态检查 | `ruff check dvisionix tools tests` 与 `black --check dvisionix tools tests` |
 | 类型检查（信息性） | `mypy`（基线见 `docs/todo/status.md`，当前非阻断） |
 | 分层检查 | `python tools/check_layering.py` |
-| 文档检查 | `python tools/check_docs.py`（已可用；CI 接入 P6） |
+| 文档检查 | `python tools/check_docs.py`（CI 已接入 quality job） |
+| API 清单生成/漂移检查 | `python tools/gen_docs_inventory.py` / `python tools/gen_docs_inventory.py --check`（CI 已接入 test job） |
 | 打包契约 | `python -m pytest tests/test_packaging.py -q` |
 
 - 训练产物默认在代码库外：`~/dvisionix_runs/<experiment>/<时间戳>-<配置哈希>/`（可用 `--work-dir` / `DVISIONIX_WORK_DIR` 覆盖）。
@@ -45,15 +46,15 @@ pip install -e .[dev,full]     # 首次安装
 
 | 路径 | 职责 | 局部导航 |
 |---|---|---|
-| `dvisionix/` | 库本体（config/registry/data/models/training/metrics/inference/export/utils） | `dvisionix/AGENTS.md`（P4） |
-| `tools/` | CLI：train / infer / export / init_dataset / check_dataset / benchmark / hparam_search / check_layering | `tools/AGENTS.md`（P4） |
-| `tests/` | pytest 用例与门禁 | `tests/AGENTS.md`（P4） |
-| `configs/` | 官方配置 / DVX 模板 | `configs/AGENTS.md`（P4） |
+| `dvisionix/` | 库本体（config/registry/data/models/training/metrics/inference/export/utils） | `dvisionix/AGENTS.md` |
+| `tools/` | CLI：train / infer / export / init_dataset / check_dataset / benchmark / hparam_search / check_layering | `tools/AGENTS.md` |
+| `tests/` | pytest 用例与门禁 | `tests/AGENTS.md` |
+| `configs/` | 官方配置 / DVX 模板 | `configs/AGENTS.md` |
 | `docs/` | 文档体系（架构/契约/规则/决策/指南/待办/归档） | [docs/README.md](docs/README.md) |
 | `project/data/` | 真实数据（**只读、不入库**） | — |
 
 **必读顺序**（改代码前）：[docs/README.md](docs/README.md) → `docs/contracts/00-conventions.md` → `docs/domain/README.md` → `docs/todo/status.md`。
-按改动类型查文档（P2/P3 交付后）：
+按改动类型查文档：
 
 | 你要改 | 先读 |
 |---|---|
@@ -95,7 +96,7 @@ pip install -e .[dev,full]     # 首次安装
 
 - [ ] 在项目环境中 `ruff check dvisionix tools tests` 与 `black --check dvisionix tools tests` 全绿
 - [ ] 相关测试通过；能跑则跑全量 `pytest tests -q`
-- [ ] `python tools/check_layering.py` 通过；`python tools/check_docs.py` 通过（P6 后）
+- [ ] `python tools/check_layering.py` 与 `python tools/check_docs.py` 通过；改代码后 `python tools/gen_docs_inventory.py --check` 通过
 - [ ] 契约 / 规则 / ADR / TODO / CHANGELOG 已同步（见第 4 节第 1–3、9 条）
 - [ ] 新增文档已登记索引并填「更新触发」
 - [ ] `git status` 无未跟踪产物 / 数据 / 大文件

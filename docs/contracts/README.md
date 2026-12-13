@@ -3,7 +3,7 @@
 > 状态: 生效
 > 受众: agent / 维护者
 > 更新触发: 修改契约编号规则、稳定性等级、公开 API 覆盖范围、修改流程或与 `_inventory.md` 的关系时**必须**同步
-> 相关: [docs/README.md](../README.md)、[00-conventions.md](00-conventions.md)、[status.md](../todo/status.md)、`DR-DOC-01`、`DR-MODEL-02`、`docs/contracts/_inventory.md`（P6 生成）
+> 相关: [docs/README.md](../README.md)、[00-conventions.md](00-conventions.md)、[status.md](../todo/status.md)、`DR-DOC-01`、`DR-MODEL-02`、[_inventory.md](_inventory.md)（自动生成）
 
 本目录把「代码实际承诺了什么」写成可评审、可机器检查的条目。**违反契约 = bug**：修代码，或经 ADR 修契约；不得两边各说一套（真相优先级见 [docs/README.md](../README.md)）。
 
@@ -67,13 +67,13 @@
 
 1. 改代码前先查对应契约条目，确认是 `stable` 还是可变动；与契约冲突先停手（命中 `AGENTS.md` 的「高风险停手条件」）。
 2. 改 API/行为：同步 ① 本目录对应条目（含「实现位置」行号）② `CHANGELOG.md` ③ 用户可见则 `docs/guides/` ④ `docs/todo/`（BUG/TD/LIM/status）——即 `DR-DOC-01`。
-3. 新增注册组件：注册 + 可运行配置 + 测试 + 契约条目 + status（`DR-MODEL-02`）；`_inventory.md` 由 P6 工具重新生成。
+3. 新增注册组件：注册 + 可运行配置 + 测试 + 契约条目 + status（`DR-MODEL-02`）；`_inventory.md` 用 `python tools/gen_docs_inventory.py` 重新生成。
 4. **破坏性变更**（删/改公开签名、配置格式、DVX schema、checkpoint/导出契约）：先写 ADR 并按主版本发布；`deprecated` 对象至少保留一个次版本并给出替代方案与告警。
 5. 契约之间冲突：以代码+测试为最高裁决；修文档并在 [bugs.md](../todo/bugs.md) 登记；若代码才是错的，则开 BUG 修代码。
 
 ## 5. `_inventory.md` 如何兜底完整性
 
-- **来源**：P6 `tools/check_docs.py --update-inventory` 从运行时代码生成——注册表键（`Registry.keys()`）、包级 `__all__`、CLI `--help` 参数、`errors.__all__`、schema 白名单键。
+- **来源**：`tools/gen_docs_inventory.py` 从运行时代码 + AST 生成——注册表键（`Registry.keys()`）、包级 `__all__`、CLI 参数（AST）、异常族与 raise 统计、schema 白名单/默认 YAML 键、测试口径；`--check` 用于 CI 漂移检查（不一致即失败）。
 - **作用**：回答「有没有漏写契约」；`check_docs.py` 校验 inventory 条目都能在对应契约文档中找到（`C-*` / 注册键 / 配置键出现）。
 - **边界**：inventory 只证明「存在」，不证明「行为正确」；签名/默认值/异常仍以本目录文字为准。计数以运行时实测为唯一口径（**不能数装饰器行数**：循环注册与双键会让静态计数失真）。
 

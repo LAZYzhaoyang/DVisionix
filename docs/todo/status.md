@@ -12,8 +12,8 @@
 | 项 | 值 | 来源 |
 |---|---|---|
 | 当前版本 | **v2.0.1** | `dvisionix/__init__.py:26`（唯一来源） |
-| HEAD | `60ed466`（docs: 文档体系重构 P0；P1/P2 文档待提交） | `git log -1`（2026-12-13 实测） |
-| 工作区 | 文档重构进行中（P0 已提交、P1/P2 待提交）；tags `v1.0.0`…`v2.0.1` 共 5 个 | `git status` / `git tag` |
+| HEAD | 文档体系重构 P0–P6 提交（P0=`60ed466`；后续 hash 见 `git log`） | `git log`（2026-12-13） |
+| 工作区 | 文档体系重构已完成 P0–P6（P7 收尾）；tags `v1.0.0`…`v2.0.1` 共 5 个 | `git status` / `git tag` |
 | 最近发布 | v2.0.1（2026-11-20） | `CHANGELOG.md:10` |
 | 发布物 | 外层 `/data/lzy/DVisionix/DVisionix-v2.0.1.{bundle,tar.gz}` | 工作区实测 |
 
@@ -27,6 +27,7 @@
 | 分层检查 | **197** 个文件；**4** 条登记例外共命中 **20** 次；**0** 违规 | `python tools/check_layering.py` |
 | 测试代码规模 | 88 个测试文件；942 个 `def test_`；38 处 parametrize（静态展开 ≈ 1090 收集） | 静态 grep 统计 |
 | 文档规模（重构前） | 24 篇 md（顶层 16 + history 8）；8,366 行 | `wc -l` |
+| 文档规模（重构后） | `docs/` 下 77 篇 md / 12,676 行（含 archive 9、_plan 2、_templates 8）；**当前文档 58 篇**；目录局部导航 12 个（+根 AGENTS.md）；稳定 ID 309 个（DR 74/ADR 11/BUG 55/TD 33/LIM 20/C 条…） | `find docs -name '*.md' \| wc -l` / `python tools/check_docs.py --json` |
 | 库规模 | 197 个 .py / 25,337 行；`tools/` 9 个脚本（8 业务 CLI + `check_docs.py`） | `find ... | wc -l` |
 | 注册表规模（**运行时实测**，import 6 个触发模块后） | 13 个 Registry：MODELS 36 / BACKBONES 26 / NECKS 6 / HEADS 83 / LAYERS 58 / DATASETS 23 / TRANSFORMS 40 / TASKS 8 / LOSSES 48 / METRICS 29 / EXPORTERS 2 / OPTIMIZERS 4 / SCHEDULERS 9；合计 **372 条注册 / 190 个唯一实现**（按对象 id 去重） | 项目环境 introspection（2026-12-13 复算） |
 | 注册表规模（旧 setup 日志，v1.1.1 时点，仅历史参考） | MODELS 34 / BACKBONES 26 / HEADS 83 / LOSSES 48 / DATASETS 23 / METRICS 29 / TASKS 7 | `/data/lzy/DVisionix/setup_env_install.log` |
@@ -38,14 +39,14 @@
 
 | 基线 | 值 | 状态 |
 |---|---|---|
-| 本次会话实测 | 未运行全量 pytest（只读审计阶段不执行） | — |
-| 文档声称（v2.0.1，GPU 开发机） | 1089 passed / 1 skipped / 0 failed | 文档声称，未复现 |
-| CPU CI 静态预期 | ≈ 1075 passed / 15 skipped（5 CUDA + 1 ddp smoke + 1 onnxscript + 8 真实数据） | 静态推算 |
-| 覆盖率 | 文档声称 91%（门禁 ≥90%，仅 CI 命令行） | 文档声称，未复现 |
-| mypy | 文档声称 121 errors / 39 files（信息性、非阻断） | 文档声称，未复现 |
-| ruff / black | 文档声称全绿（CI 固定 ruff 0.16.1 / black 26.5.1；本机环境 ruff 0.17.0 / black 26.10.1） | 文档声称；版本存在双源 |
+| 本次会话实测（2026-12-13，项目环境） | **1089 passed / 1 skipped / 0 failed（86.76s，全量含 slow 门禁）**；`-m "not slow"` 为 1069 passed / 1 skipped / 20 deselected（58.74s） | `python -m pytest tests -q` |
+| 文档声称（v2.0.1，GPU 开发机） | 1089 passed / 1 skipped / 0 failed | ✅ 本次复现一致 |
+| CPU CI 静态预期 | ≈ 1075 passed / 15 skipped（5 CUDA + 1 ddp smoke + 1 onnxscript + 8 真实数据） | 静态推算（本机有 GPU，故与上面实测不同） |
+| 覆盖率 | 文档声称 91%（门禁 ≥90%，仅 CI 命令行） | 未在本次运行（`--cov` 由 CI 执行） |
+| mypy | 本次实测 **140 errors / 47 files**（mypy 2.4.0，信息性、非阻断；旧文档基线 121/39，版本不同） | `mypy`（2026-12-13） |
+| ruff / black | ✅ 本次实测全绿（ruff 0.17.0 / black 26.10.1；CI 固定 ruff 0.16.1 / black 26.5.1，版本双源待收口） | `ruff check` / `black --check`（2026-12-13） |
 
-> 待 P6 验证：`pytest tests -q`、`ruff/black`、`mypy`、覆盖率、`tools/check_docs.py`。
+> P6 已验证：`pytest tests -q` ✅、`ruff/black` ✅、`check_layering` ✅、`check_docs` ✅、`gen_docs_inventory --check` ✅；mypy 140/47（信息性）；覆盖率待 CI。
 
 ## 4. 已知阻塞与高风险（详见 `docs/todo/bugs.md`，待写）
 
@@ -57,11 +58,12 @@
 
 | 门禁 | 当前状态 | 备注 |
 |---|---|---|
-| ruff / black | 未验证（本次会话） | 见第 3 节 |
-| pytest 全量 | 未验证（本次会话） | CPU CI 与 GPU 开发机基线不同 |
-| 分层检查 | ✅ 0 违规（197 文件） | `tools/check_layering.py` |
-| 文档检查 | ✅ 脚本已就绪（P2，`tools/check_docs.py`）；**当前预期失败**：旧文档未迁移（105 项，P3/P4 清零）；CI 接入待 P6 | 本地 `python tools/check_docs.py` |
-| 打包契约 | 未验证（本次会话） | `tests/test_packaging.py` |
+| ruff / black | ✅ 全绿 | 见第 3 节 |
+| pytest 全量（含 slow） | ✅ 1089 passed / 1 skipped | 项目环境实测 |
+| 分层检查 | ✅ 197 文件 / 4 例外 20 命中 / 0 违规 | `tools/check_layering.py` |
+| 文档检查 | ✅ 0 错误 0 警告（58 篇当前文档 / 777 链接 / 309 ID / 12 局部导航） | `python tools/check_docs.py` |
+| 文档清单漂移 | ✅ `--check` 通过（459 行，`docs/contracts/_inventory.md`） | `python tools/gen_docs_inventory.py --check` |
+| 打包契约 | ✅ 含在全量 pytest 中通过（slow 门禁） | `pytest tests -q` |
 | 发布门禁 | 现状：打 tag 直接发布，无测试依赖、无版本一致性校验（待修，见 `TD`） | 代码事实 |
 
 ## 6. 更新记录
@@ -70,3 +72,5 @@
 |---|---|---|
 | 2026-12-13 | 建档：P0 骨架 + 环境/规模/基线策略 | 本次会话 P0 实测 |
 | 2026-12-13 | P1 事实抽取完成（注册表 372/190、101 处引用、70 条规则候选）；P2 核心文档完成（6 域 30+ 篇） | 本次会话 P1/P2 |
+| 2026-12-13 | P3 用户指南 15 篇 + README 重写；P4 局部导航 12 个 + 历史归档迁移（`docs/history/` → `docs/archive/`）；P5 引用迁移（CodePlan 退役，42 文件注释改为 ADR/DR） | P3–P5 |
+| 2026-12-13 | P6 收口：`tools/check_docs.py` 全绿、`tools/gen_docs_inventory.py` 生成 459 行清单、CI 接入两项文档门禁；全量测试 1089 passed / 1 skipped；ruff/black/layering 全绿 | P6 实测 |

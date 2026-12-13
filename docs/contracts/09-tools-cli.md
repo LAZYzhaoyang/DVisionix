@@ -58,7 +58,7 @@
 | 装配顺序 | config → task → transforms(task) → data → model → trainer（`--cfg-options` 在 `from_yaml` 后立即生效）；`model.pretrained_backbone` / `training.pretrained_backbone` 存在时 `load_backbone` |
 | 产物 | `work_dir/`：`config.resolved.yaml`、`logs/`、`tb/`、`history.csv`、`best_metrics.csv`、`checkpoints/best.pt|last.pt`；EMA `save_final` 时 `ema_last.pt`；`training.export_best_onnx=true` 时 `best.onnx` + `best.onnx.json`；合成数据缓存 `work_dir/.cache/synthetic/` |
 | 退出码 | 成功 0；任何异常未捕获 → traceback + 1；argparse 2。脚本内**没有** try/except 或 `sys.exit` |
-| 已知偏差 | `metrics:` / `loss:` 写成 YAML list 时 `dict(list)` 崩溃 → `BUG-030`；DDP 下 `export_best_onnx` 全 rank 竞争写 → `BUG-010`；`ema_last.pt` 无 rank0 守卫 → `BUG-055`；合成数据 PNG 多 rank 并发写 → `BUG-031`；`training.pretrained_backbone` 不在 schema 白名单 → `BUG-050` |
+| 已知偏差 | `metrics:` / `loss:` 写成 YAML list 时 `dict(list)` 崩溃；`metrics` 写成单 dict `{type: ...}` 会被 `MetricCollection` 逐键构建而 `KeyError`（均见 `BUG-030`）；DDP 下 `export_best_onnx` 全 rank 竞争写 → `BUG-010`；`ema_last.pt` 无 rank0 守卫 → `BUG-055`；合成数据 PNG 多 rank 并发写 → `BUG-031`；`training.pretrained_backbone` 不在 schema 白名单 → `BUG-050` |
 
 ### 2.3 `tools/infer.py`
 

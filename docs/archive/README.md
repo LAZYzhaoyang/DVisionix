@@ -67,4 +67,4 @@
 2. ✅ 每篇归档文件已加统一 banner，并把旧「状态：生效」改为「归档（历史快照）」。
 3. ⏳ P5：更新全仓库对旧路径的引用（CHANGELOG、代码/测试注释中的 `docs/history/...` 与 CodePlan 引用）。
 4. ⏳ P5：`legacy-codeplan.md` 已生成；根级 `CodePlan.md` 待引用迁移完成后删除。
-5. ⏳ P6：运行 `tools/check_docs.py` 验证全部链接并接入 CI。
+5. ✅ P6：`tools/check_docs.py` 0 错误；CI 已接入文档检查与 inventory 漂移检查。

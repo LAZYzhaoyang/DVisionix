@@ -5,7 +5,19 @@
 
 ## [Unreleased]
 
-（暂无 —— 下一版本开发中）
+### 文档体系重构（P0–P7，无代码行为变更）
+
+- 新增根级 [AGENTS.md](AGENTS.md)：agent 入口（环境/命令/目录/硬性约束/停手条件/PR 清单）。
+- `docs/` 重组为七层体系：`architecture/`（架构）、`contracts/`（API 契约 + 自动生成 `_inventory.md`）、
+  `domain/`（70 条领域规则与隐性契约，`DR-xxx`）、`decisions/`（ADR-0001…0011）、`guides/`（15 篇用户指南）、
+  `todo/`（55 条 BUG / 33 条技术债 / 20 条未实现限制 / 路线图 / status）、`archive/`（历史快照，只读）。
+- [docs/README.md](docs/README.md) 重写为全量索引（真相优先级、受众、更新触发条件、改代码同步矩阵）。
+- 12 个主要目录新增局部 `AGENTS.md`（≤15 行导航）；`docs/history/` 迁入 `docs/archive/` 并加历史快照 banner。
+- 根 `CodePlan.md` 退役：内容拆分到 `docs/{architecture,domain,todo,decisions}`，原文归档 `docs/archive/legacy-codeplan.md`；
+  代码/测试/工具中的旧引用（101 处）改为稳定 ID（`ADR-0009` / `ADR-0003` / `DR-MODEL-01`）或新文档路径（仅注释，无行为变更）。
+- 新增工具：`tools/check_docs.py`（链接/索引/元信息/稳定 ID/局部导航/版本一致性）、
+  `tools/gen_docs_inventory.py`（API 资产清单生成与漂移检查）；二者已接入 CI（quality / test job）。
+- 文档检查：59 篇当前文档 0 错误；全量测试 1089 passed / 1 skipped；`ruff` / `black` / 分层检查全绿。
 
 ## [2.0.1] — 2026-11-20
 

@@ -50,6 +50,9 @@ jobs:
         run: ruff check dvisionix tools tests
       - name: Format (black)
         run: black --check dvisionix tools tests
+      - name: Docs check (links / index / stable IDs / AGENTS)
+        # 只依赖标准库；校验 docs/ 索引、元信息、稳定 ID、局部导航与 status 版本一致性
+        run: python tools/check_docs.py
       - name: Types (mypy, informational)
         continue-on-error: true
         run: |
@@ -81,6 +84,9 @@ jobs:
       - name: Full tests + coverage gate
         # 含 17 个官方配置端到端门禁；实测覆盖率 91%，门禁取 90% 留余量
         run: pytest tests -q --cov=dvisionix --cov-report=term --cov-fail-under=90
+      - name: Docs inventory drift
+        # docs/contracts/_inventory.md 由 tools/gen_docs_inventory.py 生成；与代码不一致即失败
+        run: python tools/gen_docs_inventory.py --check
       - name: Packaging tests
         # 构建 wheel 并验证「装完能用」；由 tests/test_packaging.py 覆盖
         run: pytest tests/test_packaging.py -q
