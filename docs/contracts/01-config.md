@@ -135,6 +135,7 @@
 | schema 只覆盖一层 | 见 `C-CFG-06`；拼错 `model.*` / `data.*` / `loss.*` 子键不会告警（静默失效风险） | `BUG-049` |
 | 别名 learning_rate / weight_decay | 配置层别名：`training.learning_rate` / `training.weight_decay` 是 `training.optimizer.lr` / `.weight_decay` 的便捷别名；同时出现时 `optimizer` 内键生效并返回一条告警；`training.*` 别名只由入口消费（`tools/train.py:250-253`）。编程式兼容：内置 Task 构造器另接 `learning_rate` / `weight_decay` 形参并**覆盖** `optimizer_cfg` 同名键（`training/tasks/base.py:24-35`），因此 `task:` 段里的这两个键优先级更高 | `DR-CFG-04` |
 | 入口必填键 | `tools/train.py` 校验 `task_type`、`model.num_classes`（`multi_task_classification` 除外）、`training.num_epochs`；`data.dataset: dvx` 时还要求 `data.spec`（抛 `ConfigError`） | `DR-CFG-07` |
+| 预设数据入口键 | `data.split` / `data.image_set` **不得**与公开数据集预设同时使用：训练入口为 train/val 分别以 `train=True/False` 构造预设并自动推导 split，配置里显式写这两键会抛 `ConfigError`（`BUG-007` fixed@6b45ae8，`DR-DATA-10`）；需要自定义子集/非 train-val 划分时改用 DVX 数据源 | `DR-DATA-10`、`ADR-0012` |
 | 未知键策略 | schema 未知键只告警（不中断）；入口把告警逐条打印；真正的类型/取值错误才抛 `ValueError` | `DR-CFG-03` |
 | 环境变量 | `DVISIONIX_WORK_DIR` 只覆盖默认工作根（`~/dvisionix_runs`）；优先级 `--work-dir` > 配置 `work_dir` > 环境变量 > 默认；产物不得写代码库 | `DR-CFG-06` |
 | 配置哈希与 resume | 见 `C-CFG-07`；哈希在 `build_trainer` 时写入 checkpoint，resume 时与当前配置比对 | `DR-CFG-05` |
@@ -142,6 +143,7 @@
 ## 4. 错误、降级与可选依赖
 
 - 本模块**当前不使用领域异常**：`FileNotFoundError` / `yaml.YAMLError` / `ValueError` / `AttributeError` / `KeyError` 均为裸异常（契约目标为 `ConfigError`，登记 `BUG-053`）。调用方在迁移完成前按上述具体类型捕获。
+- 例外：训练入口的**预设数据键冲突**已使用领域异常 `ConfigError`（`data.split`/`data.image_set` 与公开数据集预设同时出现，`BUG-007` fixed@6b45ae8；见 `09-tools-cli.md` 的 `C-TOOL-02`）。
 - 告警语义：未知键、别名冲突、`parse.image_ext` 类补全提示等只在**运行期 warning**，不改变返回值；`validate_schema` 返回的列表由调用方决定是否打印。
 - 降级：`training.compile` / `channels_last` 失败降级见 `05-training.md`；本模块无网络/IO 降级（除 `from_yaml` 读文件外无 IO）。
 - 可选依赖：`Config` 仅依赖 `pyyaml`；`import dvisionix.config` 不加载 torch/cv2（v1.1 起的惰性导入契约，见 `00-conventions.md` 的 `C-CONV-07`）。

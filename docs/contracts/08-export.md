@@ -174,7 +174,7 @@
 | 不改调用者模型 | 导出/校验期间临时切换设备与 eval，`finally` 恢复 | `DR-MODEL-02` |
 | 构建器无 IO | `build_exporter` 只构造对象；真实 IO 在 `export`/`verify` | — |
 | sidecar | 路径固定 `<output>.json`，内容为 `ExportResult`；preprocess 进 sidecar 供推理复现 | `DR-ART-07` |
-| DDP 产物 | `tools/train.py` 的 `export_best_onnx` 只在 rank0 执行（待修 `BUG-010`） | `DR-TRAIN-01`、`DR-ART-07` |
+| DDP 产物 | `tools/train.py` 的 `export_best_onnx` 在 DDP 下**只有 rank0 执行**并写 `best.onnx`/sidecar，非 rank0 记 info 后跳过（`BUG-010` fixed@5c3b316；`DR-ART-07`） | `DR-TRAIN-01`、`DR-ART-07` |
 | 归因 | `verify` 通过只证明数值一致，不代表模型效果；不得据此写精度结论 | — |
 
 ## 4. 错误、降级与可选依赖
@@ -188,8 +188,9 @@
 - 降级：`simplify` 失败保留原图；metadata 写入失败不影响导出文件；导出失败可能已产生
   半成品文件（无原子写/清理承诺）。
 - 已知偏差：`BUG-042`（dynamo 未切 eval）、`BUG-045`（preprocess 来源）、`BUG-046`
-  （verify 假通过 / `output_path_map` 错位）、`BUG-010`（`export_best_onnx` 多 rank 竞争写
-  ONNX 与 sidecar）。
+  （verify 假通过 / `output_path_map` 错位）。`BUG-010`（`export_best_onnx` 多 rank
+  竞争写 ONNX 与 sidecar）已修复（fixed@5c3b316）：训练结束自动导出改为 rank0-only，
+  单进程行为不变，DDP 产物唯一且可加载。
 
 ## 5. 兼容性
 
@@ -200,6 +201,9 @@
 - 动态维默认值：Python API `dynamic_batch=None` 按后端取默认（trace=True/dynamo=False），
   CLI 默认静态 batch；改默认会改变已有调用方的产物语义。
 - ONNX opset 默认 17；升级默认 opset 属行为变化，需评估部署端 ORT/TensorRT 兼容性。
+- DDP 自动导出（`tools/train.py` 的 `export_best_onnx`，见 `09-tools-cli.md`）：v2.0.2 起
+  仅 rank0 写 `best.onnx`/sidecar（`BUG-010` fixed@5c3b316）；修复前多 rank 并发写的产物
+  可能已截断/损坏，升级后建议重新导出。单进程行为不变。
 
 ## 6. 与 inventory 的一致性
 

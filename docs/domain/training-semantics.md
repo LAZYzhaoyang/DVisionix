@@ -3,9 +3,9 @@
 > 状态: 生效
 > 受众: agent
 > 更新触发: 修改 `Trainer`/`BaseTask`/回调/checkpoint/resume/workdir/分布式行为时必须同步本页
-> 相关: `DR-TRAIN-01`–`DR-TRAIN-14`、`ADR-0005`、`ADR-0009`、`BUG-002`、`BUG-003`、`BUG-004`、`BUG-029`、`BUG-032`、`BUG-033`、`BUG-054`、[docs/README.md](../README.md)
+> 相关: `DR-TRAIN-01`–`DR-TRAIN-14`、`ADR-0005`、`ADR-0009`、`ADR-0012`、`TD-034`、`BUG-029`、`BUG-032`、`BUG-033`、`BUG-034`、`BUG-035`、`BUG-054`、`BUG-055`、[docs/README.md](../README.md)
 
-训练语义是「跑起来看起来正常、结果却不可信」的高发区：指标口径、rank0 归属、seed、resume 一致性都属于隐性契约。本页把 `Trainer` 的生命周期与这些契约显性化；其中 `DR-TRAIN-05` 与 `DR-TRAIN-13` 为待修（见各条状态）。
+训练语义是「跑起来看起来正常、结果却不可信」的高发区：指标口径、rank0 归属、seed、resume 一致性都属于隐性契约。本页把 `Trainer` 的生命周期与这些契约显性化；`DR-TRAIN-05` 与 `DR-TRAIN-13` 已在 v2.0.2 正确性批次变为**生效**（`ADR-0012`），其中 `DR-TRAIN-13` 的 `train_*` 分片遗留见 `TD-034`。
 
 ## 1. 规则总表
 
@@ -21,11 +21,11 @@
 
 | ID | 规则（可执行判断） | 原因 | 代码位置 | 检查方式 | 状态 |
 |---|---|---|---|---|---|
-| `DR-TRAIN-01` | rank0 专属：写盘/早停决策/epoch 末广播 | 非 rank0 指标不完整，多进程写会交错；各 rank 独立停机会 hang | `trainer.py:465-495,653-659,933-934,1141-1144,1168-1170` | `tests/test_training/test_ddp_correctness.py` | 生效 |
-| `DR-TRAIN-02` | epoch 日志必须带 `train_`/`val_` 前缀；`on_validation_epoch_end` 每 epoch 只调一次；非标量指标展开 | 前缀是 monitor/历史列的唯一命名；二次调用会把正确值覆盖成 0 | `trainer.py:60-81,626-636,780-783` | `tests/test_training/test_evaluator_contract.py` | 生效 |
+| `DR-TRAIN-01` | rank0 专属：写盘/早停决策/epoch 末广播 | 非 rank0 指标不完整，多进程写会交错；各 rank 独立停机会 hang | `trainer.py:501-531,756-757,1045-1055,1253-1287` | `tests/test_training/test_ddp_correctness.py` | 生效 |
+| `DR-TRAIN-02` | epoch 日志必须带 `train_`/`val_` 前缀；`on_validation_epoch_end` 每 epoch 只调一次；非标量指标展开 | 前缀是 monitor/历史列的唯一命名；二次调用会把正确值覆盖成 0 | `trainer.py:60-81,722-727,897` | `tests/test_training/test_evaluator_contract.py` | 生效 |
 | `DR-TRAIN-03` | monitor 键必须真实存在于 epoch 日志，否则 best/早停/plateau 静默失效 | `.get()` + `None` 判断让拼错键完全无报错 | `callbacks/checkpoint.py:44-50`；`callbacks/early_stopping.py:49-51`；`trainer.py:638-645,1125-1130` | 人工评审 + `tests/test_training/test_trainer.py` | 生效 |
 | `DR-TRAIN-04` | 早停：patience 次无改善（`min_delta` 判定）才停；`restore_best_weights` 优先内存快照、续训回退磁盘 best.pt | 恢复语义错会让最终模型不是 best | `callbacks/early_stopping.py:15-37,53-79,81-115` | `tests/test_training/test_reliability_fixes.py::test_early_stopping_restores_from_disk_when_no_snapshot` | 生效（DDP/compile 恢复不完整 → BUG-029） |
-| `DR-TRAIN-05` | EMA 只维护浮点张量、验证期换入/恢复、resume 保留影子、`save_final` 导出 `ema_last.pt` | 整型 buffer 做 EMA 无意义；重建影子会清零续训状态 | `callbacks/ema.py:51-142`；`trainer.py:1049` | `tests/test_training/test_ema_contract.py` | 待修（BUG-004，见 docs/todo/bugs.md） |
+| `DR-TRAIN-05` | EMA 只维护浮点张量、每个优化步原地更新、验证期换入/恢复、resume 保留影子并随模型设备重建、`save_final` 导出**CPU float** `ema_last.pt` | 整型 buffer 做 EMA 无意义；重建影子会清零续训状态；影子与模型不同设备会让首个 batch device mismatch | `callbacks/ema.py:51-104,106-134,136-160`；`trainer.py:1163` | `tests/test_training/test_ema_contract.py`、`tests/test_training/test_ema_cuda_resume.py`（GPU） | 生效（`BUG-004` fixed@3ffe6cc；`BUG-034`/`BUG-055` 另列） |
 | `DR-TRAIN-06` | 梯度累积分母 = 当前累积窗口的**实际长度** | 尾窗不足时除以 accum 会系统性低估梯度 | `trainer.py:722,739-753` | `tests/test_training/test_trainer.py` | 生效 |
 | `DR-TRAIN-07` | DDP：用 DistributedSampler + `drop_last=True`；val 每 rank 批数为 0 直接报错；每 epoch `set_epoch` | 各 rank 批数不一致会死锁；val 空会静默产出全 0 指标 | `trainer.py:497-532,594-605` | `test_ddp_cpu.py`、`tests/test_training/test_ddp_correctness.py` | 生效（sampler padding 仍会复制样本 → BUG-032） |
 | `DR-TRAIN-08` | seed：入口先 `set_seed(seed)` 建数据/模型（各 rank 初始化一致），`fit()` 内再 `set_seed(seed+rank)`（数据顺序不同） | 各 rank 模型必须同初始化；数据顺序必须不同 | `tools/train.py:360-361,371-378`；`trainer.py:563-564`；`utils/device.py:92-111` | `tests/test_training/test_ddp_smoke.py`（GPU） | 生效（resume RNG 不完整 → BUG-033） |
@@ -33,7 +33,7 @@
 | `DR-TRAIN-10` | checkpoint 必须含 schema_version；结构变更递增；高版本拒绝加载；字段缺失/结构不符报错 | 按错误结构解出「看似正常」的训练状态最危险 | `trainer.py:37-40,931-971,986-1067` | `tests/test_training/test_checkpoint_contract.py` | 生效 |
 | `DR-TRAIN-11` | resume 前校验 `task_type`/`model_type`/`config_hash`，不一致默认拒绝（需显式 `allow_config_mismatch`） | 跨任务/跨配置续训会静默加载语义不同的权重 | `trainer.py:1000-1014,1073-1075`；`training/builder.py:98` | `test_checkpoint_contract.py`（hash/task/model 三组） | 生效 |
 | `DR-TRAIN-12` | 保存未包装 state_dict；加载时剥离/补回 `module.`/`_orig_mod.` 前缀 | DDP/compile 前缀会让跨模式续训与 backbone 加载失配 | `training/checkpoint.py:15-32,84-110`；`trainer.py:938-941,1087-1093` | `test_reliability_fixes.py`（unwrapped keys 用例） | 生效 |
-| `DR-TRAIN-13` | DDP 下标量 loss 是**各 rank 本地分片**、无 all-reduce；scheduler 各 rank 独立 step | best/早停/曲线基于 rank0 分片；LR 可静默分叉 | `trainer.py:755-786`（只 gather preds/targets：`788-804`）、`638-645` | `test_ddp_cpu.py` 只校验 task 指标，未覆盖标量 | 待修（BUG-002/003，见 docs/todo/bugs.md） |
+| `DR-TRAIN-13` | DDP 下**验证标量**必须按样本数加权 all-gather 成全局值（各 rank 一致）；scheduler 只能 rank0 step 并广播 LR/scheduler 状态；`train_*` epoch 标量仍为各 rank 本地分片（遗留 `TD-034`） | best/早停/曲线必须基于全局验证口径；各 rank 独立 step 会让 LR/状态静默分叉 | `trainer.py:290-323,533-591,734-748,858-900` | `tests/test_training/test_ddp_cpu.py`（全局 val_loss / history / scheduler 同步） | 生效（`BUG-002/003` fixed@37bc823/fd22146；`train_*` → `TD-034`） |
 | `DR-TRAIN-14` | 契约校验时机：config → task → transforms → data → model → trainer；模型/数据契约在包装前，batch 字段在首个训练 batch；入口必填键在构建前校验 | 错配要尽早、在消耗资源前失败 | `tools/train.py:342-349,371-398`；`trainer.py:568-576,712-717`；`training/contract.py:71-237` | `tests/test_training/test_contracts.py`、E2E 门禁 | 生效 |
 
 ## 2. 规则详情
@@ -44,7 +44,7 @@
 |---|---|
 | 规则 | 只有 rank0 允许写 `history.csv`/`best_metrics.csv`/JSONL/TensorBoard、保存 checkpoint、导出 EMA 产物（见 `DR-ART-06` 缺口）、做早停决策；非 rank0 必须跳过这些动作。早停结论必须在 epoch 末从 rank0 `broadcast` 给所有 rank，保证同时退出循环。 |
 | 原因 | 非 rank0 的 val 任务指标为空/未聚合，写出来是全 0 的假历史；各 rank 独立决定停机会让先停的 rank 退出集合通信，其余 rank 永久 hang。 |
-| 代码位置 | 实现：`dvisionix/training/trainer.py:465-466`（`_is_rank0`）、`:653-654`（JSONL/TB）、`:933-934`（save_checkpoint 守卫）、`:1141-1144`/`:1168-1170`（CSV 守卫）、`:480-495,659`（`_broadcast_stop_training`）；`callbacks/early_stopping.py:39-47`（rank0 决策）。消费：DDP 用例 `tests/test_training/test_ddp_correctness.py:92-108`。 |
+| 代码位置 | 实现：`dvisionix/training/trainer.py:501`（`_is_rank0`）、`:516-531`（`_broadcast_stop_training`）、`:756-757`（JSONL/TB）、`:1045-1055`（`save_checkpoint` rank0 守卫）、`:1253-1287`（CSV 守卫）；`callbacks/early_stopping.py:44-47`（rank0 决策）。消费：DDP 用例 `tests/test_training/test_ddp_correctness.py:92-108`。 |
 | 检查方式 | `tests/test_training/test_ddp_correctness.py`（rank≠0 不写 CSV + 早停广播）、`tests/test_training/test_ddp_cpu.py`。 |
 | 违反后果 | 历史 CSV 全 0 或交错损坏；DDP 训练永久 hang。 |
 | 关联 | `DR-ART-02/03/06`、`DR-TRAIN-13`；`BUG-055`（EMA 导出漏了 rank0 守卫）。 |
@@ -55,7 +55,7 @@
 |---|---|
 | 规则 | epoch 级日志键必须统一为 `train_<key>` / `val_<key>`；任务级指标由 `task.on_validation_epoch_end()` 计算，每个 epoch **只调用一次**（`_evaluate` 内），Trainer 不得在 `fit()` 里再调一次；list/tuple 型的指标（如 `per_class=True`）必须展开为 `key_0/key_1/...` 后才能进入日志，避免 `float(list)` 崩溃。 |
 | 原因 | monitor、history 列、TensorBoard tag 都按该前缀匹配；第二次调用时指标累加器已被 reset，会算出全 0 并覆盖正确值；非标量直接 `float()` 会在第一个 epoch 末崩溃。 |
-| 代码位置 | 实现：`dvisionix/training/trainer.py:60-81`（`_flatten_metric_values`）、`:626-636`（前缀组装 + 「不能再调用」注释）、`:780-783`（`avg.update(self.task.on_validation_epoch_end())`）；`tasks/base.py:136-142`（compute 后 reset）。消费：`utils/logging/training.py:66-97`。 |
+| 代码位置 | 实现：`dvisionix/training/trainer.py:60-81`（`_flatten_metric_values`）、`:722-727`（前缀组装 + 「不能再调用」注释）、`:897`（`avg.update(self.task.on_validation_epoch_end())`）；`tasks/base.py:136-142`（compute 后 reset）。消费：`utils/logging/training.py:66-97`。 |
 | 检查方式 | `tests/test_training/test_evaluator_contract.py:139-149`（`val_accuracy` 存在且非 0）、`tests/test_training/test_reliability_fixes.py:51-95`（per-class 指标不崩、展开只作用于 list）。 |
 | 违反后果 | monitor 永远匹配不到 → best.pt 不产出；历史列全 0 或训练崩溃。 |
 | 关联 | `DR-TRAIN-03`、`DR-ART-02/05`；`BUG-054`（旧文档把该前缀口径描述成「裸指标」）。 |
@@ -82,16 +82,16 @@
 | 违反后果 | 最终报告用错模型；DDP 下各 rank 权重分叉（`BUG-029`：非 rank0 不恢复、compile 包装下 load 失配）。 |
 | 关联 | `DR-TRAIN-01/03`、`DR-ART-08`；`BUG-029`。 |
 
-### DR-TRAIN-05 EMA 只浮点张量、验证期换入/恢复、resume 保留影子、save_final 导出
+### DR-TRAIN-05 EMA 只浮点张量、验证期换入/恢复、resume 保留影子并随模型设备、save_final 导出 CPU float
 
 | 字段 | 内容 |
 |---|---|
-| 规则 | EMA 只为浮点参数/浮点 buffer 建影子（整型 buffer 跳过）；每个**优化步**用原地运算更新 `shadow = decay*shadow + (1-decay)*param`；`on_validation_begin` 换入 EMA 权重、`on_validation_end` 恢复原权重；resume 时保留已恢复的影子（不得重建）；`save_final=True` 且存在 `work_dir` 时导出 `ema_last.pt`（纯 float state_dict）。 |
-| 原因 | 整型 buffer 是计数器；非原地更新每步多分配大量显存；重建影子等于每次续训清零 EMA；验证必须用 EMA 权重才能与「EMA 推理」一致。 |
-| 代码位置 | 实现：`dvisionix/training/callbacks/ema.py:51-81`（只浮点 + 引用对缓存）、`:83-99`（原地更新）、`:101-115`（换入/恢复）、`:65-71`（resume 保留影子）、`:117-123`（save_final）、`:125-142`（状态序列化）。消费：`trainer.py:768-778`（验证 begin/end 钩子）、`:1049`（checkpoint 一律先加载到 CPU）。 |
-| 检查方式 | `tests/test_training/test_ema_contract.py`（7 个契约用例）；GPU+resume 链路无 CI 覆盖。 |
-| 违反后果 | EMA 权重未参与验证 → best 选择错误；GPU+resume 直接崩溃（`BUG-004`：影子在 GPU、模型在 CPU/其它卡）；累积窗口内按 micro-batch 更新等效 `decay^accum`（`BUG-034`）。 |
-| 关联 | `DR-TRAIN-01/13`、`DR-ART-06`；`BUG-004`、`BUG-034`、`BUG-055`。 |
+| 规则 | EMA 只为浮点参数/浮点 buffer 建影子（整型 buffer 跳过），影子统一保持 `float32`；每个更新点用**原地**运算 `shadow = decay*shadow + (1-decay)*param`；`on_validation_begin` 换入 EMA 权重、`on_validation_end` 恢复原权重；resume 时保留已恢复的影子（不得重建），且影子必须随当前模型张量的**设备**重建引用对（设备漂移时在 `on_batch_end` 自愈）；`save_final=True` 且存在 `work_dir` 时导出 `ema_last.pt`——**恒为 CPU float state_dict**（与训练设备无关，可 `weights_only=True` 直接加载）。 |
+| 原因 | 整型 buffer 是计数器；非原地更新每步多分配大量显存；重建影子等于每次续训清零 EMA；CPU checkpoint 恢复后模型可能在 CUDA，影子不搬设备会在首个 batch 的原地 `add_` 上 device mismatch；导出物必须设备无关才能跨机器复用。 |
+| 代码位置 | 实现：`dvisionix/training/callbacks/ema.py:51-85`（只浮点 + 引用对缓存）、`:87-104`（`_rebuild_pairs`：影子随模型设备、保持 float32）、`:106-134`（原地更新 + 设备漂移自愈）、`:136-150`（换入/恢复）、`:152-160`（save_final 导出 `.float().cpu()`）、`:162-179`（状态序列化）。消费：`trainer.py:768-778`（验证 begin/end 钩子）、`:1163`（checkpoint 一律先加载到 CPU）。 |
+| 检查方式 | `tests/test_training/test_ema_contract.py`（契约用例，含 `test_resume_moves_cpu_shadow_to_cuda_model`、`test_on_batch_end_heals_device_mismatch_defensively`、`test_save_final_exports_cpu_tensors`）；`tests/test_training/test_ema_cuda_resume.py::test_ema_gpu_resume_runs_batches_after_cpu_checkpoint`（真实 Trainer GPU save→resume，需 GPU）。 |
+| 违反后果 | EMA 权重未参与验证 → best 选择错误；GPU+resume 直接崩溃（`BUG-004` fixed@3ffe6cc：影子随模型设备后修复）；累积窗口内按 micro-batch 更新等效 `decay^accum`（`BUG-034` 仍 open）；`ema_last.pt` 无 rank0 守卫（`BUG-055` 仍 open）。 |
+| 关联 | `DR-TRAIN-01/13`、`DR-ART-06`；`BUG-004`（fixed）、`BUG-034`、`BUG-055`。 |
 
 ### DR-TRAIN-06 梯度累积分母=窗口实际长度
 
@@ -170,16 +170,16 @@
 | 违反后果 | 跨模式续训失败或静默不加载；EMA/早停恢复失配。 |
 | 关联 | `DR-TRAIN-10/11`、`DR-MODEL-12`。 |
 
-### DR-TRAIN-13 DDP 标量 loss 是本地分片、无 all-reduce；scheduler 各 rank 独立 step → 待修 BUG-002/003
+### DR-TRAIN-13 DDP 验证标量全局按样本加权、scheduler rank0 step + 广播（train_* 分片遗留 TD-034）
 
 | 字段 | 内容 |
 |---|---|
-| 规则 | 规定行为应为：DDP 下 epoch 级**标量**指标（`train_loss`、`val_loss` 等）必须 all-reduce 成全局值后再用于日志/best/早停；scheduler 只允许 rank0 step（或确保各 rank 输入一致）。当前代码只 gather `preds/targets`（用于任务指标），标量按各 rank 本地 batch 加权平均，scheduler 每个 rank 各调一次。 |
-| 原因 | 若各 rank 数据量/难度不同，rank0 分片 loss 不等于全局 loss：best checkpoint 与早停基于分片值；各 rank 独立 `scheduler.step()` 在带 `monitor`/`epoch` 语义的调度器上可静默分叉 LR 与权重。 |
-| 代码位置 | 实现（缺陷处）：`dvisionix/training/trainer.py:755-786`（`_evaluate` 标量按本地 batch 累加）、`:788-804`（`_gather_and_update_metrics` 只 gather preds/targets）、`:638-645`（scheduler 无 rank 判断）；对照组：`tests/test_training/test_ddp_cpu.py:185-235` 只验证 task 指标全局一致。 |
-| 检查方式 | `tests/test_training/test_ddp_cpu.py` 证明 **task 指标** 已全局化；标量与 scheduler 的全局一致性**无任何测试**。 |
-| 违反后果 | 多卡下 best/早停/曲线基于 rank0 分片（`BUG-002`）；LR 与优化器状态静默分叉（`BUG-003`）。另注意：旧文档与代码注释「rank≠0 的 `val_*` 恒为 0」只对**任务指标**成立，`val_loss` 等标量是本地分片值而非 0（`BUG-054`）。 |
-| 关联 | `DR-TRAIN-01/03/05/07`、`DR-ART-02/03`；`BUG-002`、`BUG-003`、`BUG-054`。 |
+| 规则 | DDP 下 epoch 级**验证**标量（`val_loss` 及验证步分项）必须按**样本数加权** all-gather 成全局值，且所有 rank 拿到同一份结果后再求均值，用于日志/best/早停/plateau；scheduler 只允许 rank0 `step(monitor)`/`step()`，之后把各 param group 的 LR 与可序列化的 scheduler `state_dict` 广播给其它 rank（非 rank0 不 step）。`train_*` epoch 标量当前仍由各 rank 本地分片累计（修复范围外，`TD-034`）。 |
+| 原因 | 若各 rank 数据量/难度不同，rank0 分片 loss 不等于全局 loss：best checkpoint 与早停会基于分片值，历史多卡曲线与单卡不可比；各 rank 独立 `scheduler.step()` 在带 `monitor`/`epoch` 语义的调度器上可静默分叉 LR 与权重，而 rank≠0 的任务指标本就不完整。 |
+| 代码位置 | 实现：`dvisionix/training/trainer.py:290-323`（`_gather_scalar_stats`：加权 sum+count all-gather）、`:858-900`（`_evaluate` 聚合全局值后再求均值）、`:533-591`（`_broadcast_scheduler_state`：rank0 step 后广播 LR + scheduler 状态）、`:734-748`（DDP 下仅 rank0 step）；遗留：`:798-845`（`_run_epoch` 训练循环本地累计）、`:961-983`（`_accumulate_step_logs`）→ `TD-034`。 |
+| 检查方式 | `tests/test_training/test_ddp_cpu.py`（CPU gloo 2 进程）的 `test_distributed_validation_loss_is_global`、`test_fit_history_val_loss_is_global`、`test_scheduler_lr_stays_in_sync_when_monitors_diverge`、`test_scheduler_lr_stays_in_sync_with_consistent_plateau_monitor`；`tests/test_training/test_ddp_validation_decode.py` 覆盖包装模型验证步。 |
+| 违反后果 | 回退该修复会让多卡 best/早停/曲线基于 rank0 分片（历史结果不可比，`BUG-002`）并让 LR/优化器状态静默分叉（`BUG-003`）；另注意：旧文档「rank≠0 的 `val_*` 恒为 0」只对**任务指标**成立，`val_loss` 等标量现在已是全局值而非分片/0（`BUG-054` 的文档口径需按此修正）。 |
+| 关联 | `DR-TRAIN-01/03/05/07`、`DR-ART-02/03`；`BUG-002`、`BUG-003`（均 fixed）、`BUG-054`、`TD-034`；`ADR-0012`。 |
 
 ### DR-TRAIN-14 契约校验时机与构造顺序。
 
@@ -196,6 +196,6 @@
 
 - **上游**：`DR-CFG-*` 决定 Trainer 能读到哪些键；`DR-DATA-*` 决定 dataset 暴露的 `data_type`/`num_classes`，被 `DR-TRAIN-14` 消费。
 - **下游**：`DR-ART-*` 是 Trainer 的产物契约——本页规定「何时/由谁写」，产物格式见 `artifact-contract.md`；`DR-MODEL-*` 规定 Task 能依赖的模型能力。
-- **模型契约交叉**：`DR-MODEL-03`（decode）在 DDP 下失效（`BUG-001`）会直接污染 `DR-TRAIN-02` 的 val 指标，两者必须一起修。
+- **模型契约交叉**：`DR-MODEL-03`（decode）与 `DR-MODEL-05`（needs_batch）在 DDP/compile 包装下不再失效（任务侧 `_unwrap_model`，`BUG-001` fixed@6668fe4），否则会直接污染 `DR-TRAIN-02` 的 val 指标；`DR-TRAIN-13` 的 `train_*` 分片遗留（`TD-034`）仍需在后续批次处理。
 - **数字口径**：本页不写测试数/覆盖率数字，基线统一见 [docs/todo/status.md](../todo/status.md)。
 - **已知文档冲突**：`docs/logging.md:44-47`（「rank≠0 的 val_* 恒为 0」只对任务指标成立）、`docs/quick_start.md:64`（EMA 配置键写成 `training.callbacks`，实为 `training.ema`）、`docs/training_contracts.md:476`（声称 DDP 必须 2+ CUDA 卡，实际 CPU gloo 也可用）——这些旧断言不得作为当前依据。

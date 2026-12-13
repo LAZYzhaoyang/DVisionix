@@ -93,7 +93,7 @@
 | 检测输出 | `(boxes_list, scores_list, labels_list)`：每图 `(K,4)` **像素 xyxy**、`(K,)`、`(K,) long`；无命中返回空张量而非 `None`。裁剪不一致：FCOS / RetinaNet / YOLO / CenterNet 在 decode 内 clamp 到 `[0,W]`/`[0,H]`，**DETR 系不 clip**（推理侧统一裁到 `[0,W-1]`/`[0,H-1]`） |
 | 分割输出 | MaskFormer 系 `(masks_list, scores_list, labels_list)`：每图 `(K,H,W) bool`、`(K,)`、`(K,)` |
 | 阈值语义 | 各检测器默认值不同：DETR 系 / FCOS / YOLO 系为 `score_threshold=0.05`；`CenterNet` / `NMSFreeYOLO` / `MaskFormer` 系为 `0.3`。**调用方必须显式传阈值**才能跨模型统一口径 |
-| 约束 | 输出坐标属于 `DR-BOX-04`；DDP 包装下 `Training` 侧直接调用 `model.decode` 会失败 → 待修 `BUG-001`（`DetectionTask` / `MaskFormerTask` 未 unwrap） |
+| 约束 | 输出坐标属于 `DR-BOX-04`；DDP / `torch.compile` 包装层只代理前向、不转发自定义方法，因此**消费端必须先剥包装**再调用 `decode`（`training/tasks/base.py` 的 `_unwrap_model`）；`DetectionTask` / `MaskFormerTask` 已如此实现（`BUG-001` fixed@6668fe4） |
 
 接线消费者：`DetectionTask.validation_step`、`MaskFormerTask`、`training.evaluation.evaluate_detection`、
 `inference.predictors.DetectionPredictor`、`tools/infer.py`。
@@ -129,9 +129,20 @@
 | 项 | 内容 |
 |---|---|
 | 声明 | 模型类属性 `needs_batch: bool = False`；当前 `DINODetrDetector` 为 `True` |
-| 语义 | 训练/推理 `forward` 需要额外上下文（`Training` 传 `batch=batch`，`inference` 传 `batch={"image": images}`） |
-| 消费 | `DetectionTask.training_step`、`BasePredictor._forward` |
-| 已知偏差 | DINO 去噪目标与负样本语义仍错（回归目标=噪声框、负样本类别随机、主/DN 无隔离 mask）→ `BUG-005` |
+| 语义 | 训练/推理 `forward` 需要额外上下文（`Training` 传 `batch=batch`，`inference` 传 `batch={"image": images}`）；训练侧判断必须从**未包装**模型读 `needs_batch`（DDP/compile 包装层不转发类属性） |
+| 消费 | `DetectionTask.training_step`（`getattr(_unwrap_model(model), "needs_batch", False)`）、`BasePredictor._forward` |
+| 已知偏差 | 无（`BUG-001` fixed@6668fe4：包装层读属性静默取 `False`；`BUG-005` fixed@52a621b：去噪监督语义，见下） |
+
+DINO 训练态去噪契约（`BUG-005` fixed@52a621b，`DR-MODEL-05`）：
+
+- 回归目标恒为**干净 GT** 的归一化 cxcywh；加噪框（`dn_ref_boxes`）只作 query 内容/参考点，
+  不是回归目标。
+- 负样本分类目标是**背景类**（`num_classes`，与 DETR no-object 一致），不再随机取真实类；
+  正/负 token 的回归目标相同。
+- decoder 自注意力应用主 query ↔ DN query、DN 组间的**隔离 mask**（组内可见；padding
+  token 仅自注意，避免整行 `-inf` 产生 NaN）。
+- train 态新增内部输出 `dn_ref_boxes`（加噪参考框）以及既有 `dn_*` 键；**推理态契约不变**
+  （eval 无 DN 分支、输出仍为 `{"logits", "boxes"}`）。
 
 #### C-MOD-10 backbone 契约
 
@@ -214,8 +225,10 @@
 | `centernet` | `CenterNetDetector` | 自带热图峰值解码 | — |
 | `detr` / `dino` / `rtdetr` / `rtdetr_full` / `deformable_detr` | 对应 `*Detector` | `detr_decode` | `dino` 的 `needs_batch=True` |
 
-检测器注册键 + snake_case 双注册由 `02-registry.md` 统一说明；anchor 语义与 assigner 的
-`scales` 约定不一致（FCOS `scales` 被当面积用）→ `BUG-006`。
+检测器注册键 + snake_case 双注册由 `02-registry.md` 统一说明；FCOS assigner 的 `scales`
+为**边长**语义（`scales[lvl] <= max(gw,gh) < scales[lvl+1]`，与官方 `scale_ranges` 等价；
+`BUG-006` fixed@54bf320），`min_pos` 回退为全局、框内、不覆盖其它 GT；配置数值不变但
+层级分配/正样本数/loss 改变，历史 FCOS 结果不可比。
 
 #### C-MOD-16 `LinearClassifier`
 
@@ -236,7 +249,7 @@
 | 能力声明 | `supported_tasks = ("multi_task_classification",)`（类属性） |
 | 前向 | `forward(x, task: Sequence[str] \| None = None, **kwargs) -> dict[str, Tensor]`；`task=None` 跑全部头（整批），给定则按样本路由、未出现任务不出现在返回 dict |
 | 异常 | `task` 长度 ≠ batch、含未注册任务名 → `ValueError` |
-| 约束 | P3 不向各头透传 `labels`，路由式训练下 margin 头**不在支持范围**（不会报错，但 margin 静默失效）；DDP/`torch.compile` 包装下由 `MultiTaskClassificationTask` 自行 unwrap 模型（对照 `BUG-001`） |
+| 约束 | P3 不向各头透传 `labels`，路由式训练下 margin 头**不在支持范围**（不会报错，但 margin 静默失效）；DDP/`torch.compile` 包装下任务侧先 `_unwrap_model` 再读 `task_names`/`num_classes`（与 `BUG-001` 同机制，已生效） |
 
 #### C-MOD-18 `SegmentationModel`
 
@@ -296,9 +309,11 @@
   抛带安装提示的错误；`torchvision` 非必需（`postprocess` 纯 PyTorch）；`onnx` 只在导出层
   （见 `08-export.md`）。
 - 降级行为：`torch.compile` 由 Trainer 包装层处理（失败降级并告警），不属于模型契约；
-  DDP 包装不改变模型语义，但会改变 `decode` 可见性（`BUG-001`）。
-- 已知偏差（本文件相关）：`BUG-001`（DDP decode）、`BUG-005`（DINO）、`BUG-006`（FCOS
-  assigner 面积语义）、`BUG-011`（YOLOv9 PGI）、`BUG-015`（DETR 系损失归一化）、
+  DDP 包装不改变模型语义，但**不转发**自定义方法/类属性——消费端须先剥包装（`BUG-001`
+  fixed@6668fe4，`DR-MODEL-03/05`）。
+- 已修复（v2.0.2 P0 批次，`ADR-0012`）：`BUG-001`（DDP decode/needs_batch）、`BUG-005`
+  （DINO 去噪目标/mask）、`BUG-006`（FCOS `scales` 边长语义）不再列为待修。
+- 已知偏差（本文件相关）：`BUG-011`（YOLOv9 PGI）、`BUG-015`（DETR 系损失归一化）、
   `BUG-016`~`BUG-027`（各模型数值/结构缺陷）、`BUG-023`（多尺度头/层数校验）、
   `BUG-053`（异常族）、`BUG-050`（`pretrained_backbone` 未接线/误告警）。
 
@@ -310,6 +325,9 @@
   ADR-0009）；`use_giou` 已在 2.0.1 彻底移除，配置里再写会 `TypeError`，迁移见 CHANGELOG。
 - v1.1.1：`fcos/yolo/retinanet` 展平索引修复会改变检测指标数值，历史指标不可直接比较
   （ADR-0009）。
+- v2.0.2 正确性批次（`ADR-0012`）：DINO 训练态去噪目标/mask 与新增内部输出 `dn_ref_boxes`
+  会改变训练轨迹（推理不变）；FCOS `scales` 改为边长语义会改变层级分配与指标——历史
+  DINO/FCOS 结果不可比。
 - 模块重构须保持 `from dvisionix.models import <name>` 可用；顶层 `__all__` 新增名字不算
   破坏性变更，删除/改名必须走 ADR + CHANGELOG（同步规则见 `AGENTS.md` §4.3）。
 

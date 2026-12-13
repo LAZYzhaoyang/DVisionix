@@ -64,7 +64,15 @@ marker 注册在 `pyproject.toml` 的 `[tool.pytest.ini_options].markers`，并�
 | `tests/test_model_contracts.py` | `decode` 统一契约 | MODELS 中所有 detectors 模块的检测器：`decode` 存在、前两个位置参数为 `(preds, image_hw)`、接受 `score_threshold`/`iou_threshold`/`max_detections`；注册表非空自检 | 秒级 |
 | `tests/test_e2e_configs.py` | 装配层可训练性 | 自动发现的可训练配置各完整执行 `tools/train.py main()`（1 epoch），断言 `history.csv` 与 `config.resolved.yaml` 存在；合成数据 train/val 不重叠且可复现；发现逻辑自检。只断言「能跑完」不等于「训练正确」（`TD-025`） | 慢（受配置数影响） |
 | `tests/test_packaging.py` | 发行物 | 构建 wheel；断言 `config/defaults/*.yaml` 在包内、`tests/` 不在包内、`Requires-Dist` 声明运行时依赖、干净安装后可 `Config.from_default()` | 慢（构建 wheel） |
-| `tests/test_training/test_ddp_cpu.py` | CPU gloo DDP | 单进程 vs 2 进程全局指标在 `1e-6` 内一致；指标用全部 rank 而非 rank0 分片；受限沙箱无命名管道时给出明确原因并 skip | 中 |
+| `tests/test_training/test_ddp_cpu.py` | CPU gloo DDP | 单进程 vs 2 进程全局指标在 `1e-6` 内一致；指标用全部 rank 而非 rank0 分片；**v2.0.2 起覆盖全局验证标量、history `val_loss` 全局化、scheduler LR/状态同步**（`BUG-002/003` 回归）；受限沙箱无命名管道时给出明确原因并 skip | 中 |
+| `tests/test_training/test_ddp_validation_decode.py` | 包装模型验证步 | 检测/MaskFormer 验证步必须先剥 DDP/compile 包装再 `decode`；`needs_batch` 从真实模型读；含 CPU gloo 2 进程用例（`BUG-001` 回归） | 中 |
+| `tests/test_training/test_ema_cuda_resume.py` | GPU + resume 链路 | CPU checkpoint 的 EMA 影子恢复到 CUDA 模型后可继续训练（`BUG-004` 回归，需 GPU） | 高（本机 GPU 可跑，CI skip） |
+| `tests/test_data/test_preset_splits.py` | 公开数据集预设 split | `train=False` 取 val、显式 split 优先、扁平布局验证侧报错、train/val 样本不重叠、`data.split`/`image_set` 抛 `ConfigError`（`BUG-007` 回归） | 秒级（monkeypatch/临时目录，不联网） |
+| `tests/test_data/test_preset_collate.py` | 预设 collate 回退 | 类级 `staticmethod` 回退、显式参数优先、检测/分割预设 DataLoader 能出 batch（`BUG-008` 回归） | 秒级 |
+| `tests/test_data/test_seg_background.py` | 分割背景类 | init_dataset 草稿 `classes[0]`、缺背景/位置非 0 的 spec 报错、检测 spec 不受影响、init→check 端到端类别数（`BUG-009` 回归） | 秒级 |
+| `tests/test_export/test_export_best_onnx_ddp.py` | DDP 自动导出 | 非 rank0 不写、单进程行为不变、仅 rank0 产出 ONNX/sidecar（CPU gloo 2 进程，`BUG-010` 回归） | 中 |
+| `tests/test_models/test_dino_denoising_targets.py` | DINO 去噪监督语义 | 回归目标=干净 GT、负样本分类目标=背景类、主/DN 隔离 mask 生效、主分支不受 DN token 内容影响、梯度有限（`BUG-005` 回归） | 秒级 |
+| `tests/test_models/test_fcos_assigner_scales.py` | FCOS `scales` 边长语义 | 按边长做层级分配、`min_pos` 全局框内回退且不覆盖其它 GT、官方参数下各层正样本、center sampling（`BUG-006` 回归） | 秒级 |
 | `tests/test_training/test_ddp_smoke.py` | 真实多卡 DDP | 2 进程 NCCL 训练冒烟；**必须由 `torchrun` 启动**且需 2+ CUDA 卡，否则 skip | 高（当前无 CI 覆盖） |
 
 ### 2.4 E2E 门禁机制
@@ -177,8 +185,8 @@ flowchart LR
 
 ## 5. 已知缺口
 
-- **GPU / DDP / AMP 零 CI 覆盖**（`TD-023`）：CI 只安装 CPU 版 torch，`cuda` 用例全部 skip，`test_ddp_smoke.py` 需 2+ CUDA 卡（永不执行），AMP 的 CUDA 用例在 CPU-only CI 被 skip、只跑 CPU 精度无关用例，release 也无 GPU。后果：P0 级多卡缺陷（`BUG-001`/`BUG-002`/`BUG-003`/`BUG-004` 等）无法由 CI 发现，只能在多卡机器上人工验证。
-- **E2E 只覆盖合成数据与 `configs/{classification,detection,segmentation}`**：`configs/examples/` 的外部真实数据模板被排除，DVX 真实数据链路（含 `BUG-007`/`BUG-008`/`BUG-048` 所在路径）在 CI 中零覆盖；真实数据验收用例在 CI 恒 skip（`TD-029`）。
+- **GPU / DDP / AMP 零 CI 覆盖**（`TD-023`）：CI 只安装 CPU 版 torch，`cuda` 用例全部 skip，`test_ddp_smoke.py` 需 2+ CUDA 卡（永不执行），AMP 的 CUDA 用例在 CPU-only CI 被 skip、只跑 CPU 精度无关用例，release 也无 GPU。v2.0.2 P0 批次已把 `BUG-001`/`BUG-002`/`BUG-003` 的回归放进 **CPU gloo 双进程**用例（`test_ddp_cpu.py`、`test_ddp_validation_decode.py`），使这些缺陷在 CI 可被捕获；但真实 NCCL 与 GPU 专属路径（如 `test_ema_cuda_resume.py`）仍只能人工验证。
+- **E2E 只覆盖合成数据与 `configs/{classification,detection,segmentation}`**：`configs/examples/` 的外部真实数据模板被排除；公开预设的 split/collate 修复已有 CPU 单测（`test_preset_splits.py`/`test_preset_collate.py`，`BUG-007/008` 回归），但 DVX 真实数据链路与预设的真实下载目录布局在 CI 中仍零覆盖（`BUG-048` 所在路径、`TD-029`/`TD-036`）。
 - **发布无测试门禁**（`TD-028`，见 [tech-debt.md](../todo/tech-debt.md)）：tag 直接发布、job 之间无 `needs`、无 tag-版本一致性校验、sdist 未校验内容；TestPyPI/PyPI environment 需人工预先登记。
 - **文档检查未接入**：`tools/check_docs.py` 已存在但 CI 无对应步骤，索引完整性/元信息头/ID 引用目前靠人工评审（P6 计划接入）。
 - **基线数字漂移风险**：`ci.yml` 注释、`pyproject.toml` 注释与根 `README.md` 都可能残留旧基线；唯一可信来源是 `docs/todo/status.md` 与 CI 产物，文档声称的历史数字不可复现时按 `BUG`/`TD` 处理。

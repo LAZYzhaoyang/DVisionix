@@ -51,7 +51,7 @@ sequenceDiagram
 - **`fit` 的固定顺序**：seed → 三级契约校验 → 包装模型 → 优化器/调度器 → resume → 分布式 loader → `on_train_begin` → epoch 循环 → `on_train_end` → CSV。契约校验必须在 `_wrap_model` **之前**，否则拿到的是 DDP/compile 包装对象且失败时已构造优化器。
 - **`_wrap_model` 内部顺序**：`model.to(device)` → `channels_last`（失败告警忽略）→ `torch.compile`（失败自动降级）→ `DistributedDataParallel`。compile 必须在 DDP 之前，否则 DDP 会包住 compile 的动态图。
 - **epoch 循环**：训练与验证都走 `_run_epoch`（验证分支复用 `_evaluate`，与独立 `validate()` 同一实现）；`on_validation_epoch_end` **只能调一次**（它是 compute+reset，再调一次会得到全 0 指标覆盖正确值，`DR-TRAIN-02`）。
-- **scheduler 在 validation 之后、`on_epoch_end` 之前 step**；monitor 键不存在时静默不 step（`DR-TRAIN-03`、`BUG-035`）。
+- **scheduler 在 validation 之后、`on_epoch_end` 之前 step**；monitor 键不存在时静默不 step（`DR-TRAIN-03`、`BUG-035`）；DDP 下只有 rank0 执行 step，随后广播 LR 与 scheduler 状态（`DR-TRAIN-13`、`BUG-003` fixed@fd22146）。
 
 ### 2.2 回调顺序与职责
 
@@ -62,7 +62,7 @@ sequenceDiagram
 | `ProgressBar` | Trainer 默认 | `on_epoch_begin`、`on_batch_end`、`on_epoch_end` | console 进度与 batch/epoch 摘要 | — |
 | `ModelCheckpoint` | `build_callbacks`（总是构建） | `on_epoch_end` | 按 `checkpoint.monitor`/`mode` 写 `best.pt`；`save_last` 写 `last.pt`；可选 `filename` 模板与 `save_every_n_epochs`/`max_epoch_checkpoints` | monitor 键不存在则 best 永不产出（`DR-TRAIN-03`） |
 | `EarlyStopping` | `training.early_stopping.enabled` | `on_epoch_end` | patience/min_delta 判定；`restore_best_weights` 从磁盘恢复 best | 仅 rank0 决策并广播；DDP/compile 下从磁盘恢复会静默失败（`BUG-029`） |
-| `EMA` | `training.ema.enabled` | `on_train_begin`、`on_batch_end`、`on_validation_begin/end`、`on_train_end` | 只为浮点参数/buffer 建影子；验证期换入 EMA、结束恢复；warmup decay；可选 `ema_last.pt` | GPU+resume 设备不匹配（`BUG-004`）；按 micro-batch 更新（`BUG-034`）；`ema_last.pt` 无 rank0 守卫（`BUG-055`） |
+| `EMA` | `training.ema.enabled` | `on_train_begin`、`on_batch_end`、`on_validation_begin/end`、`on_train_end` | 只为浮点参数/buffer 建影子；验证期换入 EMA、结束恢复；warmup decay；影子随模型设备重建（resume/搬设备自愈）；可选 `ema_last.pt`（恒 CPU float） | 按 micro-batch 更新（`BUG-034`）；`ema_last.pt` 无 rank0 守卫（`BUG-055`）；GPU+resume 设备不匹配已修（`BUG-004` fixed@3ffe6cc） |
 | `DistillCallback` | **仅编程式**（需教师权重实例，配置不支持） | `on_train_begin`、`on_batch_begin`、`on_epoch_end` | logits/特征蒸馏，把教师输出挂到 `trainer.teacher_logits` | 无配置入口（`TD-009`）、无测试覆盖 = 文档能力与配置路径脱节 |
 
 补充：`CallbackList.state_dict()/load_state_dict()` 逐回调透传，checkpoint 里以 `callbacks_state_dict` 存取（`ModelCheckpoint` 存 `best_value`、`EarlyStopping` 存计数、`EMA` 存影子权重）；不在列表里的自定义状态不会自动进 checkpoint。
@@ -71,14 +71,14 @@ sequenceDiagram
 
 | 关注点 | rank0 | 其他 rank | 规则/缺陷 |
 |---|---|---|---|
-| 写盘（CSV/JSONL/TensorBoard） | 写 | 跳过 | `DR-TRAIN-01`；rank≠0 的 `val_*` 恒为 0，写出来是假指标 |
+| 写盘（CSV/JSONL/TensorBoard） | 写 | 跳过 | `DR-TRAIN-01`；非 rank0 的任务指标不完整（`val_*` 的任务指标为空，但验证标量已是全局值） |
 | 早停决策 | 决策 → `broadcast_object_list` 广播 `stop_training` | 只接收 | 各 rank 独立决策会先退出者让其余 rank 进集合通信永久 hang |
-| 验证指标 | 所有 rank `all_gather` preds/targets 到 CPU，rank0 更新任务指标 | 本地 `val_loss` 仍是**分片值** | 标量 loss 无 all-reduce（`BUG-002`）；早停/best 只看 rank0 分片 |
+| 验证指标 | 所有 rank `all_gather` preds/targets 到 CPU，rank0 更新任务指标；验证**标量**按样本数加权 all-gather 成全局值 | 同左（拿到同一份全局标量） | `BUG-002` fixed@37bc823：`val_loss`/best/早停/plateau 已是全局口径；`train_*` 仍本地分片（`TD-034`） |
 | 模型同步 | 每步 DDP 梯度 all-reduce | — | 训练 loss 日志是本地分片，跨 rank 不可比 |
-| scheduler | 各 rank 独立 `step()` | 各 rank 独立 `step()` | 无 rank 判断；权重本应同步但 LR 可能静默分叉（`BUG-003`） |
+| scheduler | rank0 `step()` → 广播 LR + scheduler 状态 | 不 step，按广播写入 LR/状态 | `BUG-003` fixed@fd22146：LR 不再静默分叉 |
 | 随机种子 | 入口 `set_seed(seed)` 保证模型初始化一致；`fit` 内 `seed+rank` 制造 per-rank 随机性 | 同左 | `DR-TRAIN-08`；resume 的 RNG 广播与 worker RNG 仍有缺口（`BUG-033`） |
 | 采样 | `DistributedSampler(shuffle=True)` + `drop_last=True` | 同左 | val 也用 sampler 且 `drop_last`，指标口径偏移（`BUG-032`）；val 每 rank 0 batch 时直接 raise |
-| decode | `task.validation_step` 对 `self.model`（已被 DDP 包装）调 `model.decode` | 同左 | 检测/MaskFormer 会崩，多任务分类已 unwrap（`BUG-001`） |
+| decode | `task.validation_step` 先 `_unwrap_model` 再调 `decode` | 同左 | 包装层不转发自定义方法（`BUG-001` fixed@6668fe4） |
 
 ### 2.4 AMP、梯度累积、compile 与 channels_last
 
@@ -130,8 +130,8 @@ sequenceDiagram
 | 文本日志 | `work_dir/logs/<logger>_<timestamp>.log` | 各 rank 本地 | console 摘要 + 文件 |
 | TensorBoard | `work_dir/tb/` | rank0 | tag 形如 `epoch/<metric>`（`DR-ART-05`） |
 | `checkpoints/best.pt` / `last.pt` | `work_dir/checkpoints/` | rank0 | 完整 checkpoint；`save_best_only`/`save_last` 控制 |
-| `ema_last.pt` | `work_dir/checkpoints/` | **无 rank0 守卫** | DDP 多 rank 竞争写（`BUG-055`） |
-| `best.onnx` + `.json` | `work_dir/` | **无 rank0 守卫** | DDP 竞争写（`BUG-010`）；训练结束 best-effort，失败只告警 |
+| `ema_last.pt` | `work_dir/` | **仍无 rank0 守卫** | 内容恒为 CPU float（`BUG-004` fixed@3ffe6cc）；DDP 多 rank 竞争写（`BUG-055` open） |
+| `best.onnx` + `.json` | `work_dir/` | **rank0**（已生效） | DDP 下仅 rank0 导出（`BUG-010` fixed@5c3b316）；训练结束 best-effort，失败只告警 |
 
 格式的权威定义在 [artifact-contract.md](../domain/artifact-contract.md)；本表只描述归属与生成时机。
 
@@ -149,7 +149,7 @@ sequenceDiagram
 | seed 策略 | `DR-TRAIN-08` | 入口 seed 保证各 rank 模型初始化一致；`fit` 内 `seed+rank` |
 | workdir 命名 | `DR-TRAIN-09` | 时间戳-哈希 / torchrun 确定性哈希；工作目录在库外 |
 | checkpoint schema | `DR-TRAIN-10`、`DR-TRAIN-11`、`DR-TRAIN-12` | 字段固定、版本/类型/哈希校验、包装前缀剥离 |
-| DDP 指标与调度语义 | `DR-TRAIN-13` | 标量 loss 是本地分片、无 all-reduce；scheduler 各 rank 独立 step——**待修**（`BUG-002`/`BUG-003`） |
+| DDP 指标与调度语义 | `DR-TRAIN-13` | 验证标量按样本数加权全局化、各 rank 一致；scheduler 仅 rank0 step 并广播 LR/状态（`BUG-002/003` fixed）；`train_*` 标量仍本地分片（`TD-034`） |
 | 契约校验时机 | `DR-TRAIN-14` | 训练前（模型/数据）与首个训练 batch（字段）；顺序在 wrap 之前 |
 
 ## 4. 扩展点与修改指南
@@ -157,18 +157,15 @@ sequenceDiagram
 - **新增回调**：在 `training/callbacks/` 新建文件并继承 `Callback`；需要 resume 的状态实现 `state_dict`/`load_state_dict`；需要 rank0 语义的显式判断 `trainer._is_rank0()`；若要配置驱动，在 `training/builder.py:build_callbacks` 增加分支（并同步 `config/schema.py` 白名单）。
 - **新增任务**：见 [02-data-flow.md](02-data-flow.md) 的「扩展点与修改指南」；任务负责 `training_step`/`validation_step`/`configure_optimizers`/`build_transforms` 与能力声明，Trainer 不改。
 - **训练核心路径改动**（DDP/AMP/resume/workdir/早停）：属 `AGENTS.md` 的「高风险停手条件」，必须先由人决策；改动需同步本页、`docs/domain/training-semantics.md`、`docs/domain/artifact-contract.md`、`docs/contracts/05-training.md`、`CHANGELOG`，行为变化追加 ADR。
-- **验证方式**：`pytest tests/test_training -q`；改 DDP 逻辑跑 `pytest tests/test_training/test_ddp_cpu.py -q`；改产物跑 `tests/test_checkpoint_contract.py` 与 `test_workdir_resume.py`；改回调跑 `test_ema_contract.py`/`test_reliability_fixes.py`。GPU/DDP 真实链路**没有** CI 覆盖（见 [04-quality-gates.md](04-quality-gates.md) 的「已知缺口」）。
+- **验证方式**：`pytest tests/test_training -q`；改 DDP 逻辑跑 `pytest tests/test_training/test_ddp_cpu.py -q`（含全局验证标量 / scheduler 同步用例）与 `tests/test_training/test_ddp_validation_decode.py`（包装模型 decode/needs_batch）；改产物跑 `tests/test_checkpoint_contract.py` 与 `test_workdir_resume.py`；改回调跑 `test_ema_contract.py`/`test_reliability_fixes.py`、GPU 场景跑 `test_ema_cuda_resume.py`。GPU/DDP 真实链路**没有** CI 覆盖（见 [04-quality-gates.md](04-quality-gates.md) 的「已知缺口」）。
 
 ## 5. 已知缺口：多卡缺陷清单
 
-以下缺陷来自 P0/P1/P2 审计，当前代码**未修**；严重度、证据行号与目标版本见 `docs/todo/bugs.md`。
+下表只列**仍未修**的 P1/P2 缺陷（P0 批次 `BUG-001`…`BUG-010` 已修复，见 `ADR-0012` 与
+[bugs.md](../todo/bugs.md) 的 `fixed` 记录）；严重度、证据行号与目标版本见 `docs/todo/bugs.md`。
 
 | BUG | 严重度 | 影响 |
 |---|---|---|
-| `BUG-001` | P0 | DDP 下检测/MaskFormer 验证步对包装模型调 `decode` 崩溃；多任务分类已 unwrap，其它任务未修 |
-| `BUG-002` | P0 | DDP 验证标量 loss 无 all-reduce，是 rank0 分片；best/早停基于分片值 |
-| `BUG-003` | P0 | DDP 下 scheduler 各 rank 独立 step，LR/权重可静默分叉 |
-| `BUG-004` | P0 | EMA + GPU + resume 设备不匹配崩溃 |
 | `BUG-028` | P1 | resume 后 `history.csv`/`best_metrics.csv` 被覆盖；`best_epoch` 变相对下标 |
 | `BUG-029` | P1 | EarlyStopping 从磁盘恢复 best 在 DDP/compile 下静默不加载；非 rank0 不恢复 |
 | `BUG-032` | P2 | `DistributedSampler` 未 `drop_last`：padding 复制样本、val 指标口径偏移 |
@@ -176,7 +173,12 @@ sequenceDiagram
 | `BUG-034` | P2 | EMA 在累积窗口内按 micro-batch 更新，等效 decay 被幂次化 |
 | `BUG-055` | P2 | `ema_last.pt` 无 rank0 守卫，DDP 多 rank 竞争写 |
 
-相邻缺口（非多卡专属）：`BUG-010`（DDP 下 `best.onnx` 竞争写）、`BUG-035`（one_cycle 语义/compile 降级承诺/scheduler monitor 静默不 step）、`BUG-036`（`LinearEvalTask` 无默认指标 + monitor 失效导致永不产出 best）、`BUG-050`（配置键未接线/误告警）。**在 GPU/DDP 上做结论前先查 `docs/todo/bugs.md` 的状态列。**
+已修复（v2.0.2 P0 批次，`ADR-0012`）：`BUG-001`（DDP 验证 decode）、`BUG-002`（验证标量
+全局化）、`BUG-003`（scheduler rank0+广播）、`BUG-004`（EMA resume 设备）、`BUG-010`
+（DDP 下 `best.onnx` 仅 rank0）。仍待处理的相邻缺口：`TD-034`（`train_*` 标量仍分片）、
+`BUG-035`（one_cycle 语义/compile 降级承诺/scheduler monitor 静默不 step）、
+`BUG-036`（`LinearEvalTask` 无默认指标 + monitor 失效导致永不产出 best）、
+`BUG-050`（配置键未接线/误告警）。**在 GPU/DDP 上做结论前先查 `docs/todo/bugs.md` 的状态列。**
 
 ## 6. 相关文档
 

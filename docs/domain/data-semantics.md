@@ -3,7 +3,7 @@
 > 状态: 生效
 > 受众: agent
 > 更新触发: 修改 DVX spec/schema、类别表、切分算法、labelme 解析、预设数据集或 `data.data_type` 语义时必须同步本页
-> 相关: `DR-DATA-01`–`DR-DATA-11`、`ADR-0004`、`BUG-007`、`BUG-008`、`BUG-012`、`BUG-013`、`BUG-051`、`docs/todo/unimplemented.md`（P2 交付）
+> 相关: `DR-DATA-01`–`DR-DATA-11`、`ADR-0004`、`ADR-0012`、`BUG-012`、`BUG-013`、`BUG-014`、`BUG-048`、`BUG-051`、`docs/todo/unimplemented.md`（P2 交付）
 
 本页规定「数据长什么样、类别 id 怎么来、切分保证了什么、不保证什么」。数据语义错误通常不会让训练崩溃，而是让指标偏乐观或不可复现，因此每条规则都给出可执行判断与代码证据。
 
@@ -11,7 +11,7 @@
 
 ### 1.1 两个基础语义（读规则前必看）
 
-**类别表 = label id 的唯一来源。** `dvx_dataset.yaml` 的 `classes`（多任务为 `tasks[*].classes`）顺序即 label id：第 i 个名字对应 id=i。构造 `ClassTable` 时重名/空名报错（`data/spec/classes.py:44-69`），标注中出现未登记名字报 `AnnotationError`（`data/spec/classes.py:94-101`、`data/parsers/labelme.py:336-343`）。因此**调整 classes 顺序 = 改变标签语义**，历史实验不可比，属于高风险变更。
+**类别表 = label id 的唯一来源。** `dvx_dataset.yaml` 的 `classes`（多任务为 `tasks[*].classes`）顺序即 label id：第 i 个名字对应 id=i。构造 `ClassTable` 时重名/空名报错（`data/spec/classes.py:44-69`），标注中出现未登记名字报 `AnnotationError`（`data/spec/classes.py:94-101`、`data/parsers/labelme.py:336-343`）。**分割 spec 额外要求 `classes[0] == "__background__"`**（公开常量 `SEGMENTATION_BACKGROUND_CLASS`，`data/spec/schema.py:411-418`；栅格化背景固定填 0，`BUG-009` fixed@751da65）。因此**调整 classes 顺序 = 改变标签语义**，历史实验不可比，属于高风险变更。
 
 **`data_type` 描述标注形态，并唯一决定 `layout`。** 合法组合见 `data/spec/schema.py:56-65`：
 
@@ -30,7 +30,7 @@
 
 | ID | 规则（可执行判断） | 原因 | 代码位置 | 检查方式 | 状态 |
 |---|---|---|---|---|---|
-| `DR-DATA-01` | classes 顺序=label id；重名/空名/未知 label 必须报错 | id 一旦漂移历史指标不可比 | `data/spec/classes.py:44-101`；`data/spec/schema.py:396-407` | `tests/test_data/test_dvx_classes.py` | 生效 |
+| `DR-DATA-01` | classes 顺序=label id；重名/空名/未知 label 必须报错；分割 spec 的 `classes[0]` 必须是 `__background__` | id 一旦漂移历史指标不可比；背景类错位会被当 0 号前景类 | `data/spec/classes.py:44-101`；`data/spec/schema.py:59,396-418` | `tests/test_data/test_dvx_classes.py`、`tests/test_data/test_seg_background.py` | 生效（`BUG-009` fixed@751da65） |
 | `DR-DATA-02` | data_type↔layout 只能取合法组合；data_type 描述标注形态 | 扫描器/字段形态由它唯一决定 | `data/spec/schema.py:56-65,326-352` | `tests/test_data/test_dvx_spec.py` | 生效 |
 | `DR-DATA-03` | 切分非破坏 + 不重叠/全覆盖/train 非空 | 索引即切分结果，重叠=泄漏、漏样本=静默丢数据 | `data/spec/split.py:741-805` | `tests/test_data/test_dvx_split.py` | 生效 |
 | `DR-DATA-04` | ratio 确定性（rel_path 排序+seed）与配额/空 train 规则 | 同 seed 必须复现；空 train 无法训练 | `data/spec/split.py:265-349,608-620` | `test_deterministic_same_seed` 等 | 生效 |
@@ -39,7 +39,7 @@
 | `DR-DATA-07` | labelme：ignore_labels 丢弃、其余形状计 skip、空 shapes 保留、缺 JSON 汇总告警一次、未知 label 报错 | 标注噪声必须可解释且不静默 | `data/parsers/labelme.py:278-343` | `tests/test_data/test_dvx_parsers.py` | 生效 |
 | `DR-DATA-08` | `parse.labelme.image_data` 默认 `ignore`（记账+汇总告警），`error` 才报错 | imageData 会让数据集体积翻倍且通常无用 | `data/spec/schema.py:74-75,158-161,462-466`；`data/parsers/labelme.py:191-198` | `tests/test_data/test_dvx_parsers.py` | 生效 |
 | `DR-DATA-09` | `"shapes": []` 是合法**负样本**，不得丢弃 | 丢弃负样本会让模型把「无目标」当成异常/虚警上升 | `data/parsers/labelme.py:144-146,26-27`；`data/dvx_dataset.py:371-387` | `tests/test_data/test_dvx_dataset.py` | 生效 |
-| `DR-DATA-10` | 训练/验证不得共享样本：DVX 由 split 保证；公开数据集预设必须按 train/split 真正分开 | val==train 时指标含泄漏 | `tools/train.py:174-235`；`data/presets.py:31-36,197-207` | `test_e2e_configs.py` 合成数据用例 | 待修（BUG-007/008，见 docs/todo/bugs.md） |
+| `DR-DATA-10` | 训练/验证不得共享样本：DVX 由 split 保证；公开数据集预设由训练入口分别以 `train=True/False` 构造并推导不同 split，显式 `data.split`/`data.image_set` 被拒绝 | val==train 时指标含泄漏 | `tools/train.py:196-226`；`data/presets.py:36-58,71-120` | `tests/test_data/test_preset_splits.py`、`test_e2e_configs.py` 合成数据用例 | 生效（`BUG-007` fixed@6b45ae8、`BUG-008` fixed@b0dd1ee） |
 | `DR-DATA-11` | `DVXDataset` 不注册 `DATASETS`（直接实例化）；公开属性只读 | 注册后 `build_dataset` 无法携带 spec/split 语义，硬塞会误用 | `data/dvx_dataset.py:65,136-194`；`data/__init__.py:21,63` | `tests/test_data/test_dvx_dataset.py` | 生效 |
 
 ## 2. 规则详情
@@ -48,12 +48,12 @@
 
 | 字段 | 内容 |
 |---|---|
-| 规则 | 数据集类别表以 `dvx_dataset.yaml` 的 `classes` 为唯一来源，顺序即 id；重名、空名、非字符串必须抛 `DatasetSpecError`；标注出现未登记名字必须抛 `AnnotationError` 并列出最多 5 个样例，不得静默跳过或新建类别。 |
-| 原因 | label id 是 checkpoint/指标/真实数据的共同索引；一旦顺序变化，历史模型与数据集不再可比（`ADR-0004` 的 DVX 标准）。 |
-| 代码位置 | 实现：`dvisionix/data/spec/classes.py:44-69`（构造校验）、`:82-101`（未知类别）、`:103-125`（反向查名越界）；`data/spec/schema.py:396-407`（classes 非空且唯一）。消费：`data/parsers/folder.py:49-78,224-229`（按 spec.classes 构表）、`data/parsers/labelme.py:311-313,336-343`。 |
-| 检查方式 | `tests/test_data/test_dvx_classes.py`；`tests/test_data/test_acceptance_real_data.py` 固定真实数据 cls 的 5 类顺序。 |
-| 违反后果 | 标签语义漂移；训练/评估/导出三方类别错位且无报错。 |
-| 关联 | `DR-DATA-02`、`DR-BOX-01`；`BUG-009`（分割草稿缺 `__background__` 使背景被当 0 号前景类）。 |
+| 规则 | 数据集类别表以 `dvx_dataset.yaml` 的 `classes` 为唯一来源，顺序即 id；重名、空名、非字符串必须抛 `DatasetSpecError`；标注出现未登记名字必须抛 `AnnotationError` 并列出最多 5 个样例，不得静默跳过或新建类别。**分割 (`data_type: segmentation`) 额外要求 `classes[0] == "__background__"`**（公开常量 `SEGMENTATION_BACKGROUND_CLASS`），违反抛 `DatasetSpecError` 并提示「栅格化背景固定填 0，请把 `__background__` 放在 classes 首位」；`tools/init_dataset.py --data-type segmentation` 生成的草稿会固定补 0 号背景并去重。 |
+| 原因 | label id 是 checkpoint/指标/真实数据的共同索引；一旦顺序变化，历史模型与数据集不再可比（`ADR-0004` 的 DVX 标准）。分割栅格化背景固定 0，若 0 号是前景类，背景像素会被当作该前景类 → 标签语义错、mIoU 偏乐观（`BUG-009`）。 |
+| 代码位置 | 实现：`dvisionix/data/spec/classes.py:44-69`（构造校验）、`:82-101`（未知类别）、`:103-125`（反向查名越界）；`data/spec/schema.py:59`（`SEGMENTATION_BACKGROUND_CLASS`）、`:396-407`（classes 非空且唯一）、`:411-418`（分割 0 号背景强制）；`tools/init_dataset.py:62-70,215-216`（草稿补背景/去重）。消费：`data/parsers/folder.py:49-78,224-229`（按 spec.classes 构表）、`data/parsers/labelme.py:311-313,336-343`。 |
+| 检查方式 | `tests/test_data/test_dvx_classes.py`；`tests/test_data/test_seg_background.py`（草稿 `classes[0]`、缺背景/位置非 0 报错、检测 spec 不受影响、init→check 端到端类别数 N+1）；`tests/test_data/test_acceptance_real_data.py` 固定真实数据 cls 的 5 类顺序。 |
+| 违反后果 | 标签语义漂移；训练/评估/导出三方类别错位且无报错；分割背景被当 0 号前景类（`BUG-009` fixed@751da65）。 |
+| 关联 | `DR-DATA-02`、`DR-BOX-01`、`DR-BOX-06/07`；`BUG-009`（fixed）、`ADR-0012`。 |
 
 ### DR-DATA-02 data_type↔layout 合法组合、data_type 描述标注形态
 
@@ -143,16 +143,16 @@
 | 违反后果 | 负样本丢失 → 虚警/误检偏高且不可解释。 |
 | 关联 | `DR-DATA-07`、`DR-BOX-01`。 |
 
-### DR-DATA-10 训练/验证不得共享样本（当前公开数据集预设违反 → 见 BUG-007/008）
+### DR-DATA-10 训练/验证不得共享样本（公开数据集预设已由 train 推导 split）
 
 | 字段 | 内容 |
 |---|---|
-| 规则 | 同一次训练中 train 与 val 的样本集合必须不相交：DVX 数据源由 `build_splits` 保证；合成数据源必须用不同 split 前缀与不同缓存文件；公开数据集预设必须**真正**按 `train`/`split` 参数取不同子集，不得因参数被吞掉而让 val 退化成 train。 |
-| 原因 | val==train 时验证指标含泄漏、早停/best checkpoint 全部基于训练集，模型选择失效。 |
-| 代码位置 | 实现：`tools/train.py:174-179`（DVX 分别取 train/val split）、`:82-136,187-193`（合成数据不同 `split` 前缀）、`:194-207`（预设数据源传 `train=True/False`）。缺陷：`data/presets.py:31-36`（`_ImageFolderDataset` 不用 `train`、`split` 缺省 `"train"`）、`:197-207`（COCO 用 `split="train"` 缺省）、`:301-309`、`:312-329`（Cityscapes/ADE20K 同病）；`BaseDataset.__init__` 用实例属性 `collate_fn=None` 遮蔽预设类属性（`data/base.py:63-74`）→ `BUG-008`。 |
-| 检查方式 | `tests/test_e2e_configs.py:119-135`（合成数据 val∩train=∅）；公开数据集预设当前**无** CPU 可跑的防泄漏测试。 |
-| 违反后果 | 验证指标偏乐观、早停失效；检测/分割预设还会因 collate 失效在首个 batch 崩溃（`BUG-007`/`BUG-008`）。 |
-| 关联 | `DR-DATA-03`、`DR-BOX-09`；`BUG-007`、`BUG-008`。 |
+| 规则 | 同一次训练中 train 与 val 的样本集合必须不相交：DVX 数据源由 `build_splits` 保证；合成数据源必须用不同 split 前缀与不同缓存文件；公开数据集预设必须**真正**按 `train` 参数取不同子集——训练入口分别以 `train=True`/`train=False` 构造 train/val，预设内部由 `train` 推导有效 split（显式 `split`/`image_set` 仍优先），且入口**拒绝**配置里的 `data.split`/`data.image_set`（抛 `ConfigError`）。扁平 ImageFolder 布局无法区分 train/val，验证侧必须明确报 `FileNotFoundError`，不得同源回退。 |
+| 原因 | val==train 时验证指标含泄漏、早停/best checkpoint 全部基于训练集，模型选择失效（历史 P0 根因，`BUG-007`）。 |
+| 代码位置 | 实现：`tools/train.py:174-179`（DVX 分别取 train/val split）、`:82-136,187-193`（合成数据不同 `split` 前缀）、`:196-226`（预设数据源传 `train=True/False`、拒绝 `data.split`/`data.image_set`）；`dvisionix/data/presets.py:36-58`（`_resolve_split`：显式 split 优先 → `train` 推导 → 默认 train）、`:71-120`（ImageFolder：缺 split 目录/扁平布局验证侧报 `FileNotFoundError`）；`dvisionix/data/base.py:77-87`（collate 类级回退，`BUG-008` fixed@b0dd1ee）。 |
+| 检查方式 | `tests/test_data/test_preset_splits.py`（train=False→val、split 优先、缺 val/扁平布局报错、train/val 样本不重叠、`data.split`/`image_set` 抛 `ConfigError`）；`tests/test_data/test_preset_collate.py`（预设检测/分割 DataLoader 首 batch）；`tests/test_e2e_configs.py` 合成数据 val∩train=∅。 |
+| 违反后果 | 验证指标偏乐观、早停失效；检测/分割预设还会因 collate 失效在首个 batch 崩溃（`BUG-008` fixed@b0dd1ee）。 |
+| 关联 | `DR-DATA-03`、`DR-BOX-09`；`BUG-007`（fixed）、`BUG-008`（fixed）、`ADR-0012`。 |
 
 ### DR-DATA-11 DVXDataset 未注册 DATASETS、只读属性语义固定。
 
@@ -170,4 +170,4 @@
 - **上游（配置/规格）**：`DR-CFG-*` 管配置加载；`DR-DATA-01/02` 依赖 `dvx_dataset.yaml` 的 schema（`data/spec/schema.py`）。改 schema 键必须同步契约 `docs/contracts/03-data.md`。
 - **下游（训练/产物）**：`DR-TRAIN-14` 的契约校验消费 `data_type`/`num_classes`；`DR-DATA-10` 的泄漏直接污染 `DR-ART-03` 的 best checkpoint 选择；`DR-ART-02` 的指标历史只有在切分可复现（`DR-DATA-03/04`）时才有可比性。
 - **与 `BUG-013` 的边界**：本页规则保证的是「切分索引层面」的正确性；近重复/同源样本的语义去重是数据治理问题，当前切分器无 group/session 能力，必须由数据准备阶段解决。
-- **冲突处理**：代码与规则冲突时以代码为事实开 `BUG-xxx`；`DR-DATA-10` 就是已知冲突，不得按「文档说了不共享」当成现状。
+- **冲突处理**：代码与规则冲突时以代码为事实开 `BUG-xxx`；`DR-DATA-10` 的历史冲突（公开预设 val==train）已随 `BUG-007` fixed@6b45ae8 关闭，当前以本页新语义为准；分割背景类校验（`BUG-009` fixed@751da65）已生效，但 `ignore_index` 空转/背景计入 mIoU（`BUG-014`）仍是 open 的数据口径风险。

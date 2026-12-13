@@ -5,6 +5,44 @@
 
 ## [Unreleased]
 
+### 正确性修复（P0，v2.0.2 修复批次）
+
+> `BUG-001`…`BUG-010` 已全部修复、未发版；决策与取舍见
+> [ADR-0012](docs/decisions/0012-v2.0.2-correctness-fixes.md)，逐条触发条件/证据/回归测试见
+> [docs/todo/bugs.md](docs/todo/bugs.md)。以下按 BUG 顺序说明用户可感知的修复与影响面。
+
+- **`BUG-001`（DDP 验证崩溃）**：检测/MaskFormer 验证步的 `decode` 与训练步的
+  `needs_batch` 改为从**未包装**模型读取；DDP / `torch.compile` 下不再 `AttributeError`
+  或静默丢掉去噪需要的 batch（单卡行为不变）。
+- **`BUG-002`（DDP 验证标量）**：DDP 验证标量 loss 由「rank0 本地分片」改为「按样本数
+  加权的全局值」。⚠️ 行为变更/历史结果不可比：多卡 `val_loss` 及验证步标量口径改变，
+  DDP 的 history/best/早停/plateau 随之改变，历史多卡曲线不可直接比较；单卡不变。
+- **`BUG-003`（DDP scheduler）**：DDP 下 epoch 级 scheduler 改为仅 rank0 `step()` 后广播
+  LR 与 scheduler 状态。⚠️ 行为变更/历史结果不可比：多卡 LR 曲线/plateau 计数语义统一，
+  单卡不变。
+- **`BUG-004`（EMA resume 设备）**：EMA 影子随模型设备重建、设备漂移时自愈，
+  `ema_last.pt` 恒为 CPU float。⚠️ 行为变更（设备/产物设备）：GPU+resume 不再 device
+  mismatch；单卡数值不变。
+- **`BUG-005`（DINO 去噪）**：训练态去噪回归目标改为干净 GT、负样本分类目标改为背景类、
+  主/DN 自注意力隔离。⚠️ 行为变更/历史结果不可比：DINO 训练轨迹改变，推理契约不变；
+  train 态新增内部输出 `dn_ref_boxes`（加噪参考框，非回归目标）。
+- **`BUG-006`（FCOS `scales`）**：`loss.scales` 语义由「面积」改为「**边长**」（配置数值
+  不变，与 FCOS 官方 `scale_ranges` 对齐）。⚠️ 行为变更/历史结果不可比：层级分配、各层
+  正样本数与 FCOS loss 改变，历史 FCOS 结果不可比。
+- **`BUG-007`（预设数据泄漏）**：公开数据集预设的 `split`/`image_set` 默认改为 `None`，
+  由新增 `train` 参数推导（`train=True/False` → train/val 不同子集）；`build_data` 对显式
+  `data.split`/`data.image_set` 抛 `ConfigError`；扁平 ImageFolder 的验证侧改为明确报
+  `FileNotFoundError`。⚠️ 行为变更（breaking）：配置里写 `data.split`/`data.image_set`
+  的训练入口会直接报错；训练/验证不再取同一子集。
+- **`BUG-008`（预设 collate 被遮蔽）**：`BaseDataset` 缺省 `collate_fn` 回退子类类级属性
+  （并解包 `staticmethod`），预设检测/分割 DataLoader 首 batch 不再崩；显式参数仍最高优先。
+- **`BUG-009`（分割背景类）**：分割 spec 强制 `classes[0] == "__background__"`
+  （新增公开常量 `SEGMENTATION_BACKGROUND_CLASS`），`init_dataset --data-type segmentation`
+  草稿固定补 0 号背景并去重。⚠️ 行为变更（breaking）：存量外部非法分割 spec 由静默语义错
+  变为构建期报错并提示迁移；检测 spec 不受影响。
+- **`BUG-010`（DDP 导出竞争）**：`training.export_best_onnx` 在 DDP 下仅 rank0 写
+  `best.onnx` 与 `.json` sidecar，非 rank0 跳过；产物唯一、不再截断/损坏。
+
 ### 文档体系重构（P0–P7，无代码行为变更）
 
 - 新增根级 [AGENTS.md](AGENTS.md)：agent 入口（环境/命令/目录/硬性约束/停手条件/PR 清单）。

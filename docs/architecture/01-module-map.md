@@ -200,9 +200,10 @@ flowchart LR
 | 多尺度检测头 | 未声明 `input_style`，`strides` 与特征层数无校验（`BUG-023`） | 层数不符时多崩或少静默丢层 |
 | Mask2Former | 只消费 PixelDecoder 最细层，其余 FPN 为死参数；DDP 下因未使用参数中断（`BUG-024`） | 组合即失效，且训练期才暴露 |
 | Swin / SwinV2 | shifted-window 注意力无 mask、窗口注意力无相对位置偏置（`BUG-018`） | 组件「能组合」但语义不正确 |
-| DINO 去噪 | 回归目标/负样本类别/主 DN 隔离有误（`BUG-005`），且需 `needs_batch=True` | 组合路径能跑，语义错误 |
 
 共同原因：组件间只靠 `dict` 参数与 Duck Typing 组合，**没有 schema 级约束**（通道数、stride、层数、是否需要 batch）。新增组合前先查 `docs/domain/model-dev-rules.md` 与对应 `BUG`。
+
+> v2.0.2 P0 批次已修复（`ADR-0012`）：DINO 去噪监督语义（`BUG-005` fixed@52a621b：干净 GT 目标、背景负样本、主/DN 隔离 mask；train 态新增内部输出 `dn_ref_boxes`）与 DDP 包装下 `decode`/`needs_batch` 读取（`BUG-001` fixed@6668fe4：任务侧 `_unwrap_model`）。上表只列仍未修的组合性反例。
 
 **其他缺口**
 

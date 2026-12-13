@@ -3,9 +3,9 @@
 > 状态: 生效
 > 受众: agent
 > 更新触发: 修改 `models/` 分层、组合器装配、decode/input_style/needs_batch/out_channels 协议、注册表或组件文件组织时必须同步本页
-> 相关: `DR-MODEL-01`–`DR-MODEL-13`、`ADR-0002`、`ADR-0003`、`BUG-001`、`BUG-005`、`BUG-023`、[docs/architecture.md](../architecture/01-module-map.md)、[docs/architecture/layers.yaml](../architecture/layers.yaml)
+> 相关: `DR-MODEL-01`–`DR-MODEL-13`、`ADR-0002`、`ADR-0003`、`ADR-0012`、`BUG-023`、`TD-034`、[docs/architecture.md](../architecture/01-module-map.md)、[docs/architecture/layers.yaml](../architecture/layers.yaml)
 
-`models/` 是分层规则最集中、历史缺陷最多的地方。本页把旧 CodePlan 第四章的 R1-R7（历史快照见 `docs/archive/legacy-codeplan.md`）与 P1 收割出的 13 条规则对齐，并明确「哪些由机器检查、哪些只能靠人工/测试」；其中 `DR-MODEL-03/04/05` 为待修（见各条状态）。
+`models/` 是分层规则最集中、历史缺陷最多的地方。本页把旧 CodePlan 第四章的 R1-R7（历史快照见 `docs/archive/legacy-codeplan.md`）与 P1 收割出的 13 条规则对齐，并明确「哪些由机器检查、哪些只能靠人工/测试」；`DR-MODEL-03/05` 已在 v2.0.2 正确性批次转为生效（`ADR-0012`），`DR-MODEL-04` 仍待修（`BUG-023`）。
 
 ## 1. 规则总表
 
@@ -29,9 +29,9 @@ R1-R7 的定义来自旧 CodePlan 第四章（历史来源，原文见 `docs/arc
 |---|---|---|---|---|---|
 | `DR-MODEL-01` | 必须满足 R1-R3；新增例外先登记 `layers.yaml` 再改代码 | 分层是「注册表即插即用」的前提；反向依赖会造成循环导入 | `tools/check_layering.py:15-18,38-41,349-377`；`docs/architecture/layers.yaml:30-51` | `tests/test_architecture/test_layering.py`、`python tools/check_layering.py` | 生效 |
 | `DR-MODEL-02` | 新组件必须成套交付：注册 + 可运行配置 + 测试 + 契约 + todo 状态 | 只有注册没有配置/测试 = 死组件；CI 无法发现 | `AGENTS.md:72`；`tests/test_e2e_configs.py:62-110`；`tests/test_model_contracts.py` | E2E 门禁 + PR 清单 | 生效 |
-| `DR-MODEL-03` | decode 统一契约：位置参数 (preds, image_hw)、接受 3 个阈值关键字、返回三元组 | 验证/推理/导出共用；签名不兼容在验证阶段才炸 | `models/detectors/base.py:96-140`；`tests/test_model_contracts.py:35,77-94` | `test_model_contracts.py` 参数化 | 待修（BUG-001，见 docs/todo/bugs.md） |
+| `DR-MODEL-03` | decode 统一契约：位置参数 (preds, image_hw)、接受 3 个阈值关键字、返回三元组；DDP/compile 下消费端先剥包装再调用 | 验证/推理/导出共用；包装层不转发自定义方法 | `models/detectors/base.py:96-140`；`training/tasks/base.py:24-47`；`tests/test_model_contracts.py:35,77-94` | `test_model_contracts.py` 参数化 + `tests/test_training/test_ddp_validation_decode.py` | 生效（`BUG-001` fixed@6668fe4） |
 | `DR-MODEL-04` | `input_style="multi_scale"` 的 head 由装配器注入 `in_channels_list`，否则注入 `in_channels`；多尺度 head 必须声明 | 否则头拿到 int 而消费 list（或反之），多尺度层数/stride 无校验 | `models/detectors/base.py:61-71`；`models/segmenters/base.py:62-73,104-110` | 人工评审 + `tests/test_models/test_detectors.py` | 待修（BUG-023，见 docs/todo/bugs.md） |
-| `DR-MODEL-05` | `needs_batch=True` 的模型训练时必须收到 `batch=`；推理/验证按约定构造 `{"image": ...}` | 去噪类模型需要 GT 生成 query，缺 batch 会静默走推理分支 | `models/detectors/dino.py:17,41-50`；`training/tasks/detection.py:66-70`；`inference/predictors.py:277-278` | 人工 + DINO 测试 | 待修（BUG-005，见 docs/todo/bugs.md） |
+| `DR-MODEL-05` | `needs_batch=True` 的模型训练时必须收到 `batch=`（判断从**未包装**模型读）；DINO 训练态去噪目标=干净 GT、负样本=背景类、主/DN 隔离 mask；推理契约不变 | 去噪类模型需要 GT 生成 query，缺 batch 会静默走推理分支；错目标会污染主分支 | `models/detectors/dino.py:17,41-50`；`models/layers/detr_denoising.py:89-149`；`models/heads/detection/dino.py:88-120,188-235`；`training/tasks/detection.py:69`；`inference/predictors.py:277-278` | `tests/test_models/test_dino_denoising_targets.py`、`tests/test_training/test_ddp_validation_decode.py` | 生效（`BUG-001` fixed@6668fe4、`BUG-005` fixed@52a621b） |
 | `DR-MODEL-06` | backbone 必须暴露 `out_channels`（多尺度）与 `num_features`（单向量）；neck 暴露 `out_channels`/`num_outs` | 组合器靠这两个协议注入头通道数 | `models/backbones/feature.py:36-63`；`models/detectors/base.py:45-59,81-90` | `tests/test_models`、E2E 门禁 | 生效 |
 | `DR-MODEL-07` | `forward` 只返回**原始预测**（logits/raw dict），不得内含 NMS/decode/后处理 | 后处理属于 decode/推理层，混入模型会破坏训练/导出一致性 | `models/base.py:22-25,53-56`；`models/detectors/base.py:92-94` | 人工评审 | 生效 |
 | `DR-MODEL-08` | 组合器经 Registry 构建下层；每类一文件（R5+R7） | 直接 import 具体类会让「注册即用」失效、产生横向依赖 | `models/detectors/base.py:41-71`；`models/classifiers/linear.py:13-50`；`models/segmenters/base.py:40-110` | 人工评审 | 生效 |
@@ -65,16 +65,16 @@ R1-R7 的定义来自旧 CodePlan 第四章（历史来源，原文见 `docs/arc
 | 违反后果 | 「组件存在但没人能跑」；文档与实现漂移；门禁覆盖不到。 |
 | 关联 | `DR-MODEL-01/08/09`、`ADR-0003`、`ADR-0011`。 |
 
-### DR-MODEL-03 decode 统一契约（签名/关键字/输出；DDP 包装下调用待修 BUG-001）
+### DR-MODEL-03 decode 统一契约（签名/关键字/输出；DDP/compile 下先剥包装再调用）
 
 | 字段 | 内容 |
 |---|---|
-| 规则 | 每个可解码模型必须提供 `decode()` 实例方法：前两个位置参数为 `(preds, image_hw)`；必须接受 `score_threshold`/`iou_threshold`/`max_detections` 关键字（`**kwargs` 也可）；返回 `(boxes_list, scores_list, labels_list)` 且每图一份、框为像素 xyxy。模型专属解码与 head/detector 同文件；多模型共享的纯函数放 `postprocess.py`；`decode()` 只做薄桥接。 |
-| 原因 | 验证（`DetectionTask.validation_step`）、推理（`predictors`）、导出三条链路统一调用；v1.0.0 的 centernet/nmsfree_yolo 缺 `iou_threshold` 导致「验证必崩」而 CI 全绿（`ADR-0009`）。 |
-| 代码位置 | 实现：`dvisionix/models/detectors/base.py:96-98`（基类签名）、`:101-140`（`detr_decode` 薄函数）、`models/postprocess.py:66-95`（共享 `maskformer_decode`）；桥接示例 `detectors/fcos.py:45-63`、`detectors/yolo.py:35-53`、`detectors/dino.py:41-50`。消费/守护：`training/tasks/detection.py:84-90`、`inference/predictors.py:411-419`、`tests/test_model_contracts.py:35,77-94`。**已知缺陷**：DDP 包装后的模型没有 `decode` 属性（PyTorch 的 DDP `__getattr__` 只查 `_parameters`/`_buffers`/`_modules`，不转发任意属性），`training/tasks/detection.py:84` 与 `training/tasks/maskformer.py:100` 直接调用会 `AttributeError`；对照 `tasks/multi_task_classification.py:46-63` 的正确 unwrap 做法。 |
-| 检查方式 | `tests/test_model_contracts.py`（全部已注册检测器参数化：关键字可接受 + 参数顺序）；DDP 验证步无 CPU 测试覆盖。 |
-| 违反后果 | 新增检测器在验证阶段 `TypeError`（已被门禁挡住）；DDP 训练在第一个验证 epoch 崩溃（`BUG-001`）。 |
-| 关联 | `DR-BOX-04`、`DR-TRAIN-02/13`、`DR-MODEL-13`；`BUG-001`。 |
+| 规则 | 每个可解码模型必须提供 `decode()` 实例方法：前两个位置参数为 `(preds, image_hw)`；必须接受 `score_threshold`/`iou_threshold`/`max_detections` 关键字（`**kwargs` 也可）；返回 `(boxes_list, scores_list, labels_list)` 且每图一份、框为像素 xyxy。模型专属解码与 head/detector 同文件；多模型共享的纯函数放 `postprocess.py`；`decode()` 只做薄桥接。**消费端在 DDP/`torch.compile` 包装下必须先剥包装**（`training/tasks/base.py::_unwrap_model`）再调用 `decode`，前向仍走包装模型。 |
+| 原因 | 验证（`DetectionTask.validation_step`）、推理（`predictors`）、导出三条链路统一调用；v1.0.0 的 centernet/nmsfree_yolo 缺 `iou_threshold` 导致「验证必崩」而 CI 全绿（`ADR-0009`）。DDP 的 `__getattr__` 只查 `_parameters`/`_buffers`/`_modules`、不转发任意属性，直接调用会 `AttributeError`（`BUG-001`）。 |
+| 代码位置 | 实现：`dvisionix/models/detectors/base.py:96-98`（基类签名）、`:101-140`（`detr_decode` 薄函数）、`models/postprocess.py:66-95`（共享 `maskformer_decode`）；桥接示例 `detectors/fcos.py:45-63`、`detectors/yolo.py:35-53`、`detectors/dino.py:41-50`。剥包装工具：`dvisionix/training/tasks/base.py:24-47`；消费/守护：`training/tasks/detection.py:69,91`、`training/tasks/maskformer.py:105`、`inference/predictors.py:411-419`、`tests/test_model_contracts.py:35,77-94`。 |
+| 检查方式 | `tests/test_model_contracts.py`（全部已注册检测器参数化：关键字可接受 + 参数顺序）；`tests/test_training/test_ddp_validation_decode.py`（检测/MaskFormer 验证步在包装模型下 decode 正常；含 CPU gloo 2 进程用例）。 |
+| 违反后果 | 新增检测器在验证阶段 `TypeError`（已被门禁挡住）；DDP 训练在第一个验证 epoch 崩溃（`BUG-001` fixed@6668fe4，勿回退「直接用包装模型调 decode」）。 |
+| 关联 | `DR-BOX-04`、`DR-TRAIN-02/13`、`DR-MODEL-13`；`BUG-001`（fixed）、`ADR-0012`。 |
 
 ### DR-MODEL-04 input_style 注入规则
 
@@ -87,16 +87,16 @@ R1-R7 的定义来自旧 CodePlan 第四章（历史来源，原文见 `docs/arc
 | 违反后果 | 头拿不到正确通道数直接崩；或 stride 与层数不一致导致部分层被静默丢弃/监督错位（`BUG-023`、`BUG-011` YOLOv9 PGI 同源）。 |
 | 关联 | `DR-MODEL-05/06`；`BUG-023`。 |
 
-### DR-MODEL-05 needs_batch 契约（DINO 相关待修 BUG-005）
+### DR-MODEL-05 needs_batch 契约与 DINO 去噪监督语义（训练/推理分支）
 
 | 字段 | 内容 |
 |---|---|
-| 规则 | `needs_batch=True` 的模型在**训练**前向时必须收到 `batch=` 关键字（DINO 去噪需要 GT 框/标签生成 query）；`getattr(model, "needs_batch", False)` 是唯一判定方式；推理/验证侧无 GT 时按约定传 `batch={"image": images}`（或等价最小字典）。模型实现必须保证 `batch` 缺失时选择明确路径（训练/推理分支），不得静默产出错误目标。 |
-| 原因 | 去噪训练是 DINO 的核心，缺 batch 会让训练退化成普通 DETR；但该契约目前只靠 `getattr` 约定，没有测试守护。 |
-| 代码位置 | 实现：`models/detectors/dino.py:17`（`needs_batch=True`）、`:41-50`（forward 透传 batch）；消费：`training/tasks/detection.py:66-70`（训练侧 `if getattr(...)`）、`inference/predictors.py:277-278`（推理侧构造 batch）。**已知缺陷**：`heads/detection/dino.py:149-191` 生成去噪 query 时把**噪声框**当回归目标、负样本类别随机取真实类、主/DN 分支无隔离 mask（`BUG-005`，而 `docs/detection.md:277-282` 声称已修）。另：DDP 包装后 `getattr(model, "needs_batch", False)` 会静默取 `False`（与 `BUG-001` 同源），多卡训练会绕过该分支。 |
-| 检查方式 | 人工 + `tests/test_models/test_models/v016_p1_dino`（构建/前向，不校验去噪目标语义）。 |
-| 违反后果 | DINO 去噪训练无效（`BUG-005`）；DINO+DDP 静默不传 batch（`BUG-001` 同源）。 |
-| 关联 | `DR-MODEL-03`、`DR-TRAIN-13`；`BUG-005`、`BUG-001`。 |
+| 规则 | `needs_batch=True` 的模型在**训练**前向时必须收到 `batch=` 关键字（DINO 去噪需要 GT 框/标签生成 query）；判断方式是 `getattr(_unwrap_model(model), "needs_batch", False)`（必须从**未包装**模型读，包装层不转发类属性）；推理/验证侧无 GT 时按约定传 `batch={"image": images}`（或等价最小字典）。DINO 训练态去噪契约：回归目标恒为**干净 GT** 归一化 cxcywh；负样本分类目标为**背景类**；decoder 自注意力加主 query ↔ DN query、DN 组间隔离 mask；train 态新增内部输出 `dn_ref_boxes`（加噪参考框，非回归目标），**推理态输出契约不变**。 |
+| 原因 | 去噪训练是 DINO 的核心，缺 batch 会让训练退化成普通 DETR；若把噪声框当回归目标、负样本随机取真实类、主/DN 不隔离，去噪分支会破坏主分支（`BUG-005`）；DDP 包装后 `getattr(model, "needs_batch", False)` 会静默取 `False`（`BUG-001` 同源）。 |
+| 代码位置 | 实现：`models/detectors/dino.py:17`（`needs_batch=True`）、`:41-50`（forward 透传 batch）；去噪：`models/layers/detr_denoising.py:89-149`（干净目标/背景负样本/`dn_ref_boxes`）、`models/heads/detection/dino.py:88-120`（隔离 mask）、`:188-235`（DN 预测以加噪参考框为基准、回归目标为干净 GT）。消费：`training/tasks/detection.py:69`（`_unwrap_model` 后判断）、`inference/predictors.py:277-278`（推理侧构造 batch）。 |
+| 检查方式 | `tests/test_models/test_dino_denoising_targets.py`（clean target、负样本背景类、隔离 mask、主分支不受 DN 影响、梯度有限）；`tests/test_training/test_ddp_validation_decode.py::test_detection_training_step_reads_needs_batch_from_unwrapped_model`（包装模型下仍能读到 `needs_batch`）。 |
+| 违反后果 | DINO 去噪训练无效或污染主分支（`BUG-005` fixed@52a621b）；DINO+DDP 静默不传 batch（`BUG-001` fixed@6668fe4）。 |
+| 关联 | `DR-MODEL-03`、`DR-BOX-05`、`DR-TRAIN-13`；`BUG-005`（fixed）、`BUG-001`（fixed）、`ADR-0012`。 |
 
 ### DR-MODEL-06 backbone out_channels/num_features
 
@@ -189,7 +189,7 @@ R1-R7 的定义来自旧 CodePlan 第四章（历史来源，原文见 `docs/arc
 ## 3. 与其他规则的关系
 
 - **与坐标/掩码**：`DR-BOX-04/05` 定义 decode 的输入输出坐标语义，本页 `DR-MODEL-03` 定义其调用契约；两者必须同时满足。
-- **与训练**：`DR-TRAIN-02`（`on_validation_epoch_end` 前缀）依赖 `DR-MODEL-07`（forward 原始预测）；`DR-TRAIN-13` 的 DDP 问题会放大 `DR-MODEL-03/05` 的包装缺陷（`BUG-001`）。
+- **与训练**：`DR-TRAIN-02`（`on_validation_epoch_end` 前缀）依赖 `DR-MODEL-07`（forward 原始预测）；DDP/compile 包装层不转发自定义方法/类属性，`DR-MODEL-03/05` 的消费端必须先 `_unwrap_model`（`BUG-001` fixed@6668fe4），否则会污染 `DR-TRAIN-02` 的验证指标；`DR-TRAIN-13` 的 `train_*` 分片遗留见 `TD-034`。
 - **与配置**：`DR-MODEL-10` 的 `type`/`_name_` 选择器是 `DR-CFG-01` 加载链的最后一环；新增配置键必须同时更新 schema（`DR-CFG-03`）。
 - **与产物**：`DR-MODEL-07` 的原始预测契约是 ONNX 导出（`DR-ART-07`）能与 PyTorch 对齐的前提。
 - **门禁边界**：机器门禁只有 `check_layering.py`（R1-R3）+ `tests/test_model_contracts.py`（R4 签名）+ E2E 配置门禁（R6 的「可运行」部分）。R4 放置位置、R5、R6 的测试/契约部分、R7、`DR-MODEL-09` 全部靠人工评审——**不要用「CI 绿」证明这些规则成立**。

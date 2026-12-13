@@ -3,7 +3,7 @@
 > 状态: 草稿
 > 受众: agent / 维护者
 > 更新触发: 修改 `dvisionix/training/` 的公开类 / 方法签名 / 回调钩子 / checkpoint 结构 / 优化器与调度器注册名 / workdir 规则时**必须**同步
-> 相关: `docs/contracts/00-conventions.md`、`docs/contracts/04-models.md`、`docs/domain/training-semantics.md`、`docs/todo/status.md`
+> 相关: `docs/contracts/00-conventions.md`、`docs/contracts/04-models.md`、`docs/domain/training-semantics.md`、`ADR-0012`、`docs/todo/status.md`
 
 本文件是 `dvisionix/training/` 的公开 API 契约与训练语义索引。训练产物格式、`history.csv`
 列语义与 `val_` 前缀等**产物级**规则由 `docs/domain/artifact-contract.md`（`DR-ART-*`）定义；
@@ -103,7 +103,7 @@ fit(model)
         run_epoch("val")  → _evaluate:
              on_validation_begin → 逐 batch（on_batch_begin(mode="val") / on_batch_end）
              → on_validation_end → task.on_validation_epoch_end()（只调一次）
-        scheduler.step(monitor) 或 scheduler.step()
+        scheduler.step(monitor) 或 scheduler.step()   # DDP 下仅 rank0 step，随后广播 LR/scheduler 状态
         history.append(epoch_logs)
         rank0 写 metrics 日志（TB/JSONL）
         callbacks.on_epoch_end(epoch, epoch_logs)
@@ -116,9 +116,10 @@ fit(model)
 | 项 | 内容 |
 |---|---|
 | 返回 | 上述 dict；`history` 每行为同一次 epoch 的 `train_*` / `val_*` 展开后指标 |
-| 指标更新 | 单进程直接 `task.update_metrics(preds,targets)`；DDP 先 all-gather（CPU 中转）再由 rank0 更新 |
+| 指标更新 | 单进程直接 `task.update_metrics(preds,targets)`；DDP 先 all-gather（CPU 中转）再由 rank0 更新；**验证标量**在 `_evaluate` 末尾按样本数加权 all-gather 成全局值（`DR-TRAIN-13`） |
 | epoch 级指标 | 只来自 `on_validation_epoch_end()`，以 `val_` 前缀并入；**不得**在 `fit` 里二次调用（会得到全 0） |
-| 日志归属 | 仅 rank0 写盘；`val_*` 在 rank≠0 不完整（见 `DR-TRAIN-01`） |
+| 日志归属 | 仅 rank0 写盘；任务级 `val_*` 在 rank≠0 不完整（见 `DR-TRAIN-01`），但 `val_loss` 等**验证标量已是全局值** |
+| scheduler | 每个 epoch 末尾 step 一次；DDP 下只有 rank0 执行 `step(monitor)`/`step()`，之后把各 param group 的 LR 与可序列化 scheduler 状态广播给其它 rank（`DR-TRAIN-13`） |
 | 约束 | 首个训练 batch 前执行一次 `check_batch_fields`；梯度累积分母取窗口实际长度（`DR-TRAIN-06`） |
 
 #### C-TRAIN-06 `validate` / `predict`
@@ -175,7 +176,7 @@ fit(model)
 |---|---|---|
 | `ModelCheckpoint` | `save_dir="./checkpoints", monitor="val_loss", mode="min", save_best_only=True, save_last=True, filename=None, save_every_n_epochs=None, max_epoch_checkpoints=None` | `on_epoch_end` 比较 `monitor` 保存 `best.pt` / `last.pt` / `filename` 模板 / `epoch=N.pt`；构造期创建 `save_dir` |
 | `EarlyStopping` | `monitor="val_loss", mode="min", patience=5, min_delta=0.0, restore_best_weights=True` | 仅 rank0 决策；未改善累计 `patience` → `trainer.stop_training=True`；`restore_best_weights` 优先内存快照，resume 后回退从 `work_dir/checkpoints/best.pt` 读取 |
-| `EMA` | `decay=0.999, swap_for_validation=True, decay_warmup_epochs=0, save_final=False` | 只为浮点参数/buffer 维护影子；`on_batch_end` 更新；验证前后换入/恢复；`on_train_end` 在 `save_final` 时写 `work_dir/ema_last.pt`；`shadow` 进 state_dict 以便 resume 保留 |
+| `EMA` | `decay=0.999, swap_for_validation=True, decay_warmup_epochs=0, save_final=False` | 只为浮点参数/buffer 维护影子；`on_batch_end` 更新；验证前后换入/恢复；影子随模型张量设备重建（resume/外部搬设备后自愈）；`on_train_end` 在 `save_final` 时写 `work_dir/ema_last.pt`（**恒为 CPU float state_dict**）；`shadow` 进 state_dict 以便 resume 保留 |
 | `ProgressBar` | `log_interval=50` | 经 `trainer.logger` 打印 epoch 头、batch 进度与 epoch 汇总 |
 | `DistillCallback` | `teacher, temperature=4.0, feature_extractor=None` | 训练 batch 前 `no_grad` 计算 teacher 输出写入 `trainer.teacher_logits/teacher_features` |
 
@@ -229,7 +230,7 @@ EMA 的配置键是 `training.ema`，**不是** `training.callbacks`（旧文档
 | 签名 | `build_scheduler(cfg: dict, optimizer) -> (scheduler, monitor)` |
 | 配置约定 | 弹掉 `type`（默认 `reduce_on_plateau`）与 `monitor`（默认 `None`）；其余键透传给工厂函数 |
 | epoch 级 step 契约 | `Trainer` **每 epoch 调一次**：`monitor` 非空时 `scheduler.step(epoch_logs[monitor])`，指标缺失则跳过；否则 `scheduler.step()` |
-| 已知偏差 | `one_cycle` 内部按 **per-batch** `total_steps` 语义构造，但 Trainer 只在 epoch 末 step → 语义不匹配；`linear_warmup` 不支持 plateau 主调度器；scheduler 各 rank 独立 step（`BUG-003`）、monitor 缺失静默不 step → `BUG-035` |
+| 已知偏差 | `one_cycle` 内部按 **per-batch** `total_steps` 语义构造，但 Trainer 只在 epoch 末 step → 语义不匹配；`linear_warmup` 不支持 plateau 主调度器；monitor 缺失静默不 step → `BUG-035` |
 | 已知偏差 | `training.scheduler` 里写 `monitor` 只被 `build_scheduler` 消费，须与 `checkpoint.monitor` 语义对齐，否则 best/早停/plateau 各异（`DR-TRAIN-03`） |
 
 ### 2.7 工作目录与断点续训（`training.workdir`）
@@ -278,7 +279,7 @@ resume_from/strategy/devices/find_unused_parameters/compile/channels_last/non_bl
 | checkpoint schema | 版本递增、旧/高版本处理 | `DR-TRAIN-10` |
 | resume 一致性 | config_hash / task_type / model_type 校验 | `DR-TRAIN-11` |
 | 包装前缀 | `module.` / `_orig_mod.` 剥离与补回 | `DR-TRAIN-12` |
-| DDP 标量语义 | 标量 loss 为本地分片、无 all-reduce；scheduler 各 rank 独立 step | `DR-TRAIN-13` |
+| DDP 标量语义 | 验证标量 loss 按**样本数加权** all-gather 成全局值、各 rank 一致；scheduler 仅 rank0 step 并广播 LR/状态；`train_*` epoch 标量仍为各 rank 本地分片（遗留 `TD-034`） | `DR-TRAIN-13` |
 | 契约校验时机 | `fit` 开始、包装前；首个 batch 字段校验一次 | `DR-TRAIN-14` |
 
 ## 4. 错误、降级与可选依赖
@@ -290,13 +291,14 @@ resume_from/strategy/devices/find_unused_parameters/compile/channels_last/non_bl
 - 降级：`torch.compile` 失败 → 告警并降级普通模型；`channels_last` 失败 → 告警忽略；
   AMP 在非 CUDA 设备静默不启用；TensorBoard 缺失由 logger 内部降级（见
   `docs/domain/artifact-contract.md`）。
-- 已知偏差（本文件相关）：`BUG-001`（DDP decode 崩溃）、`BUG-002`（loss 无 all-reduce）、
-  `BUG-003`（scheduler 各 rank 独立 step）、`BUG-004`（EMA+GPU+resume 设备不匹配）、
-  `BUG-028`（resume 覆盖 history / best_epoch 相对下标）、`BUG-029`（早停从磁盘恢复在
-  DDP/compile 下静默不加载）、`BUG-032`（DistributedSampler padding 复制样本 / 指标口径）、
-  `BUG-033`（resume RNG）、`BUG-034`（EMA 按 micro-batch 更新）、`BUG-035`（scheduler
-  语义）、`BUG-036`（`LinearEvalTask` 无默认指标 + monitor 不匹配 → 永不产出 best）、
-  `BUG-050`（配置键未接线/误告警）、`BUG-054`（配置键无效：`training.callbacks` /
+- 已知偏差（本文件相关）：P0 批次 `BUG-001`…`BUG-004` 已修复（`ADR-0012`，
+  fixed@`6668fe4`/`37bc823`/`fd22146`/`3ffe6cc`），不再列为待修；`DR-TRAIN-13` 的
+  `train_*` 分片遗留见 `TD-034`。其余仍未修：`BUG-028`（resume 覆盖 history / best_epoch
+  相对下标）、`BUG-029`（早停从磁盘恢复在 DDP/compile 下静默不加载）、`BUG-032`
+  （DistributedSampler padding 复制样本 / 指标口径）、`BUG-033`（resume RNG）、
+  `BUG-034`（EMA 按 micro-batch 更新）、`BUG-035`（scheduler 语义）、`BUG-036`
+  （`LinearEvalTask` 无默认指标 + monitor 不匹配 → 永不产出 best）、`BUG-050`
+  （配置键未接线/误告警）、`BUG-054`（配置键无效：`training.callbacks` /
   `gradient_clip_value`）、`BUG-055`（`ema_last.pt` 无 rank0 守卫）。
 
 ## 5. 兼容性
@@ -308,6 +310,9 @@ resume_from/strategy/devices/find_unused_parameters/compile/channels_last/non_bl
   默认 `trusted=True`、`load_backbone` 默认 `False`（安全默认）。
 - v1.1.x 语义修复（`val_` 前缀、指标只算一次、梯度累积分母、history 不重复写）会改变
   训练曲线与历史可比性（ADR-0009）；改动 `Trainer` / `BaseTask` 公开签名须走 ADR + CHANGELOG。
+- v2.0.2 正确性批次（`ADR-0012`）：DDP 验证标量改为全局按样本加权、scheduler 改为
+  rank0 step + 广播（历史多卡曲线/早停口径不可比）；EMA 影子随模型设备、`ema_last.pt`
+  恒 CPU float。单卡数值不变。
 - `build_trainer` 新增配置键必须同时进 `config/schema.py` 白名单，否则触发「未知键」告警
   （`BUG-050` 即此类问题）。
 

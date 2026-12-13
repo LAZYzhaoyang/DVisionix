@@ -3,7 +3,7 @@
 > 状态: 草稿
 > 受众: agent / 维护者
 > 更新触发: 修改 `tools/` 下任一 CLI 的参数 / 默认值 / 退出码 / 产物 / 必填校验，或新增入口脚本时**必须**同步
-> 相关: `docs/contracts/00-conventions.md`、`01-config.md`、`07-inference.md`、`08-export.md`、`docs/todo/status.md`
+> 相关: `docs/contracts/00-conventions.md`、`01-config.md`、`07-inference.md`、`08-export.md`、`ADR-0012`、`docs/todo/status.md`
 
 本文件规定 `tools/` 下入口脚本的命令行契约（参数、必填组合、内容校验、产物、退出码）。
 `tools/check_docs.py` 是 P6 文档门禁工具，不属于本文件覆盖的运行入口；`tools/AGENTS.md`
@@ -56,9 +56,10 @@
 | 可选 / 默认 | `--cfg-options`（空）；`--resume`（默认 None：`auto`/`latest`/显式 ckpt 路径）；`--work-dir`（默认 None→`~/dvisionix_runs/...`）；`--devices`（默认 None，如 `"0,1"`，映射 `cuda:<id>`）；`--strategy`（默认 None→配置/auto，可选 `auto`/`ddp`/`none`）；`--force`（store_true，忽略 resume 新起 run） |
 | 内容校验 | 必填键 `task_type` / `model.num_classes` / `training.num_epochs`（`multi_task_classification` 免 `model.num_classes`）；`validate_schema` 只告警不中断；`--resume` 与 `--force` 同时给出时 `--force` 优先 |
 | 装配顺序 | config → task → transforms(task) → data → model → trainer（`--cfg-options` 在 `from_yaml` 后立即生效）；`model.pretrained_backbone` / `training.pretrained_backbone` 存在时 `load_backbone` |
-| 产物 | `work_dir/`：`config.resolved.yaml`、`logs/`、`tb/`、`history.csv`、`best_metrics.csv`、`checkpoints/best.pt|last.pt`；EMA `save_final` 时 `ema_last.pt`；`training.export_best_onnx=true` 时 `best.onnx` + `best.onnx.json`；合成数据缓存 `work_dir/.cache/synthetic/` |
+| 产物 | `work_dir/`：`config.resolved.yaml`、`logs/`、`tb/`、`history.csv`、`best_metrics.csv`、`checkpoints/best.pt|last.pt`；EMA `save_final` 时 `ema_last.pt`；`training.export_best_onnx=true` 时 `best.onnx` + `best.onnx.json`（**DDP 下仅 rank0 写**，`BUG-010` fixed@5c3b316）；合成数据缓存 `work_dir/.cache/synthetic/` |
 | 退出码 | 成功 0；任何异常未捕获 → traceback + 1；argparse 2。脚本内**没有** try/except 或 `sys.exit` |
-| 已知偏差 | `metrics:` / `loss:` 写成 YAML list 时 `dict(list)` 崩溃；`metrics` 写成单 dict `{type: ...}` 会被 `MetricCollection` 逐键构建而 `KeyError`（均见 `BUG-030`）；DDP 下 `export_best_onnx` 全 rank 竞争写 → `BUG-010`；`ema_last.pt` 无 rank0 守卫 → `BUG-055`；合成数据 PNG 多 rank 并发写 → `BUG-031`；`training.pretrained_backbone` 不在 schema 白名单 → `BUG-050` |
+| 数据入口 | 公开数据集预设的 train/val 由入口分别以 `train=True/False` 构造；配置里写 `data.split`/`data.image_set` 抛 `ConfigError`（`BUG-007` fixed@6b45ae8）；`data.dataset: dvx` 需 `data.spec`，缺失抛 `ConfigError` |
+| 已知偏差 | `metrics:` / `loss:` 写成 YAML list 时 `dict(list)` 崩溃；`metrics` 写成单 dict `{type: ...}` 会被 `MetricCollection` 逐键构建而 `KeyError`（均见 `BUG-030`）；`ema_last.pt` 无 rank0 守卫 → `BUG-055`；合成数据 PNG 多 rank 并发写 → `BUG-031`；`training.pretrained_backbone` 不在 schema 白名单 → `BUG-050` |
 
 ### 2.3 `tools/infer.py`
 
@@ -95,9 +96,9 @@
 | 必填 | `--root` / `--data-type`（choices：`classification` / `multi_task_classification` / `detection` / `segmentation`） |
 | 可选 / 默认 | `--layout`（choices：`folder_per_class` / `labelme`，默认 None→自动推断）；`--task-dir`（append，相对 `--root` 的任务子目录，可重复）；`--out`（默认 None→打印到 stdout）；`--force`（允许覆盖已存在 `--out`） |
 | 内容校验 | 只读扫描数据目录，**绝不**移动/改名/删除/写入数据目录；`--task-dir` 必须为非空相对路径且不含 `..`（否则 `DatasetSpecError`）；`data_type` 与 `layout` 的合法组合由 `schema.DATA_TYPE_LAYOUTS` 校验；输出末尾提示人工确认 classes 顺序（顺序即 label id，`DR-DATA-01`） |
-| 产物 | `--out` 给定时写 YAML 草稿（已存在且无 `--force` 报错）；否则 stdout 输出 YAML，stderr 输出类别/样本摘要与告警 |
+| 产物 | `--out` 给定时写 YAML 草稿（已存在且无 `--force` 报错）；否则 stdout 输出 YAML，stderr 输出类别/样本摘要与告警；`--data-type segmentation` 草稿的 `classes[0]` 固定为 `__background__`（新增公开常量 `SEGMENTATION_BACKGROUND_CLASS`），labelme 同名背景标签去重（`BUG-009` fixed@751da65） |
 | 退出码 | 成功 0；`DVisionixError` 或 `OSError` → 1（打印到 stderr）；argparse 2 |
-| 已知偏差 | `data_type=segmentation` 草稿缺 `__background__` → 背景被当 0 号前景类 → `BUG-009` |
+| 已知偏差 | 无（`BUG-009` 分割草稿缺背景已修复；草稿类别顺序仍需人工确认，见 `DR-DATA-01`） |
 
 ### 2.6 `tools/check_dataset.py`
 
@@ -173,14 +174,19 @@
 - 降级/吞错：hparam_search 的 trial 失败、benchmark 隔离模式的场景失败都被降级为
   warning/ERROR 条目；使用方不得以退出码 0 判断「全部成功」。
 - 已知偏差：`BUG-030`（train metrics/loss list）、`BUG-047`（infer 输出覆盖/阈值/schema）、
-  `BUG-010`（train 自动导出 ONNX 的 DDP 竞争）、`BUG-055`（ema_last 无 rank0）、
-  `BUG-009`（init_dataset 分割背景）、`BUG-052`（check_dataset 只统计不判定）；
+  `BUG-055`（ema_last 无 rank0）、`BUG-052`（check_dataset 只统计不判定）；
   hparam 旧结果复用 / `--repeat` 未用见 `docs/todo/tech-debt.md`。
+  v2.0.2 P0 批次已修：`BUG-007`（预设 split/显式 `data.split` 被拒）、`BUG-009`
+  （init_dataset 分割背景）、`BUG-010`（train 自动导出 ONNX 的 DDP 竞争）——不再列为待修。
 
 ## 5. 兼容性
 
 - 参数名/默认值/退出码变更属**破坏性变更**：必须 ADR + CHANGELOG + `docs/guides/` +
   `docs/domain/artifact-contract.md`（若涉及产物）。新增可选参数不算破坏性变更。
+- v2.0.2 正确性批次（`ADR-0012`）：train 入口新增「预设数据键冲突」错误（`data.split`/
+  `data.image_set` → `ConfigError`，`BUG-007`）、DDP 下自动导出改为 rank0-only
+  （`BUG-010`）、init_dataset 分割草稿强制 0 号背景（`BUG-009`）。这些是行为变更而非
+  参数/退出码变更，但会改变既有配置的可运行性。
 - 不引入统一退出码语义；若未来统一，必须作为 ADR 记录并保留旧脚本行为或提供迁移期开关。
 - CLI 产物路径（`<stem>.json`、`<output>.json`、`search_results.csv`、`best.onnx.json`）是
   下游脚本依赖的产物契约，改名前需评估外部使用。

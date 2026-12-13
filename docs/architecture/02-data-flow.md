@@ -58,7 +58,7 @@ flowchart TD
 补充事实：
 
 - `DVXDataset` 只在**检测/分割**时挂 `collate_fn`（`detection_collate`/`segmentation_collate`），分类与多任务返回 `None`；`tools/train.py` 用 `getattr(dataset, "collate_fn", None)` 显式传给 `DataLoader`。**不要依赖默认 collate 处理变长 boxes**。
-- 检测/分割的真实数据链路当前受预设与 `collate_fn` 缺陷影响（`BUG-008`），公开数据集预设还忽略 `train` 参数导致 val==train（`BUG-007`），类别 id 也未重映射（`BUG-048`）；官方合成数据链路不受影响。
+- 检测/分割预设的真实数据链路已修复 collate 遮蔽（`BUG-008` fixed@b0dd1ee）与 val==train 泄漏（`BUG-007` fixed@6b45ae8）；类别 id 仍未重映射（`BUG-048`）；官方合成数据链路不受影响。
 
 ### 2.3 数据层内部流（DVX）
 
@@ -83,7 +83,7 @@ flowchart TD
 - **切分三不变量**：不重叠、完整覆盖、train 非空（`DR-DATA-03`）；`ratio` 用 `rel_path` 排序 + seed 保证确定性（`DR-DATA-04`）；`dir`/`list` 模式做映射与全覆盖/重复校验（`DR-DATA-06`）。
 - **按需栅格化**：分割 mask 在 `__getitem__` 才由 polygons 生成（背景=0，int64），避免整个 split 的掩码常驻内存（`DR-BOX-07`）。
 - **两套坐标/掩码语义不可混**：数据层 boxes 是像素 xyxy（`DR-BOX-01`），模型内部头格式各异（`DR-BOX-05`），`decode` 输出回像素 xyxy；分割 `ignore_index=255` 与分类 `-100` 是不同语义（`DR-BOX-06`），DVX 背景=0 又是第三套。
-- **类别顺序即标签 id**：`classes` 的顺序决定 label id，重名/未知 label 报错（`DR-DATA-01`）；训练/验证不得共享样本（`DR-DATA-10`，公开预设当前违反 → `BUG-007`）。
+- **类别顺序即标签 id**：`classes` 的顺序决定 label id，重名/未知 label 报错（`DR-DATA-01`），分割 spec 还强制 0 号背景类；训练/验证不得共享样本（`DR-DATA-10`，已生效：预设由 `train` 推导 split，显式 `data.split`/`data.image_set` 被拒绝）。
 
 ### 2.4 产物落点与工作目录隔离
 
@@ -103,7 +103,7 @@ flowchart TD
 
 - **run-id 规则**：单进程为 `<时间戳>-<配置哈希>`；`torchrun` 下改为确定性的 `<配置哈希>`（所有 rank 无需通信即落在同一目录，`DR-TRAIN-09`）。`--work-dir` 只是**工作根**，实际目录还会拼 `<experiment>/<run-id>`。
 - **默认在代码库外**：`~/dvisionix_runs/`，可用 `--work-dir` 或 `DVISIONIX_WORK_DIR` 覆盖（`DR-CFG-06`）；合成数据缓存也放在 `work_dir/.cache/`，不污染仓库。
-- **rank0 归属**：`history.csv`/`best_metrics.csv`/JSONL/TensorBoard 只由 rank0 写；`best.pt`/`last.pt` 经 `save_checkpoint` 的 rank0 守卫。`ema_last.pt`（`BUG-055`）与 DDP 下 `best.onnx`（`BUG-010`）当前**没有** rank0 守卫，属待修缺陷。
+- **rank0 归属**：`history.csv`/`best_metrics.csv`/JSONL/TensorBoard 只由 rank0 写；`best.pt`/`last.pt` 经 `save_checkpoint` 的 rank0 守卫。`best.onnx` 已在 v2.0.2 加 rank0 守卫（`BUG-010` fixed@5c3b316），`ema_last.pt` 仍**没有**（`BUG-055` open）。
 - **resume 定位**：`resume: auto|latest` 在 work_dir 下找 `checkpoints/last.pt`；`resume: true` 归一成 `auto`；resume 的已知问题见 `BUG-028`/`BUG-029`/`BUG-033`（`DR-TRAIN-11`）。
 - **推理/导出产物**：`tools/infer.py --output <dir>` 每图写 `<stem>.json`（`--save-vis` 另写 `<stem>_vis.jpg`）；`tools/export.py --output <path>.onnx` 写模型与 `<path>.onnx.json` sidecar。产物格式的权威定义在 [artifact-contract.md](../domain/artifact-contract.md)。
 
@@ -116,7 +116,7 @@ flowchart TD
 | 归一化只做一次 | `DR-BOX-08` | 单管线单归一化；`TransformPipeline` 拒绝重复归一化；内存图像为 RGB |
 | 切分不变量 | `DR-DATA-03`、`DR-DATA-04` | 不重叠 / 完整覆盖 / train 非空；ratio 确定性；切分≠语义去重 |
 | 类别顺序即 id | `DR-DATA-01` | 改 classes 顺序等于改标签语义（高风险，需人决策） |
-| decode 契约 | `DR-MODEL-03` | 位置参数 `(preds, image_hw)` + 三个关键字；输出像素 xyxy；DDP 下需先 unwrap（`BUG-001`） |
+| decode 契约 | `DR-MODEL-03` | 位置参数 `(preds, image_hw)` + 三个关键字；输出像素 xyxy；DDP/compile 下消费端必须先从**未包装**模型读取（任务侧 `_unwrap_model`，`BUG-001` fixed@6668fe4） |
 | 首 batch 字段校验 | `DR-TRAIN-14` | 契约校验在 `_wrap_model` 前；`check_batch_fields` 只在首个训练 batch 做一次 |
 | 配置哈希稳定 | `DR-CFG-05` | 参与 work_dir 与 resume 校验；在配置里新增键会改变哈希 |
 
@@ -137,13 +137,13 @@ flowchart TD
 ## 4. 扩展点与修改指南
 
 - **新增任务路径**：新 Task 必须实现 `build_transforms` 并对 `required_batch_fields` 声明 batch 契约；同时更新 `tools/train.py` 的 `_TASK_MAPPING`、`schema.TASK_TYPES`、`configs/` 官方配置与本页「四条任务路径」表。
-- **新增数据源**：遵守 `Sample` 字段契约，dataset 自带 `collate_fn`（若变长）；若有 `data_type`，同步 `accepted_data_types`；公开数据集预设需修正 `train` 参数与类别 id 映射后再纳入官方配置。
+- **新增数据源**：遵守 `Sample` 字段契约，dataset 自带 `collate_fn`（若变长）；若有 `data_type`，同步 `accepted_data_types`；新增公开数据集预设必须实现 `train`/`split` 推导（`_resolve_split`）并提供连续类别 id，才能纳入官方配置（`BUG-007` 的根因是参数被吞掉）。
 - **新增产物**：先更新 `docs/domain/artifact-contract.md` 再改 `Trainer`/回调；产物默认必须落在 `work_dir`、由 rank0 写、可被 `resume` 语义正确处理。
 - **修改本链路时检查**：`pytest tests/test_e2e_configs.py tests/test_model_contracts.py -q`；产物变化跑 `pytest tests/test_training tests/test_export tests/test_inference -q`；同步 `docs/contracts/03-data.md`/`05-training.md` 与 `CHANGELOG`。
 
 ## 5. 已知缺口
 
-- **公开数据集预设不可用**：`train` 参数被忽略导致 val==train（`BUG-007`）；预设 `collate_fn` 被 `BaseDataset` 实例属性遮蔽导致检测/分割首 batch 崩（`BUG-008`）；类别 id 未重映射（`BUG-048`）；`configs/examples/*.yaml` 的 `data.spec` 是占位路径，需外部真实数据。
+- **公开数据集预设（P0 已修）**：val==train 泄漏与 collate 遮蔽已修复（`BUG-007`/`BUG-008` fixed@6b45ae8/b0dd1ee，回归见 `tests/test_data/test_preset_splits.py`、`test_preset_collate.py`）；仍存：类别 id 未重映射（`BUG-048`）、真实下载链路无 CI E2E（`TD-036`）；`configs/examples/*.yaml` 的 `data.spec` 是占位路径，需外部真实数据。
 - **真实数据风险**：det 数据集 GT 含自动标注（`BUG-012`）、跨 split 近重复（`BUG-013`）、分割背景类计入 mIoU（`BUG-014`）；这些是数据方法论问题，链路能跑但指标口径不可直接用于结论。真实数据验收用例在 CI 恒 skip（`TD-029`）。
 - **推理/导出的几何缺口**：letterbox/padding 反变换不可表达（`BUG-043`）；`infer.py` 输出按 stem 平铺会覆盖同名文件、不读任务阈值（`BUG-047`）；MaskFormer 实例/全景走 `infer.py` 崩溃（`BUG-044`）；sidecar 的 preprocess 可能来自未被训练消费的 `data.mean/std`（`BUG-045`）。
 - **DVX 未注册 `DATASETS`**：只能显式构造 `DVXDataset`（`DR-DATA-11`），配置驱动的 `data.dataset: dvx` 由 `tools/train.py` 特判。

@@ -50,6 +50,7 @@
 | [ADR-0009](0009-v1.1-semantics-fixes.md) | v1.1/v1.1.1 语义修复与历史可比性 | 生效 | [CHANGELOG.md](../../CHANGELOG.md)、`docs/todo/bugs.md` |
 | [ADR-0010](0010-version-packaging-release.md) | 版本单一来源、打包与发布门禁 | 生效 | [docs/todo/status.md](../todo/status.md)、[pyproject.toml](../../pyproject.toml) |
 | [ADR-0011](0011-test-baseline-and-truth.md) | 测试基线、文档真相与归档策略 | 生效 | [docs/README.md](../README.md)、[docs/todo/status.md](../todo/status.md)、[docs/archive/](../archive/) |
+| [ADR-0012](0012-v2.0.2-correctness-fixes.md) | v2.0.2 正确性修复与语义变更 | 生效 | [CHANGELOG.md](../../CHANGELOG.md)、`docs/todo/bugs.md`（`BUG-001`…`BUG-010`）、`contracts/`、`domain/` |
 
 > 回填原则：只写「现在仍生效」的决策；历史缺陷过程（D1-D20、N-1..N-14）不入 ADR，
 > 原文在 `docs/archive/v1.1-plan.md`（P4 迁移前为 `docs/history/v1.1_plan.md`），

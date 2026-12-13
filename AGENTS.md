@@ -9,7 +9,7 @@
 - DVisionix 是**配置驱动 + 注册表插件化**的 PyTorch 视觉算法工具箱：分类 / 目标检测 / 语义分割 / 路由式多任务分类 / SimCLR / 线性评估；组件覆盖骨干-颈部-头-检测器-损失-指标-任务-回调。
 - 代码分层（依赖自上而下）：`config`+`registry` → `data` → `models` → `training` → `metrics` / `inference` / `export`；入口脚本在 `tools/`。
 - 真实使用场景：汽车外观工业检测（`/data/lzy/DVisionix/project/data` 下 4 套数据，**仓库外、只读**）。
-- 当前健康度：单卡训练链路可用；多卡与部分真实数据链路存在已知 P0/P1 缺陷（`docs/todo/bugs.md`），改动前先查 `docs/todo/`。
+- 当前健康度：单卡训练链路可用；v2.0.2 正确性批次 10 条 P0（`BUG-001`…`BUG-010`）已全部修复（`docs/todo/bugs.md` 的 `fixed` 记录 + `docs/decisions/0012-v2.0.2-correctness-fixes.md`），剩余已知缺陷为 P1/P2（多卡仍有 `train_*` 标量分片遗留 `TD-034`），改动前先查 `docs/todo/`。
 
 ## 2. 环境与常用命令
 
