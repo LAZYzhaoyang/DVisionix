@@ -17,7 +17,11 @@ class SegmentationTask(BaseTask):
     """语义分割任务。
 
     输入：batch["image"] (B, C, H, W)、batch["mask"] (B, H, W) long。
-    默认损失：CrossEntropy(ignore_index=255)；默认指标：mIoU / pixel_accuracy。
+    默认损失：CrossEntropy(ignore_index=ignore_index)；默认指标：mIoU / pixel_accuracy。
+
+    ``exclude_background=True`` 时默认指标预设排除 0 号背景类（``__background__``），
+    只对前景类聚合 mIoU / 像素准确率；默认 False 保持历史口径（``BUG-014``）。
+    显式传入 ``metrics`` 时以调用方配置为准，本参数不再生效。
     """
 
     task_type = "segmentation"
@@ -42,10 +46,12 @@ class SegmentationTask(BaseTask):
         loss: Any = None,
         metrics: Any = None,
         ignore_index: int = 255,
+        exclude_background: bool = False,
     ):
         super().__init__(optimizer_cfg, scheduler_cfg, loss=loss, metrics=metrics)
         self.num_classes = num_classes
         self.ignore_index = ignore_index
+        self.exclude_background = exclude_background
         self.optimizer_cfg = _merge_legacy_hyperparams(
             self.optimizer_cfg, learning_rate, weight_decay
         )
@@ -53,7 +59,10 @@ class SegmentationTask(BaseTask):
             self.loss = CrossEntropy(ignore_index=ignore_index)
         if self.metrics is None:
             self.metrics = get_preset_metrics(
-                "segmentation", num_classes, ignore_index=ignore_index
+                "segmentation",
+                num_classes,
+                ignore_index=ignore_index,
+                exclude_background=exclude_background,
             )
 
     def training_step(

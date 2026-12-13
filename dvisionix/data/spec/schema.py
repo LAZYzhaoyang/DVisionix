@@ -117,6 +117,7 @@ _SPLIT_KEYS = {
 _PARSE_KEYS = {"recursive", "image_ext", "labelme"}
 _LABELME_KEYS = {
     "ignore_labels",
+    "void_labels",
     "image_data",
     "shape_types",
     "pred_score_field",
@@ -179,6 +180,12 @@ class ParseConfig:
         recursive: 是否递归扫描子目录。
         image_ext: 参与扫描的图片扩展名（小写、带前导点）。
         labelme_ignore_labels: labelme 中直接丢弃的标签名。
+        labelme_void_labels: labelme 中作为 **void 像素**保留的标签名（``BUG-014``）。
+            命中这些标签的多边形不再丢弃，而是记录到 ``SampleRef.ignore_segments``，
+            由 ``DVXDataset`` 以 ``spec.ignore_index`` 栅格化覆盖类别掩码；该标签不做
+            类别映射、不参与未知类别检查。**本字段优先于** ``labelme_ignore_labels``：
+            同时出现在两者中的标签按 void 处理；只出现在 ``labelme_ignore_labels``
+            的标签（默认如 ``__background__``）仍按旧语义丢弃（像素保持背景 0）。
         labelme_image_data: labelme 内嵌 ``imageData`` 的处理方式（ignore / error）。
         labelme_shape_types: labelme 形状类型 -> 目标任务（detection / segmentation）。
         labelme_pred_score_field: 形状里自动标注置信度字段名（默认 ``pred_score``）。
@@ -189,6 +196,7 @@ class ParseConfig:
     recursive: bool = True
     image_ext: tuple[str, ...] = (".jpg", ".jpeg", ".png", ".bmp")
     labelme_ignore_labels: tuple[str, ...] = ("__ignore__", "__background__")
+    labelme_void_labels: tuple[str, ...] = ("__ignore__",)
     labelme_image_data: str = "ignore"
     labelme_shape_types: dict[str, str] = field(
         default_factory=lambda: dict(DEFAULT_LABELME_SHAPE_TYPES)
@@ -500,6 +508,17 @@ class DVXDatasetSpec:
                 raise DatasetSpecError(
                     f"parse.labelme.ignore_labels 中的标签必须是非空字符串（当前为 {label!r}）",
                     hint="直接写标签名字符串即可",
+                )
+        if not _is_sequence(parse.labelme_void_labels):
+            raise DatasetSpecError(
+                "parse.labelme.void_labels 必须是列表",
+                hint="例如 [__ignore__]；这些标签的多边形会作为 void 像素（spec.ignore_index）",
+            )
+        for label in parse.labelme_void_labels:
+            if not isinstance(label, str) or not label:
+                raise DatasetSpecError(
+                    f"parse.labelme.void_labels 中的标签必须是非空字符串（当前为 {label!r}）",
+                    hint="直接写标签名字符串即可（如 [__ignore__]）",
                 )
         if parse.labelme_image_data not in LABELME_IMAGE_DATA_MODES:
             raise DatasetSpecError(
@@ -828,6 +847,7 @@ def _parse_parse_config(raw: Any) -> ParseConfig:
 
     labelme_raw = mapping.get("labelme")
     ignore_labels: Any = defaults.labelme_ignore_labels
+    void_labels: Any = defaults.labelme_void_labels
     image_data: Any = defaults.labelme_image_data
     shape_types: Any = dict(defaults.labelme_shape_types)
     pred_score_field: Any = defaults.labelme_pred_score_field
@@ -844,6 +864,8 @@ def _parse_parse_config(raw: Any) -> ParseConfig:
             ignore_labels = _optional_str_tuple(
                 labelme["ignore_labels"], "parse.labelme.ignore_labels"
             )
+        if "void_labels" in labelme:
+            void_labels = _optional_str_tuple(labelme["void_labels"], "parse.labelme.void_labels")
         if "image_data" in labelme:
             image_data = labelme["image_data"]
         if "pred_score_field" in labelme:
@@ -863,6 +885,7 @@ def _parse_parse_config(raw: Any) -> ParseConfig:
         recursive=recursive,
         image_ext=image_ext,
         labelme_ignore_labels=ignore_labels,
+        labelme_void_labels=void_labels,
         labelme_image_data=image_data,
         labelme_shape_types=shape_types,
         labelme_pred_score_field=pred_score_field,

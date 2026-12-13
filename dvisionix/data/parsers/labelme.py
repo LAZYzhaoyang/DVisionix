@@ -17,6 +17,12 @@
 - 其余形状类型（circle / line / point / linestrip / mask ...）跳过，并计入
   ``SampleRef.meta["skipped_shapes"]``；
 - ``ignore_labels`` 中的 label 直接丢弃（不计入跳过数，属于"明确忽略"）；
+- ``void_labels`` 中的 label（默认只有 ``__ignore__``，``BUG-014``）**不丢弃**：其
+  ``polygon`` 顶点记录到 ``SampleRef.ignore_segments``，交由 ``DVXDataset`` 以
+  ``spec.ignore_index`` 栅格化覆盖类别掩码；void 标签不做类别映射，也不参与未知标签
+  检查。``void_labels`` 优先于 ``ignore_labels``：同时出现在两者中的标签按 void 处理；
+  只在 ``ignore_labels`` 中的标签（默认如 ``__background__``）仍按旧语义丢弃。该逻辑
+  仅对 ``segmentation`` 生效，detection 行为不变；
 - 未登记的 label → ``AnnotationError``，消息列出最多 5 个未知标签样例；
 - ``imageWidth`` / ``imageHeight`` 写入 ``SampleRef.image_size``（``(H, W)``）；
   JSON 缺这两个字段时用 ``cv2`` 读取图片实际尺寸兜底并告警（不静默推断）；
@@ -89,6 +95,9 @@ class _ParsedLabelme:
     Args:
         polygons: 保留的 ``polygon`` 顶点数组，每个 ``(P, 2)`` ``float32``。
         polygon_labels: 与 ``polygons`` 等长的类别 id。
+        void_polygons: ``void_labels`` 命中的 ``polygon`` 顶点数组（不做类别映射），
+            每个 ``(P, 2)`` ``float32``；由 ``scan_labelme`` 写入
+            ``SampleRef.ignore_segments``（``BUG-014``）。
         boxes: 保留的 ``rectangle`` 框，每个 ``(4,)`` ``float32`` ``[x1, y1, x2, y2]``。
         box_labels: 与 ``boxes`` 等长的类别 id。
         skipped_shapes: 因形状类型不匹配或退化而跳过的形状数。
@@ -100,6 +109,7 @@ class _ParsedLabelme:
 
     polygons: list[np.ndarray] = field(default_factory=list)
     polygon_labels: list[int] = field(default_factory=list)
+    void_polygons: list[np.ndarray] = field(default_factory=list)
     boxes: list[np.ndarray] = field(default_factory=list)
     box_labels: list[int] = field(default_factory=list)
     skipped_shapes: int = 0
@@ -145,6 +155,11 @@ def parse_labelme_file(
         - 跳过的形状数：形状类型不匹配或退化（如顶点不足）的形状数；低于
           ``pred_score_min`` 被丢弃的伪标签**不计入**跳过数（单独记账）。
 
+        void 多边形（``parse.labelme.void_labels``，``BUG-014``）**不**出现在返回值中：
+        它没有类别 id，需要保留时请用 :func:`scan_labelme` 的
+        ``SampleRef.ignore_segments``。本函数默认把 ``ignore_labels`` 中的标签全部丢弃，
+        保持既有公开签名与行为不变。
+
     Raises:
         AnnotationError: 文件缺失/无法读取/JSON 语法错误/结构非法，或 label 未登记，
             或置信度字段值不是 ``[0, 1]`` 内的有限数值。
@@ -165,6 +180,9 @@ def scan_labelme(root: str, spec: DVXDatasetSpec, class_table: ClassTable) -> li
 
     只有 ``spec.data_type`` 对应的形状会被保留：detection 填 ``boxes`` / ``labels``，
     segmentation 填 ``segments`` / ``segment_labels``；另一种形状计入 ``skipped_shapes``。
+    segmentation 额外把 ``parse.labelme.void_labels`` 命中的 ``polygon`` 写进
+    ``SampleRef.ignore_segments``（默认 ``__ignore__`` → void 像素，``BUG-014``）；
+    只属于 ``ignore_labels`` 的标签（默认 ``__background__``）仍按旧语义丢弃。
 
     没有同名 ``<stem>.json`` 的图片会被**跳过**（不报错）：扫描结束后若存在跳过项，
     统一发**一次** ``UserWarning``，消息含数量与最多 10 个示例相对路径。
@@ -173,12 +191,13 @@ def scan_labelme(root: str, spec: DVXDatasetSpec, class_table: ClassTable) -> li
     Args:
         root: 扫描根目录（通常是 ``spec.root``）。
         spec: 数据集规格，提供 ``data_type``、``parse`` 配置与 ``spec.root``。
-        class_table: 类别表，``shape["label"]`` 必须能查到。
+        class_table: 类别表，``shape["label"]`` 必须能查到（void 标签除外）。
 
     Returns:
         样本列表（``rel_path`` 相对 ``spec.root``，posix 风格），按 ``rel_path`` 升序。
         每个样本的 ``meta`` 含 ``skipped_shapes``（跳过形状数）、``shape_count``
-        （实际使用的形状数）、``image_data_present``（是否内嵌图像数据）以及
+        （实际使用的形状数）、``ignore_segment_count``（void 多边形数）、
+        ``image_data_present``（是否内嵌图像数据）以及
         ``pseudo_total`` / ``pseudo_dropped``（带自动标注置信度的形状数 / 因低于
         阈值被丢弃的形状数，见 ``BUG-012``）。
         全部图片都缺 JSON 时返回空列表（同样告警），由 ``build_splits`` 报空数据集。
@@ -196,6 +215,8 @@ def scan_labelme(root: str, spec: DVXDatasetSpec, class_table: ClassTable) -> li
         )
     allowed_shape_types = _allowed_shape_types(spec)
     ignore_labels = tuple(spec.parse.labelme_ignore_labels)
+    # BUG-014：void 语义只服务分割掩码；detection 路径行为保持不变
+    void_labels = tuple(spec.parse.labelme_void_labels) if spec.data_type == "segmentation" else ()
     image_data_mode = spec.parse.labelme_image_data
     pred_score_field = spec.parse.labelme_pred_score_field
     pred_score_min = spec.parse.labelme_pred_score_min
@@ -223,6 +244,7 @@ def scan_labelme(root: str, spec: DVXDatasetSpec, class_table: ClassTable) -> li
                 class_table,
                 ignore_labels,
                 allowed_shape_types,
+                void_labels=void_labels,
                 pred_score_field=pred_score_field,
                 pred_score_min=pred_score_min,
             )
@@ -243,12 +265,15 @@ def scan_labelme(root: str, spec: DVXDatasetSpec, class_table: ClassTable) -> li
                 labels: np.ndarray | None = np.asarray(parsed.box_labels, dtype=np.int64)
                 segments: list[np.ndarray] | None = None
                 segment_labels: np.ndarray | None = None
+                ignore_segments: list[np.ndarray] | None = None
                 shape_count = len(parsed.box_labels)
             else:  # segmentation（_allowed_shape_types 已排除其他 data_type）
                 boxes = None
                 labels = None
                 segments = list(parsed.polygons)
                 segment_labels = np.asarray(parsed.polygon_labels, dtype=np.int64)
+                # BUG-014：void 多边形单独记录，由 DVXDataset 以 spec.ignore_index 栅格化
+                ignore_segments = list(parsed.void_polygons) if parsed.void_polygons else None
                 shape_count = len(segments)
 
             refs.append(
@@ -259,11 +284,13 @@ def scan_labelme(root: str, spec: DVXDatasetSpec, class_table: ClassTable) -> li
                     labels=labels,
                     segments=segments,
                     segment_labels=segment_labels,
+                    ignore_segments=ignore_segments,
                     ann_path=json_path,
                     image_size=image_size,
                     meta={
                         "skipped_shapes": parsed.skipped_shapes,
                         "shape_count": shape_count,
+                        "ignore_segment_count": len(ignore_segments) if ignore_segments else 0,
                         "image_data_present": parsed.image_data_present,
                         "pseudo_total": parsed.pseudo_total,
                         "pseudo_dropped": parsed.pseudo_dropped,
@@ -314,10 +341,15 @@ def _read_labelme(
     ignore_labels: Sequence[str],
     allowed_shape_types: Sequence[str],
     *,
+    void_labels: Sequence[str] = (),
     pred_score_field: str = "pred_score",
     pred_score_min: float | None = None,
 ) -> _ParsedLabelme:
     """读取并解析一个 labelme JSON，返回本模块私有的中间结构。
+
+    标签处理顺序（``BUG-014``）：``void_labels`` 最先判定（命中的 ``polygon`` 顶点
+    记录到 ``void_polygons``，不做类别映射、不参与未知 label / 伪标签统计），其次
+    ``ignore_labels`` 直接丢弃，然后才是形状类型过滤。
 
     伪标签过滤顺序（``BUG-012``）：``ignore_labels`` 与形状类型检查之后、未知 label
     与 points 校验之前——低于阈值的自动标注形状整条丢弃，不参与后续任何校验/统计
@@ -334,6 +366,7 @@ def _read_labelme(
         )
 
     ignored = set(ignore_labels)
+    void = set(void_labels)
     allowed = set(allowed_shape_types)
     parsed = _ParsedLabelme(
         image_size=_image_size_from_json(data),
@@ -354,15 +387,22 @@ def _read_labelme(
                 f"（当前为 {label!r}）",
                 hint="label 必须是非空字符串，且要能在类别表中查到",
             )
+        if label in void:
+            # BUG-014：void 标签优先于 ignore_labels，其多边形保留为忽略区域
+            shape_type = _shape_type_value(shape, position, json_path)
+            if shape_type != _POLYGON:
+                # void 只能由多边形表达（rectangle 等无法直接作为忽略区域）
+                parsed.skipped_shapes += 1
+                continue
+            points = _shape_points(shape, position, shape_type, json_path)
+            if points.shape[0] < 3:
+                parsed.skipped_shapes += 1
+                continue
+            parsed.void_polygons.append(points.astype(np.float32))
+            continue
         if label in ignored:
             continue
-        shape_type = shape.get("shape_type", _POLYGON)
-        if not isinstance(shape_type, str) or not shape_type:
-            raise AnnotationError(
-                f"labelme JSON 的 shapes[{position}] 的 shape_type 非法: {json_path}"
-                f"（当前为 {shape_type!r}）",
-                hint="shape_type 应为 polygon / rectangle / circle / ... 之一",
-            )
+        shape_type = _shape_type_value(shape, position, json_path)
         if shape_type not in allowed:
             parsed.skipped_shapes += 1
             continue
@@ -407,6 +447,18 @@ def _read_labelme(
             "（顺序即 label id）",
         )
     return parsed
+
+
+def _shape_type_value(shape: Mapping[str, Any], position: int, json_path: str) -> str:
+    """读取并校验 ``shape["shape_type"]``（缺失时按 labelme 默认 ``polygon``）。"""
+    shape_type = shape.get("shape_type", _POLYGON)
+    if not isinstance(shape_type, str) or not shape_type:
+        raise AnnotationError(
+            f"labelme JSON 的 shapes[{position}] 的 shape_type 非法: {json_path}"
+            f"（当前为 {shape_type!r}）",
+            hint="shape_type 应为 polygon / rectangle / circle / ... 之一",
+        )
+    return shape_type
 
 
 def _read_pred_score(value: Any, field: str, position: int, json_path: str) -> float | None:

@@ -65,6 +65,10 @@ class SampleRef:
         ann_path: labelme JSON 绝对路径；folder_per_class 为 None。
         image_size: ``(H, W)``，来自 labelme 的 ``imageHeight`` / ``imageWidth``。
         meta: 扫描器附加的调试/统计信息（如 ``class_name`` / ``skipped_shapes``）。
+        ignore_segments: void 多边形列表（``parse.labelme.void_labels`` 命中的形状，
+            如 ``__ignore__``），每个 ``(P, 2)`` ``float32``；不做类别映射，由
+            ``DVXDataset`` 以 ``spec.ignore_index`` 栅格化并**覆盖**类别掩码
+            （后写覆盖先写，void 优先，``BUG-014``）。默认 None（无 void 标注）。
     """
 
     image_path: str
@@ -78,6 +82,7 @@ class SampleRef:
     ann_path: str | None = None
     image_size: tuple[int, int] | None = None
     meta: dict = field(default_factory=dict)
+    ignore_segments: list[np.ndarray] | None = None
 
 
 def scan_samples(spec: DVXDatasetSpec, subdir: str | None = None) -> list[SampleRef]:

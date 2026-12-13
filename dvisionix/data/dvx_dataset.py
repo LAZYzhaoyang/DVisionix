@@ -29,6 +29,10 @@ segmentation              ``image``、``mask``
 - 分割：``mask`` 为 ``(H, W)`` ``int64``，由 ``SampleRef.segments`` /
   ``segment_labels`` 用 ``polygons_to_mask(..., background=0)`` 栅格化，尺寸取
   ``SampleRef.image_size``（labelme 的 ``imageHeight`` / ``imageWidth``，缺失时才读图兜底）。
+  ``SampleRef.ignore_segments``（``parse.labelme.void_labels`` 命中的形状）随后以
+  ``spec.ignore_index``（默认 255）栅格化并**覆盖**类别多边形（后写覆盖先写、void
+  优先）；void 像素值来自 spec 而不是写死 255（``BUG-014``）。没有 void 形状时
+  掩码与旧行为完全一致（不凭空出现 ``ignore_index`` 像素）。
   真实分割数据集单张 1K 掩码约 8 MiB，因此掩码在**取样本时按需生成、不常驻**，
   避免构造期把整个 split 的掩码同时放进内存。
 - 多任务分类：``classes`` / ``num_classes`` 没有统一值（各任务有独立类别表），
@@ -60,6 +64,12 @@ from .parsers.rasterize import polygons_to_mask
 from .spec import DVXDatasetSpec, SampleRef, SplitResult, build_splits, load_spec, scan_samples
 
 __all__ = ["DVXDataset"]
+
+#: void 多边形的栅格化哨兵值（只在本模块内部使用）：先以哨兵填充整张画布、再用
+#: 非哨兵值画出 void 覆盖区域，最后把命中区域改写成 ``spec.ignore_index``。
+#: 该做法让 void 覆盖与 ``ignore_index`` 的实际取值解耦（包括 ignore_index=0）。
+_VOID_FILL = 1
+_VOID_CANVAS_BACKGROUND = -1
 
 
 class DVXDataset(BaseDataset):
@@ -172,6 +182,16 @@ class DVXDataset(BaseDataset):
         return len(names) if names is not None else None
 
     @property
+    def ignore_index(self) -> int:
+        """分割 void 像素值（来自 ``spec.ignore_index``，默认 255）。
+
+        掩码中由 ``SampleRef.ignore_segments`` 覆盖出的 void 像素取该值；没有 void
+        标注时掩码不会出现该值（背景仍为 0）。非分割数据集同样返回 spec 上的字段，
+        便于任务/工具做统一口径校验（``BUG-014``）。
+        """
+        return self._spec.ignore_index
+
+    @property
     def task_num_classes(self) -> dict[str, int] | None:
         """多任务分类各任务的类别数 ``{任务名: 类别数}``；其它数据类型返回 None。
 
@@ -245,14 +265,36 @@ class DVXDataset(BaseDataset):
         return sample
 
     def _rasterize(self, ref: SampleRef) -> np.ndarray:
-        """把 ``SampleRef`` 的多边形栅格化为 ``(H, W)`` ``int64`` 掩码（背景 0）。"""
+        """把 ``SampleRef`` 的多边形栅格化为 ``(H, W)`` ``int64`` 掩码（背景 0）。
+
+        顺序（``BUG-014``）：先用背景 0 画类别多边形（``segments`` /
+        ``segment_labels``），再把 ``ignore_segments`` 以 ``spec.ignore_index``
+        画在其上（后写覆盖先写，void 优先）。没有 void 多边形时不写任何
+        ``ignore_index`` 像素，保持旧行为。
+        """
         segments = list(ref.segments or [])
         if ref.segment_labels is None:
             segment_labels: np.ndarray = np.zeros((0,), dtype=np.int64)
         else:
             segment_labels = np.asarray(ref.segment_labels, dtype=np.int64)
         height, width = self._mask_size(ref)
-        return polygons_to_mask(segments, segment_labels, height, width, background=0)
+        mask = polygons_to_mask(segments, segment_labels, height, width, background=0)
+
+        ignore_segments = list(ref.ignore_segments or [])
+        if ignore_segments:
+            # 两次栅格化：void 先画到哨兵画布（_VOID_FILL 恒为合法类别值之外），
+            # 再把命中像素改成 spec.ignore_index；这样 void 覆盖不依赖 ignore_index
+            # 是否等于某个类别 id，也保持“void 后写覆盖类别”的语义。
+            ignore_labels = np.full((len(ignore_segments),), _VOID_FILL, dtype=np.int64)
+            void_canvas = polygons_to_mask(
+                ignore_segments,
+                ignore_labels,
+                height,
+                width,
+                background=_VOID_CANVAS_BACKGROUND,
+            )
+            mask[void_canvas == _VOID_FILL] = self._spec.ignore_index
+        return mask
 
     @staticmethod
     def _mask_size(ref: SampleRef) -> tuple[int, int]:

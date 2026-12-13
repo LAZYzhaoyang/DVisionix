@@ -5,8 +5,19 @@
 
 提供可自由组合的分割指标：MeanIoU / PixelAccuracy / DiceScore。
 三者都基于混淆矩阵累积，遵循 BaseMetric 的 update/compute/reset 接口。
+
+口径（``BUG-014``）：
+
+- ``ignore_index`` 在 ``update`` 阶段过滤 target 像素（如 DVX 的 void=255）；
+- ``exclude_classes`` / ``exclude_background`` 是**报告口径**过滤器：被排除的类不参与
+  指标聚合。``MeanIoU`` / ``DiceScore`` 只把被排除类从「逐类均值」中剔除（其余类别的
+  TP/FP/FN 仍按完整混淆矩阵计算，因此把前景像素预测成背景等错误仍会被惩罚）；
+  ``PixelAccuracy`` 是像素级标量，改为忽略被排除类的 **GT 像素**。两者默认都不排除，
+  保持历史行为；``per_class=True`` 时被排除类的位置返回 ``nan``（避免调用方把占位 0
+  误读为真实 IoU）。背景类约定为 0 号类（``SEGMENTATION_BACKGROUND_CLASS``）。
 """
 
+from collections.abc import Sequence
 from typing import Optional
 
 import numpy as np
@@ -16,14 +27,51 @@ from ..registry import METRICS
 from .base import BaseMetric
 
 
+def _normalize_excluded_classes(
+    exclude_classes: Optional[Sequence[int]], num_classes: int
+) -> tuple[int, ...]:
+    """校验并规范化 ``exclude_classes``（去重、升序、拒绝越界/非整数）。"""
+    if exclude_classes is None:
+        return ()
+    if isinstance(exclude_classes, (str, bytes, bytearray)):
+        raise ValueError(
+            "exclude_classes 必须是整数序列（当前为字符串）；"
+            "例如 exclude_classes=(0,) 表示排除 0 号背景类"
+        )
+    try:
+        raw = tuple(exclude_classes)
+    except TypeError as exc:
+        raise ValueError(
+            f"exclude_classes 必须是整数序列（当前为 {type(exclude_classes).__name__}）"
+        ) from exc
+    excluded: list[int] = []
+    for value in raw:
+        if isinstance(value, bool) or not isinstance(value, (int, np.integer)):
+            raise ValueError(f"exclude_classes 中的类别 id 必须是整数（当前为 {value!r}）")
+        class_id = int(value)
+        if not 0 <= class_id < num_classes:
+            raise ValueError(
+                f"exclude_classes 中的类别 id 越界: {class_id}"
+                f"（num_classes={num_classes}，合法范围 [0, {num_classes - 1}]）"
+            )
+        if class_id not in excluded:
+            excluded.append(class_id)
+    return tuple(sorted(excluded))
+
+
 class _SegConfusionMetric(BaseMetric):
     """基于混淆矩阵的分割指标基类。
 
     Args:
         num_classes: 类别数。
-        ignore_index: 忽略的标签值（如 255）。
+        ignore_index: 忽略的标签值（如 255）；在 ``update`` 阶段从 target 中过滤。
         per_class: 为 True 时 compute 返回每类值列表，否则返回均值标量。
         name: 指标名称。
+        exclude_classes: 不参与指标聚合的类别 id 序列（仅关键字参数，默认空）。
+            ``MeanIoU`` / ``DiceScore`` 只把这些类从逐类均值中剔除，
+            ``PixelAccuracy`` 忽略这些类的 GT 像素；默认不排除，保持历史行为。
+        exclude_background: 为 True 时等价于把 0 号类（DVX 的 ``__background__``）
+            加进 ``exclude_classes``（便捷参数，默认 False）。
     """
 
     def __init__(
@@ -32,10 +80,22 @@ class _SegConfusionMetric(BaseMetric):
         ignore_index: Optional[int] = 255,
         per_class: bool = False,
         name: str = "metric",
+        *,
+        exclude_classes: Optional[Sequence[int]] = (),
+        exclude_background: bool = False,
     ):
+        if not isinstance(exclude_background, bool):
+            raise ValueError(f"exclude_background 必须是布尔值（当前为 {exclude_background!r}）")
         self.num_classes = num_classes
         self.ignore_index = ignore_index
         self.per_class = per_class
+        self.exclude_classes = _normalize_excluded_classes(exclude_classes, num_classes)
+        self.exclude_background = exclude_background
+        excluded = set(self.exclude_classes)
+        if exclude_background:
+            excluded.add(0)
+        #: 最终生效的被排除类（``exclude_classes`` ∪ 背景类），升序元组
+        self.excluded_classes: tuple[int, ...] = tuple(sorted(excluded))
         super().__init__(name)
 
     def reset(self) -> None:
@@ -60,11 +120,32 @@ class _SegConfusionMetric(BaseMetric):
         ).reshape(self.num_classes, self.num_classes)
         self.confusion_matrix += hist
 
+    def _excluded_mask(self) -> np.ndarray:
+        """返回 ``(num_classes,)`` 布尔掩码：True 表示该类不参与指标聚合。"""
+        mask = np.zeros(self.num_classes, dtype=bool)
+        if self.excluded_classes:
+            mask[list(self.excluded_classes)] = True
+        return mask
+
+    def _pixel_confusion(self) -> np.ndarray:
+        """像素级指标（PixelAccuracy）用的混淆矩阵：被排除类的 GT 行清零。"""
+        cm = self.confusion_matrix
+        if not self.excluded_classes:
+            return cm
+        filtered = cm.astype(np.float64, copy=True)
+        filtered[list(self.excluded_classes), :] = 0.0
+        return filtered
+
 
 @METRICS.register()
 @METRICS.register(name="mean_iou")
 class MeanIoU(_SegConfusionMetric):
-    """平均交并比（mIoU）。"""
+    """平均交并比（mIoU）。
+
+    ``exclude_classes`` / ``exclude_background`` 只把被排除类从逐类均值中剔除；
+    其余类别的 IoU 仍按完整混淆矩阵计算（预测成被排除类会作为该类的 FP/FN 计入）。
+    ``per_class=True`` 时被排除类返回 ``nan``。
+    """
 
     def __init__(
         self,
@@ -72,35 +153,65 @@ class MeanIoU(_SegConfusionMetric):
         ignore_index: Optional[int] = 255,
         per_class: bool = False,
         name: str = "mIoU",
+        *,
+        exclude_classes: Optional[Sequence[int]] = (),
+        exclude_background: bool = False,
     ):
-        super().__init__(num_classes, ignore_index, per_class, name)
+        super().__init__(
+            num_classes,
+            ignore_index,
+            per_class,
+            name,
+            exclude_classes=exclude_classes,
+            exclude_background=exclude_background,
+        )
 
     def compute(self):
-        """返回当前分割指标值。"""
+        """返回当前分割指标值（标量或逐类列表）。"""
         cm = self.confusion_matrix
         intersection = np.diag(cm).astype(np.float64)
         union = cm.sum(axis=1) + cm.sum(axis=0) - intersection
         valid = union > 0
         iou = np.zeros(self.num_classes, dtype=np.float64)
         iou[valid] = intersection[valid] / union[valid]
+        excluded = self._excluded_mask()
         if self.per_class:
+            iou[excluded] = np.nan
             return iou.tolist()
+        valid = valid & ~excluded
         return float(iou[valid].mean()) if np.any(valid) else 0.0
 
 
 @METRICS.register()
 @METRICS.register(name="pixel_accuracy")
 class PixelAccuracy(_SegConfusionMetric):
-    """像素准确率。"""
+    """像素准确率。
+
+    ``exclude_classes`` / ``exclude_background`` 语义：被排除类的 GT 像素不参与
+    准确率（等价于把这些标签当作额外的 ignore）；其它 GT 像素预测成被排除类仍算错。
+    """
 
     def __init__(
-        self, num_classes: int, ignore_index: Optional[int] = 255, name: str = "pixel_accuracy"
+        self,
+        num_classes: int,
+        ignore_index: Optional[int] = 255,
+        name: str = "pixel_accuracy",
+        *,
+        exclude_classes: Optional[Sequence[int]] = (),
+        exclude_background: bool = False,
     ):
-        super().__init__(num_classes, ignore_index, per_class=False, name=name)
+        super().__init__(
+            num_classes,
+            ignore_index,
+            per_class=False,
+            name=name,
+            exclude_classes=exclude_classes,
+            exclude_background=exclude_background,
+        )
 
     def compute(self) -> float:
         """返回当前分割指标值。"""
-        cm = self.confusion_matrix
+        cm = self._pixel_confusion()
         total = cm.sum()
         correct = np.diag(cm).sum()
         return float(correct / total) if total > 0 else 0.0
@@ -109,7 +220,11 @@ class PixelAccuracy(_SegConfusionMetric):
 @METRICS.register()
 @METRICS.register(name="dice_score")
 class DiceScore(_SegConfusionMetric):
-    """Dice 系数（等价于 F1，逐类后取均值）。"""
+    """Dice 系数（等价于 F1，逐类后取均值）。
+
+    ``exclude_classes`` / ``exclude_background`` 语义与 ``MeanIoU`` 一致：只从逐类均值
+    中剔除被排除类，``per_class=True`` 时被排除类返回 ``nan``。
+    """
 
     def __init__(
         self,
@@ -117,19 +232,32 @@ class DiceScore(_SegConfusionMetric):
         ignore_index: Optional[int] = 255,
         per_class: bool = False,
         name: str = "dice",
+        *,
+        exclude_classes: Optional[Sequence[int]] = (),
+        exclude_background: bool = False,
     ):
-        super().__init__(num_classes, ignore_index, per_class, name)
+        super().__init__(
+            num_classes,
+            ignore_index,
+            per_class,
+            name,
+            exclude_classes=exclude_classes,
+            exclude_background=exclude_background,
+        )
 
     def compute(self):
-        """返回当前分割指标值。"""
+        """返回当前分割指标值（标量或逐类列表）。"""
         cm = self.confusion_matrix
         intersection = np.diag(cm).astype(np.float64)
         denom = cm.sum(axis=1) + cm.sum(axis=0)
         valid = denom > 0
         dice = np.zeros(self.num_classes, dtype=np.float64)
         dice[valid] = 2 * intersection[valid] / denom[valid]
+        excluded = self._excluded_mask()
         if self.per_class:
+            dice[excluded] = np.nan
             return dice.tolist()
+        valid = valid & ~excluded
         return float(dice[valid].mean()) if np.any(valid) else 0.0
 
 

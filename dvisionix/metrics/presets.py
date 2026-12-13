@@ -10,7 +10,7 @@
   Metrics 类"的参考范例——使用者可仿照它们实现自己的组合指标。
 """
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence
 
 from ..registry import METRICS
 from .base import BaseMetric
@@ -31,10 +31,26 @@ def _classification_metrics(
     ]
 
 
-def _segmentation_metrics(num_classes: int, ignore_index: Optional[int] = 255) -> List[BaseMetric]:
+def _segmentation_metrics(
+    num_classes: int,
+    ignore_index: Optional[int] = 255,
+    *,
+    exclude_classes: Optional[Sequence[int]] = (),
+    exclude_background: bool = False,
+) -> List[BaseMetric]:
     return [
-        MeanIoU(num_classes=num_classes, ignore_index=ignore_index),
-        PixelAccuracy(num_classes=num_classes, ignore_index=ignore_index),
+        MeanIoU(
+            num_classes=num_classes,
+            ignore_index=ignore_index,
+            exclude_classes=exclude_classes,
+            exclude_background=exclude_background,
+        ),
+        PixelAccuracy(
+            num_classes=num_classes,
+            ignore_index=ignore_index,
+            exclude_classes=exclude_classes,
+            exclude_background=exclude_background,
+        ),
     ]
 
 
@@ -50,14 +66,24 @@ def get_preset_metrics(
     Args:
         task_type: 'classification' / 'segmentation' / 'detection'。
         num_classes: 类别数（分割/检测必填，分类可选）。
-        **kwargs: 传给具体指标的额外参数（如 average / ignore_index / use_torchmetrics）。
+        **kwargs: 传给具体指标的额外参数（如 average / ignore_index /
+            exclude_classes / exclude_background / use_torchmetrics）。
     """
     if task_type == "classification":
         average = kwargs.pop("average", "macro")
         return MetricCollection(_classification_metrics(num_classes, average))
     if task_type == "segmentation":
         ignore_index = kwargs.pop("ignore_index", 255)
-        return MetricCollection(_segmentation_metrics(num_classes, ignore_index))
+        exclude_classes = kwargs.pop("exclude_classes", ())
+        exclude_background = kwargs.pop("exclude_background", False)
+        return MetricCollection(
+            _segmentation_metrics(
+                num_classes,
+                ignore_index,
+                exclude_classes=exclude_classes,
+                exclude_background=exclude_background,
+            )
+        )
     if task_type == "detection":
         return MetricCollection(_detection_metrics(num_classes, **kwargs))
     raise ValueError(f"Unknown task type: {task_type!r}")
@@ -108,16 +134,31 @@ class ClassificationMetrics(_PresetMetric):
 @METRICS.register()
 @METRICS.register(name="segmentation_metrics")
 class SegmentationMetrics(_PresetMetric):
-    """分割默认指标组合：mIoU / pixel_accuracy。"""
+    """分割默认指标组合：mIoU / pixel_accuracy。
+
+    ``exclude_classes`` / ``exclude_background`` 透传给两个原子指标（默认不排除，
+    保持历史口径；排除语义见 ``MeanIoU`` / ``PixelAccuracy``，``BUG-014``）。
+    """
 
     def __init__(
         self,
         num_classes: int,
         ignore_index: Optional[int] = 255,
         name: str = "segmentation",
+        *,
+        exclude_classes: Optional[Sequence[int]] = (),
+        exclude_background: bool = False,
         **kwargs: Any,
     ):
-        super().__init__(name, _segmentation_metrics(num_classes, ignore_index))
+        super().__init__(
+            name,
+            _segmentation_metrics(
+                num_classes,
+                ignore_index,
+                exclude_classes=exclude_classes,
+                exclude_background=exclude_background,
+            ),
+        )
 
 
 @METRICS.register()
