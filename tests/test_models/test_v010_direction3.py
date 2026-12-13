@@ -172,7 +172,8 @@ def test_circle_loss_head_and_loss():
             "num_classes": 5,
         }
     )
-    loss_fn = CircleLoss()
+    # CircleLossHead 默认输出 s*cos（s=30.0），BUG-020 修复后必须显式声明 scale
+    loss_fn = CircleLoss(scale=30.0)
     opt = torch.optim.Adam(model.parameters(), lr=1e-3)
     labels = torch.randint(0, 5, (8,))
     first = last = None

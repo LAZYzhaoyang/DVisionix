@@ -107,35 +107,82 @@ class BinaryCrossEntropy(BaseLoss):
 @LOSSES.register()
 @LOSSES.register(name="circle_loss")
 class CircleLoss(BaseLoss):
-    """Circle Loss：对目标类 / 非目标类相似度分别施加自适应 margin（Sun et al. 2020）。"""
+    """Circle Loss：对目标类 / 非目标类相似度分别施加自适应 margin（Sun et al. 2020）。
+
+    官方公式（Eq.4；分类场景每个样本一个正类）::
+
+        alpha_p = relu(o_p - cos_p).detach() * gamma，alpha_n = relu(cos_n - o_n).detach() * gamma
+        L = mean(softplus(logsumexp_n(alpha_n * (cos_n - delta_n))
+                          + logsumexp_p(-alpha_p * (cos_p - delta_p))))
+
+    其中 ``o_p = 1 + m``、``o_n = -m``、``delta_p = 1 - m``、``delta_n = m``。两个要点
+    （`BUG-020`）：``alpha`` 必须 **detach** 成常数（自适应权重不对相似度求导）；正类不参与
+    负类 ``logsumexp``（旧实现把正类当成相似度 0 的伪负类，并把两个 softplus 拆开相加）。
+
+    输入契约：``logits`` 必须是**余弦相似度**（``normalize(feature) @ normalize(weight).T``，
+    取值 [-1, 1]）。若调用方拿到的是 ``s * cos``（例如 ``CircleLossHead`` 默认 ``s=30.0``
+    的缩放余弦），必须显式传 ``scale=s``；``scale=None`` 时对越界输入直接报错，不再用
+    ``max(|logits|)`` 之类的启发式猜缩放（避免把 30*cos 静默当余弦训练）。
+
+    Args:
+        gamma: 缩放系数（乘在 detach 后的 alpha 上）。
+        margin: 余弦空间的 circle margin ``m``。
+        weight: 组合权重。
+        scale: 可选正数。``None``（默认）表示 ``logits`` 已是余弦相似度；传 ``s`` 表示
+            ``logits = s * cos``，模块内部先除以 ``s`` 还原余弦；必须为正数。
+    """
 
     def __init__(
         self,
         gamma: float = 80.0,
         margin: float = 0.25,
         weight: float = 1.0,
+        scale: Optional[float] = None,
     ):
         super().__init__(weight)
         self.gamma = float(gamma)
         self.m = float(margin)
+        self.scale = None if scale is None else float(scale)
+        if self.scale is not None and self.scale <= 0.0:
+            raise ValueError(f"CircleLoss.scale 必须是正数，实际 {scale}")
         self.o_p = 1.0 + margin
         self.o_n = -margin
         self.delta_p = 1.0 - margin
         self.delta_n = margin
 
-    def forward(self, logits: torch.Tensor, targets: torch.Tensor, **kwargs) -> torch.Tensor:
-        """Circle 损失：相似度对 -> 度量学习损失。"""
-        s = max(float(logits.abs().max().item()), 1.0)
-        cos = logits / s  # 余弦相似度
-        num_classes = logits.shape[1]
-        one_hot = F.one_hot(targets, num_classes=num_classes).float()
+    def _cosine(self, logits: torch.Tensor) -> torch.Tensor:
+        """把输入还原为余弦相似度（显式 scale，或校验输入范围），不做启发式缩放。"""
+        if self.scale is not None:
+            return logits / self.scale
+        max_abs = float(logits.detach().abs().max())
+        if max_abs > 1.0 + 1e-3:
+            raise ValueError(
+                "CircleLoss 期望余弦相似度输入（|cos| <= 1），但输入最大绝对值 "
+                f"{max_abs:.4f}。若 logits 是 head 输出的 s*cos（CircleLossHead 默认 "
+                "s=30.0），请设置 scale=<head.s>；旧实现的 max(|logits|) 启发式缩放已移除。"
+            )
+        return logits
+
+    def _alpha_terms(self, cos: torch.Tensor, one_hot: torch.Tensor):
+        """官方 Circle Loss 的自适应系数 (cos_p, alpha_p, alpha_n)，alpha 已 detach。"""
         cos_p = (cos * one_hot).sum(dim=1)  # (N,)
-        cos_n = cos * (1 - one_hot)  # (N, C)
-        alpha_p = self.gamma * F.relu(self.o_p - cos_p)  # (N,)
-        alpha_n = self.gamma * F.relu(cos_n - self.o_n)  # (N, C)
-        neg_term = torch.logsumexp(alpha_n * (cos_n - self.delta_n), dim=1)  # (N,)
-        pos_term = -alpha_p * (cos_p - self.delta_p)  # (N,)
-        return (F.softplus(neg_term) + F.softplus(pos_term)).mean()
+        alpha_p = (self.o_p - cos_p).clamp_min(min=0.0).detach() * self.gamma  # (N,)
+        alpha_n = (cos - self.o_n).clamp_min(min=0.0).detach() * self.gamma  # (N, C)
+        return cos_p, alpha_p, alpha_n
+
+    def forward(self, logits: torch.Tensor, targets: torch.Tensor, **kwargs) -> torch.Tensor:
+        """Circle 损失：余弦相似度（或 scale 缩放后的余弦）+ 类标签 -> 标量损失。"""
+        cos = self._cosine(logits)
+        num_classes = cos.shape[1]
+        if num_classes < 2:
+            raise ValueError(f"CircleLoss 至少需要 2 个类（负类集合非空），实际 {num_classes}")
+        one_hot = F.one_hot(targets, num_classes=num_classes).to(cos.dtype)
+        cos_p, alpha_p, alpha_n = self._alpha_terms(cos, one_hot)
+        logit_p = -alpha_p * (cos_p - self.delta_p)  # (N,)
+        logit_n = alpha_n * (cos - self.delta_n)  # (N, C)
+        # 正类不是负样本：官方负类集合排除目标类，避免把相似度 0 的伪负类计入 logsumexp。
+        logit_n = logit_n.masked_fill(one_hot.bool(), float("-inf"))
+        return F.softplus(torch.logsumexp(logit_n, dim=1) + logit_p).mean()
 
 
 @LOSSES.register()
