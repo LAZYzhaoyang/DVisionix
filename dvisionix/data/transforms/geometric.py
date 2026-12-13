@@ -212,14 +212,45 @@ class BoxSyncRandomCrop(BaseTransform):
 @TRANSFORMS.register()
 @TRANSFORMS.register(name="box_sync_pad")
 class BoxSyncPad(BaseTransform):
-    """将 image pad 到目标尺寸（右下 pad），boxes 坐标不变。"""
+    """将 image pad 到目标尺寸（右下 pad），boxes 坐标不变。
+
+    ``pad_left`` / ``pad_top``（默认 0，历史行为不变）把一部分 padding 放到左侧/顶部，
+    用于 letterbox 的非对称补边。实际 padding 偏移会写回 ``sample["meta"]`` 的
+    ``pad_left`` / ``pad_top``；若前面没有 resize 变换，同时补写 ``scale=(1, 1)`` 与
+    ``original_size``（只 pad 不 resize 不是全图拉伸）。推理反变换据此先减 offset 再除
+    scale（``BUG-043``，见 ``docs/contracts/07-inference.md`` C-INF-02/C-INF-10）。
+
+    Args:
+        size: 目标 ``(H, W)``。
+        pad_value: 图像填充值。
+        mask_value: 掩码填充值。
+        pad_left: 左侧 padding 像素数（其余水平 padding 落在右侧），默认 0。
+        pad_top: 顶部 padding 像素数（其余垂直 padding 落在底部），默认 0。
+
+    Raises:
+        ValueError: ``pad_left``/``pad_top`` 为负，或超过该轴实际需要的 padding。
+    """
 
     name = "box_sync_pad"
 
-    def __init__(self, size: Tuple[int, int], pad_value: int = 0, mask_value: int = 0):
+    def __init__(
+        self,
+        size: Tuple[int, int],
+        pad_value: int = 0,
+        mask_value: int = 0,
+        pad_left: int = 0,
+        pad_top: int = 0,
+    ):
         self.size = size
         self.pad_value = pad_value
         self.mask_value = mask_value
+        pad_left, pad_top = int(pad_left), int(pad_top)
+        if pad_left < 0 or pad_top < 0:
+            raise ValueError(
+                f"BoxSyncPad: pad_left/pad_top 必须 >= 0，"
+                f"当前 pad_left={pad_left}, pad_top={pad_top}"
+            )
+        self.pad_left, self.pad_top = pad_left, pad_top
 
     def __call__(self, sample: Sample) -> Sample:
         img = sample["image"]
@@ -228,11 +259,38 @@ class BoxSyncPad(BaseTransform):
         if h >= th and w >= tw:
             return sample
         pad_h, pad_w = max(0, th - h), max(0, tw - w)
+        if self.pad_left > pad_w:
+            raise ValueError(
+                f"BoxSyncPad: pad_left={self.pad_left} 超过需要的水平 padding {pad_w}"
+                f"（输入宽 {w} -> 目标宽 {tw}）"
+            )
+        if self.pad_top > pad_h:
+            raise ValueError(
+                f"BoxSyncPad: pad_top={self.pad_top} 超过需要的垂直 padding {pad_h}"
+                f"（输入高 {h} -> 目标高 {th}）"
+            )
+        pad_bottom, pad_right = pad_h - self.pad_top, pad_w - self.pad_left
         sample["image"] = cv2.copyMakeBorder(
-            img, 0, pad_h, 0, pad_w, cv2.BORDER_CONSTANT, value=self.pad_value
+            img,
+            self.pad_top,
+            pad_bottom,
+            self.pad_left,
+            pad_right,
+            cv2.BORDER_CONSTANT,
+            value=self.pad_value,
         )
         if "mask" in sample:
             sample["mask"] = np.pad(
-                sample["mask"], ((0, pad_h), (0, pad_w)), constant_values=self.mask_value
+                sample["mask"],
+                ((self.pad_top, pad_bottom), (self.pad_left, pad_right)),
+                constant_values=self.mask_value,
             )
+        meta = sample.get("meta") or {}
+        # 只 pad 不 resize 时，pad 前尺寸就是原图、scale 恒为 1；若前面已有
+        # BoxSyncResize，它写的 scale/original_size 优先（setdefault 不覆盖）。
+        meta.setdefault("original_size", (h, w))
+        meta.setdefault("scale", (1.0, 1.0))
+        meta["pad_left"] = int(self.pad_left)
+        meta["pad_top"] = int(self.pad_top)
+        sample["meta"] = meta
         return sample

@@ -23,8 +23,9 @@
   会让 BatchNorm / Dropout 静默改变后续训练行为。
 
 坐标约定：``PreprocessMeta.scale = (sh, sw) = 处理后尺寸 / 原图尺寸``，因此反变换
-（processed -> original）是**除以**该比例，再 clip 到 ``[0, W-1] / [0, H-1]``，
-保证 ``Results.boxes`` 永远落在原图像素范围内。
+（processed -> original）是**先减去 padding 偏移再除以该比例**，再 clip 到
+``[0, W-1] / [0, H-1]``，保证 ``Results.boxes`` 永远落在原图像素范围内。无 padding 时
+offset 为 ``(0, 0)``（``BUG-043`` 修复后 letterbox 输入同样可正确反变换）。
 """
 
 from typing import Any, Sequence
@@ -127,6 +128,45 @@ def _resolve_scale(
         sh = processed_hw[0] / orig_h
         sw = processed_hw[1] / orig_w
     return sh, sw
+
+
+def _resolve_pad(meta: PreprocessMeta) -> tuple[int, int]:
+    """解析 padding 偏移 ``(pad_left, pad_top)``；缺失/非法时为 ``(0, 0)``。
+
+    letterbox 预处理把内容放在 ``(pad_left, pad_top)`` 处，反变换必须先减去该偏移
+    再除 scale（``BUG-043``）。无 padding 的预设流水线恒为 ``(0, 0)``，行为不变。
+    """
+
+    def _one(name: str) -> int:
+        try:
+            value = int(getattr(meta, name, 0))
+        except (TypeError, ValueError):
+            return 0
+        return max(0, value)
+
+    return _one("pad_left"), _one("pad_top")
+
+
+def _content_size(
+    meta: PreprocessMeta,
+    processed_hw: tuple[int, int],
+    orig_h: int,
+    orig_w: int,
+    sh: float,
+    sw: float,
+) -> tuple[int, int]:
+    """还原「resize 后、未 padding」的内容尺寸 ``(content_h, content_w)``。
+
+    ``scale`` 描述 resize（处理后/原图），因此 ``round(orig * scale)`` 就是 padding
+    之前的内容尺寸；再裁剪到网络输入范围内。无 padding 时返回值等于
+    ``processed_hw``，mask 反变换与修复前完全一致。
+    """
+    pad_left, pad_top = _resolve_pad(meta)
+    max_h = max(processed_hw[0] - pad_top, 1)
+    max_w = max(processed_hw[1] - pad_left, 1)
+    content_h = min(max_h, max(1, int(round(orig_h * sh))))
+    content_w = min(max_w, max(1, int(round(orig_w * sw))))
+    return content_h, content_w
 
 
 # ---------------------------------------------------------------------------
@@ -368,8 +408,8 @@ class DetectionPredictor(BasePredictor):
     """检测预测器：模型 ``decode`` -> 反变换回原图坐标 -> clip 到像素范围。
 
     阈值筛选 / NMS 全部由模型自己的 ``decode`` 完成（与训练侧验证步一致），
-    本类只负责坐标反变换：``x / sw``、``y / sh``，再 clip 到
-    ``[0, W-1] / [0, H-1]``。
+    本类只负责坐标反变换：``(x - pad_left) / sw``、``(y - pad_top) / sh``，再 clip 到
+    ``[0, W-1] / [0, H-1]``；无 padding 的预设流水线 offset 为 0，公式不变。
 
     Args:
         score_threshold: 置信度阈值，透传给 ``model.decode``。
@@ -423,7 +463,11 @@ class DetectionPredictor(BasePredictor):
         labels = _to_numpy(labels_list[0]).astype(np.int64).reshape(-1)
 
         orig_h, orig_w = int(meta.original_size[0]), int(meta.original_size[1])
+        pad_left, pad_top = _resolve_pad(meta)
         sh, sw = _resolve_scale(meta, processed_hw, orig_h, orig_w)
+        # 先减 padding offset（letterbox 内容原点在 (pad_left, pad_top)），再除 scale；
+        # 无 padding 时 offset 为 0，与修复前公式逐元素一致（`BUG-043`）。
+        boxes = boxes - np.array([pad_left, pad_top, pad_left, pad_top], dtype=np.float32)
         # xyxy：x 除以水平比例，y 除以垂直比例；反变换回原图像素坐标。
         boxes = boxes / np.array([sw, sh, sw, sh], dtype=np.float32)
         # clip 到 [0, W-1] / [0, H-1]：decode 在「处理后坐标」里允许取到 img_w/img_h，
@@ -434,7 +478,7 @@ class DetectionPredictor(BasePredictor):
 
 
 class SegmentationPredictor(BasePredictor):
-    """分割预测器：argmax -> 最近邻插值回原图尺寸。
+    """分割预测器：裁掉 padding -> argmax -> 最近邻插值回原图尺寸。
 
     Args:
         return_probs: 为 ``True`` 时把 softmax 概率（原图尺寸 ``(C, H, W)``
@@ -470,11 +514,22 @@ class SegmentationPredictor(BasePredictor):
         meta: PreprocessMeta,
         processed_hw: tuple[int, int],
     ) -> Results:
-        """``argmax(1)`` 后在类别维取最近邻，回到原图 ``(H, W)`` int64 掩码。"""
+        """裁掉 padding -> ``argmax(1)`` -> 最近邻插值回原图 ``(H, W)`` int64 掩码。"""
         orig_h, orig_w = int(meta.original_size[0]), int(meta.original_size[1])
+        pad_left, pad_top = _resolve_pad(meta)
+        sh, sw = _resolve_scale(meta, processed_hw, orig_h, orig_w)
+        # letterbox 的 padding 不属于图像内容：先裁掉再 resize，否则类别边界会整体
+        # 偏移（`BUG-043`）。无 padding 时 region 就是完整特征图，行为不变。
+        content_h, content_w = _content_size(meta, processed_hw, orig_h, orig_w, sh, sw)
+        region = preds[
+            ...,
+            pad_top : pad_top + content_h,
+            pad_left : pad_left + content_w,
+        ]
+
         extra: dict[str, Any] = {}
         if self.return_probs:
-            probs = torch.softmax(preds.float(), dim=1)
+            probs = torch.softmax(region.float(), dim=1)
             probs = F.interpolate(
                 probs, size=(orig_h, orig_w), mode="bilinear", align_corners=False
             )
@@ -482,7 +537,7 @@ class SegmentationPredictor(BasePredictor):
 
         # 先 argmax 再上采样：nearest 插值只是复制类别索引，不会产生类别间的混合值。
         # 转 float 是因为 F.interpolate 不支持整型输入的多数后端组合。
-        mask = preds.argmax(dim=1, keepdim=True).float()
+        mask = region.argmax(dim=1, keepdim=True).float()
         mask = F.interpolate(mask, size=(orig_h, orig_w), mode="nearest")
         mask = mask[0, 0].detach().cpu().to(torch.int64).numpy()
         return self._make_results(meta, mask=mask, meta=extra)

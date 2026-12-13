@@ -14,6 +14,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspa
 
 from dvisionix.data.transforms import (
     AlbumentationsWrapper,
+    BoxSyncPad,
     BoxSyncRandomHorizontalFlip,
     BoxSyncResize,
     ImageNormalize,
@@ -73,6 +74,69 @@ class TestGeometricSync:
         )
         np.testing.assert_array_equal(out["boxes"][0, [0, 2]], [30 - 15, 30 - 5])
         np.testing.assert_array_equal(out["mask"], np.fliplr(mask))
+
+
+class TestBoxSyncPadMeta:
+    """``BoxSyncPad`` 的 meta 契约（BUG-043）：padding 偏移必须写回 sample["meta"]。
+
+    推理反变换用 ``meta["scale"]``/``meta["original_size"]``，修复前 padding 既不写
+    offset 也不写 scale，导致只 pad 不 resize 的流水线被误当成全图拉伸。
+    """
+
+    def test_pad_only_writes_identity_scale_and_offset(self):
+        img = _img(40, 60)
+        mask = np.zeros((40, 60), dtype=np.int64)
+        out = BoxSyncPad(size=(100, 100))({"image": img, "mask": mask})
+        assert out["image"].shape == (100, 100, 3)
+        assert out["mask"].shape == (100, 100)
+        assert out["meta"]["original_size"] == (40, 60)
+        assert out["meta"]["scale"] == (1.0, 1.0)
+        assert out["meta"]["pad_left"] == 0
+        assert out["meta"]["pad_top"] == 0
+        # 右下 pad：内容仍在左上角，pad 区域为 0
+        assert out["image"][:, 60:].max() == 0
+        assert out["image"][40:, :].max() == 0
+
+    def test_resize_then_pad_keeps_resize_scale(self):
+        sample = {"image": _img(40, 60)}
+        sample = BoxSyncResize(size=(44, 66))(sample)
+        out = BoxSyncPad(size=(100, 100), pad_left=5, pad_top=9)(sample)
+        assert out["image"].shape == (100, 100, 3)
+        # BoxSyncPad 不得覆盖 BoxSyncResize 写入的 scale/original_size
+        assert out["meta"]["original_size"] == (40, 60)
+        assert out["meta"]["scale"] == pytest.approx((1.1, 1.1))
+        assert out["meta"]["pad_left"] == 5
+        assert out["meta"]["pad_top"] == 9
+        # 左/上 padding 区域为填充值；内容整体右移 5、下移 9
+        assert out["image"][:, :5].max() == 0
+        assert out["image"][:9, :].max() == 0
+        assert out["image"][9, 5:].max() > 0
+
+    def test_padding_is_applied_to_mask_with_same_offset(self):
+        mask = np.arange(40 * 60, dtype=np.int64).reshape(40, 60)
+        out = BoxSyncPad(size=(100, 100), pad_left=5, pad_top=9)(
+            {"image": _img(40, 60), "mask": mask}
+        )
+        padded = out["mask"]
+        assert padded.shape == (100, 100)
+        np.testing.assert_array_equal(padded[9:49, 5:65], mask)
+        assert padded[:9].max() == 0 and padded[:, :5].max() == 0
+
+    def test_no_padding_needed_is_identity(self):
+        sample = {"image": _img(120, 150)}
+        out = BoxSyncPad(size=(100, 100))(sample)
+        assert out["image"].shape == (120, 150, 3)
+        assert "meta" not in out
+
+    def test_offset_exceeding_required_padding_raises(self):
+        with pytest.raises(ValueError, match="pad_left"):
+            BoxSyncPad(size=(100, 100), pad_left=41)({"image": _img(40, 60)})
+        with pytest.raises(ValueError, match="pad_top"):
+            BoxSyncPad(size=(100, 100), pad_top=61)({"image": _img(40, 60)})
+
+    def test_negative_offset_raises(self):
+        with pytest.raises(ValueError, match="pad_left"):
+            BoxSyncPad(size=(100, 100), pad_left=-1)
 
 
 class TestPipeline:

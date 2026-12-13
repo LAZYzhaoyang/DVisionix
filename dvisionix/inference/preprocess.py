@@ -17,9 +17,11 @@ P4 的推理预处理与训练/验证**必须完全一致**。为了保证单一
     print(meta.original_size, meta.scale)
 
 反变换约定：``meta.scale = (sh, sw)``，其中
-``sh = 处理后高 / 原图高``、``sw = 处理后宽 / 原图宽``；
-检测框 / 掩码按 ``x / sw``、``y / sh`` 即可映射回原图坐标。缩放比优先取流水线
-（``BoxSyncResize``）写回 ``sample["meta"]`` 的值，缺失时才按尺寸比计算。
+``sh = 处理后高 / 原图高``、``sw = 处理后宽 / 原图宽``；若预处理含 letterbox/padding，
+``meta.pad_left``/``meta.pad_top`` 记录网络输入左/顶部的 padding。检测框 / 掩码的
+反变换为 ``x_orig = (x - pad_left) / sw``、``y_orig = (y - pad_top) / sh``（无 padding
+时 offset 为 0）；缩放比与 padding 优先取流水线（``BoxSyncResize``/``BoxSyncPad``）写回
+``sample["meta"]`` 的值，缺失时才按尺寸比计算。
 """
 
 from __future__ import annotations
@@ -183,6 +185,17 @@ def _as_scale(
     orig_h, orig_w = original_size
     proc_h, proc_w = processed_size
     return proc_h / max(orig_h, 1), proc_w / max(orig_w, 1)
+
+
+def _as_pad(value: Any) -> int:
+    """解析 padding 偏移：非负整数；缺失/非法时回退 0（反变换兜底）。"""
+    if value is None:
+        return 0
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return 0
+    return max(0, parsed)
 
 
 def _load_image(image: Any) -> Tuple[np.ndarray, Optional[str]]:
@@ -452,19 +465,33 @@ class PreprocessSpec:
 
 @dataclasses.dataclass
 class PreprocessMeta:
-    """预处理元信息——反变换与结果溯源所需的尺寸/缩放信息。
+    """预处理元信息——反变换与结果溯源所需的尺寸/缩放/padding 信息。
 
     Attributes:
         original_size: 原图 ``(H, W)``。
         processed_size: 网络输入 ``(H, W)``。
         scale: ``(sh, sw)``，处理后尺寸 / 原图尺寸。
         image_path: 输入来自磁盘时的路径，否则为 None。
+        pad_left: 网络输入左侧 padding 像素数（letterbox offset），默认 0。
+        pad_top: 网络输入顶部 padding 像素数（letterbox offset），默认 0。
+
+    反变换：``x_orig = (x_processed - pad_left) / sw``、
+    ``y_orig = (y_processed - pad_top) / sh``。两个 padding 字段默认 0，
+    旧构造方式（``original_size``/``processed_size``/``scale``/``image_path``）
+    语义不变（``BUG-043``）。
     """
 
     original_size: Tuple[int, int]
     processed_size: Tuple[int, int]
     scale: Tuple[float, float]
     image_path: Optional[str] = None
+    pad_left: int = 0
+    pad_top: int = 0
+
+    def __post_init__(self) -> None:
+        """规范化 padding 偏移为非负整数（直接构造时也不会把负数喂给反变换）。"""
+        object.__setattr__(self, "pad_left", _as_pad(self.pad_left))
+        object.__setattr__(self, "pad_top", _as_pad(self.pad_top))
 
     def to_dict(self) -> dict:
         """序列化为 JSON 友好的字典。"""
@@ -473,6 +500,8 @@ class PreprocessMeta:
             "processed_size": [int(self.processed_size[0]), int(self.processed_size[1])],
             "scale": [float(self.scale[0]), float(self.scale[1])],
             "image_path": self.image_path,
+            "pad_left": int(self.pad_left),
+            "pad_top": int(self.pad_top),
         }
 
 
@@ -536,7 +565,7 @@ class PreprocessPipeline:
 
         Returns:
             ``(tensor, meta)``：tensor 形状 ``(1, 3, H, W)``、dtype float32、在 CPU；
-            meta 含原图/处理后尺寸、缩放比与可选路径。
+            meta 含原图/处理后尺寸、缩放比、padding 偏移与可选路径。
 
         Raises:
             InferenceError: 输入类型/内容不合法，或流水线未产出图像张量。
@@ -564,15 +593,20 @@ class PreprocessPipeline:
 
         meta = sample.get("meta") if isinstance(sample, dict) else None
         meta = meta if isinstance(meta, dict) else {}
-        # 优先级：流水线写回的 original_size / scale > 按尺寸比计算。
+        # 优先级：流水线写回的 original_size / scale / padding > 按尺寸比计算。
         resolved_original = _as_hw(meta.get("original_size"), original_size)
         resolved_scale = _as_scale(meta.get("scale"), resolved_original, processed_size)
+        # padding 偏移必须落在网络输入范围内，否则反变换裁剪会得到空区域。
+        resolved_pad_left = min(_as_pad(meta.get("pad_left")), processed_size[1] - 1)
+        resolved_pad_top = min(_as_pad(meta.get("pad_top")), processed_size[0] - 1)
 
         return tensor.unsqueeze(0), PreprocessMeta(
             original_size=resolved_original,
             processed_size=processed_size,
             scale=resolved_scale,
             image_path=image_path,
+            pad_left=resolved_pad_left,
+            pad_top=resolved_pad_top,
         )
 
 

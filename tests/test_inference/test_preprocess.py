@@ -237,7 +237,12 @@ class TestPreprocessCall:
         assert payload["scale"][0] == 2.0
         assert payload["scale"][1] == pytest.approx(40 / 30)
         assert payload["image_path"] is None
-        assert all(isinstance(value, list) for value in payload.values() if value is not None)
+        # BUG-043：padding offset 为标量 int（无 padding 的预设流水线恒为 0）
+        assert payload["pad_left"] == 0
+        assert payload["pad_top"] == 0
+        assert all(
+            isinstance(value, (list, int)) for value in payload.values() if value is not None
+        )
 
     @pytest.mark.parametrize("bad_input", [None, 123, [1, 2, 3], b"bytes", object()])
     def test_unsupported_input_type_raises(self, bad_input):
