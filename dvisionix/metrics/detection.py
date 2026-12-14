@@ -10,15 +10,68 @@ MeanAveragePrecision 累积各图像的预测/标注，compute 返回
 - 内置实现（默认）：纯 numpy 实现，无额外依赖，仅用于快速验证。
 - torchmetrics（可选）：use_torchmetrics=True 时使用
   torchmetrics.detection.MeanAveragePrecision，需 pip install torchmetrics[detection]。
+
+torchmetrics 后端在「无 GT / 无预测 / 空图 / 未 update」时可能返回 ``-1`` 哨兵
+（不同版本也可能返回 ``0`` 或 ``nan``）：``compute`` 统一经
+:func:`sanitize_torchmetrics_map` 清洗到 ``[0, 1]`` 内有限值，并把哨兵键记录在
+``last_sanitized`` 且告警一次，避免污染指标/日志/best 判据（``BUG-040``）。
 """
 
-from typing import Dict, List, Optional
+import math
+import warnings
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 import numpy as np
 import torch
 
 from ..registry import METRICS
 from .base import BaseMetric
+
+#: 输出键 -> torchmetrics ``MeanAveragePrecision.compute()`` 原始键
+_TORCHMETRICS_MAP_KEYS = (("mAP", "map"), ("mAP_50", "map_50"), ("mAP_75", "map_75"))
+
+
+def sanitize_torchmetrics_map(
+    raw: Mapping[str, Any],
+) -> Tuple[Dict[str, float], Dict[str, str]]:
+    """把 torchmetrics mAP 结果清洗为 ``[0, 1]`` 内的有限值（版本无关防护）。
+
+    torchmetrics 不同版本在「无预测 / 无 GT / 未 update」等场景可能返回 ``-1`` 哨兵、
+    ``0`` 或 ``nan``；直接透传会把负值/非有限值写进指标、日志与 best 判据
+    （``BUG-040``）。清洗规则：
+
+    - 非有限值（``nan`` / ``±inf``，或键缺失/不可转 float）→ ``0.0``，原因 ``non_finite``；
+    - 负值（如 ``-1`` 哨兵）→ ``0.0``，原因 ``negative_sentinel``；
+    - 大于 1 的值 → 裁剪为 ``1.0``，原因 ``above_one``；
+    - ``[0, 1]`` 内正常值原样保留。
+
+    Args:
+        raw: torchmetrics ``MeanAveragePrecision.compute()`` 返回的映射（至少含
+            ``map`` / ``map_50`` / ``map_75``）。
+
+    Returns:
+        ``(values, issues)``：``values`` 为 ``{"mAP", "mAP_50", "mAP_75"}`` 清洗后
+        的浮点值；``issues`` 仅包含被清洗的输出键及原因（空 dict 表示全部正常）。
+    """
+    values: Dict[str, float] = {}
+    issues: Dict[str, str] = {}
+    for output_key, raw_key in _TORCHMETRICS_MAP_KEYS:
+        try:
+            value = float(raw[raw_key])
+        except (KeyError, TypeError, ValueError):
+            value = float("nan")
+        if not math.isfinite(value):
+            values[output_key] = 0.0
+            issues[output_key] = "non_finite"
+        elif value < 0.0:
+            values[output_key] = 0.0
+            issues[output_key] = "negative_sentinel"
+        elif value > 1.0:
+            values[output_key] = 1.0
+            issues[output_key] = "above_one"
+        else:
+            values[output_key] = value
+    return values, issues
 
 
 @METRICS.register()
@@ -55,6 +108,9 @@ class MeanAveragePrecision(BaseMetric):
         )
 
         self._torch_metric = None
+        #: 哨兵告警每个指标实例只提示一次（避免逐 epoch 刷屏）；``last_sanitized``
+        #: 记录最近一次 compute 被清洗的键与原因（供日志/排查）。
+        self._sentinel_warned = False
         if use_torchmetrics:
             try:
                 from torchmetrics.detection import MeanAveragePrecision as _TMmAP
@@ -65,8 +121,6 @@ class MeanAveragePrecision(BaseMetric):
                     rec_thresholds=self.recall_thresholds,
                 )
             except ImportError:
-                import warnings
-
                 warnings.warn("torchmetrics[detection] not installed; falling back to built-in mAP")
                 self.use_torchmetrics = False
 
@@ -77,6 +131,8 @@ class MeanAveragePrecision(BaseMetric):
         self.detections: Dict[int, List[Dict]] = {c: [] for c in range(self.num_classes)}
         self.annotations: Dict[int, List[Dict]] = {c: [] for c in range(self.num_classes)}
         self.image_ids: set = set()
+        #: 最近一次 compute 中被清洗的键 -> 原因（空 dict 表示无哨兵/异常值）
+        self.last_sanitized: Dict[str, str] = {}
         if self._torch_metric is not None:
             self._torch_metric.reset()
 
@@ -136,11 +192,18 @@ class MeanAveragePrecision(BaseMetric):
         """计算 mAP / mAP_50 / mAP_75。"""
         if self.use_torchmetrics and self._torch_metric is not None:
             raw = self._torch_metric.compute()
-            return {
-                "mAP": float(raw["map"]),
-                "mAP_50": float(raw["map_50"]),
-                "mAP_75": float(raw["map_75"]),
-            }
+            # 版本无关清洗：-1 哨兵 / nan / inf -> 0.0，越界值裁剪到 [0, 1]（BUG-040）
+            values, issues = sanitize_torchmetrics_map(raw)
+            self.last_sanitized = dict(issues)
+            if issues and not self._sentinel_warned:
+                warnings.warn(
+                    f"torchmetrics MeanAveragePrecision 返回无效值 {issues}"
+                    "（-1 哨兵 / 非有限 / 越界），已清洗到 [0, 1] 并记为 0.0 或裁剪（BUG-040）",
+                    UserWarning,
+                    stacklevel=2,
+                )
+                self._sentinel_warned = True
+            return values
 
         aps_per_class = []
         for c in range(self.num_classes):
@@ -224,4 +287,4 @@ class MeanAveragePrecision(BaseMetric):
         return float(np.mean(aps_per_class)) if aps_per_class else 0.0
 
 
-__all__ = ["MeanAveragePrecision"]
+__all__ = ["MeanAveragePrecision", "sanitize_torchmetrics_map"]
