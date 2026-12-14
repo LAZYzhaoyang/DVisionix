@@ -20,9 +20,9 @@
 
 ## 2. 前置条件
 
-- 项目环境（`conda activate dvisionix`；本机 `/data/lzy/Env/condaEnvs/dvisionix/bin/python`）；示例按 v2.0.1 实现核对，均为**最小形态**示例。
+- 项目环境（`conda activate dvisionix`；本机 `/data/lzy/Env/condaEnvs/dvisionix/bin/python`）；示例按当前实现核对，均为**最小形态**示例。
 - 先读 [contracts/05-training.md](../contracts/05-training.md)：`Trainer` 生命周期、回调顺序、checkpoint 契约都不由任务控制。
-- 自定义任务模块**不会被自动发现**：配置驱动路径要求当前进程里已经 `import` 该模块（触发 `@TASKS.register()`），否则 `TASKS.get` 直接 `KeyError`。
+- 自定义任务模块**不会被自动发现**：配置驱动路径要求当前进程里已经 `import` 该模块（触发 `@TASKS.register()`），否则 `TASKS.get` 抛 `RegistryError`（P2 起，`BUG-053` fixed；不再抛裸 `KeyError`）。
 
 ## 3. `BaseTask` 契约（必须实现 / 可选覆盖）
 
@@ -164,7 +164,7 @@ python tools/train.py --config my_task.yaml --work-dir /tmp/my_task --force
 | `TaskDataMismatchError`（`num_classes`） | `model.num_classes` ≠ 数据集类别数 | 让二者相等（DVX 来自 spec 的 `classes`；分割通常含 `__background__`） |
 | `TaskDataMismatchError`（`data_type`） | spec 的 `data_type` 不被任务接受 | 改 spec 或换任务；分类/检测/分割分别对应 `Classification/Detection/SegmentationTask` |
 | `TaskDataMismatchError`（缺字段） | data_type/transforms/collate 与任务不符 | 检查 `required_batch_fields` 与真实 batch；检测/分割的 `DataLoader` 必须显式传 `collate_fn` |
-| `KeyError`（找不到任务注册键） | 任务模块未 import，或注册键写错 | 启动前 `import` 自定义任务模块；用 `list(TASKS.keys())` 核对键 |
+| `RegistryError`（找不到任务注册键） | 任务模块未 import，或注册键写错（P2 起统一为 `RegistryError`，`BUG-053` fixed） | 启动前 `import` 自定义任务模块；用 `list(TASKS.keys())` 核对键；`except DVisionixError` 可统一捕获 |
 
 多任务分类的类别数是 `{任务: 类别数}` 字典：模型 `num_classes` 也必须是对应 dict，任务名集合与每个任务的类别数都要一致，否则 `TaskDataMismatchError` 一次列出缺失/多余/不一致项。
 

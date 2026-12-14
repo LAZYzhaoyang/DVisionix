@@ -5,14 +5,14 @@
 > 更新触发: 注册表 / 公开导出 / CLI / 异常 / 配置键变化后，运行 `python tools/gen_docs_inventory.py` 重新生成
 > 相关: `docs/contracts/README.md`、`docs/todo/status.md`
 > 生成: `python tools/gen_docs_inventory.py`
-> 基线: commit `a4c48af`，生成于 2026-12-14 09:31:38
+> 基线: commit `0a8ed8a`，生成于 2026-12-15 01:45:03
 
 本文件是契约文档的**覆盖兜底**：契约按模块手写（`01-config.md`…`09-tools-cli.md`），本清单由代码自动生成，
 用于核对「代码里存在的公开 API 是否都在契约/inventory 中出现」。**不要手工编辑本文件**（末尾人工维护区除外）。
 
 ## 1. 注册表（运行时 `Registry.keys()`，唯一计数口径）
 
-- 注册表 **13** 个；注册键 **372** 条；唯一实现 **190** 个。
+- 注册表 **13** 个；注册键 **384** 条；唯一实现 **196** 个。
 - 计数以运行时为准：装饰器行数 ≠ 注册键数（TASKS 为循环注册）；别名键与类名键并存。
 
 ### BACKBONES（26 键）
@@ -53,7 +53,7 @@
 
 | 注册键 | 目标 | 位置 | docstring 首行 |
 |---|---|---|---|
-| `onnx` | ONNXExporter | `dvisionix/export/onnx_exporter.py:77` | ONNX 模型导出器。 |
+| `onnx` | ONNXExporter | `dvisionix/export/onnx_exporter.py:79` | ONNX 模型导出器。 |
 | `tensorrt` | TensorRTExporter | `dvisionix/export/tensorrt.py:18` | TensorRT 导出器扩展点（尚未实现）。 |
 
 ### HEADS（83 键）
@@ -77,7 +77,7 @@
 | `FCNHead` / `fcn_head` | FCNHead | `dvisionix/models/heads/segmentation/fcn.py:13` | FCN 风格分割头：conv3x3 + conv1x1 -> logits。 |
 | `FCOSHead` / `fcos_head` | FCOSHead | `dvisionix/models/heads/detection/fcos.py:16` | FCOS anchor-free 检测头（多尺度）。 |
 | `Mask2FormerHead` / `mask2former_head` | Mask2FormerHead | `dvisionix/models/heads/segmentation/mask2former.py:15` | Mask2Former-lite：FPN 像素解码器 + mask attention transformer 解码器。 |
-| `MaskFormerHead` / `maskformer_head` | MaskFormerHead | `dvisionix/models/heads/segmentation/maskformer.py:15` | MaskFormer-lite：query 解码器 + 像素解码器，输出逐类语义 logits。 |
+| `MaskFormerHead` / `maskformer_head` | MaskFormerHead | `dvisionix/models/heads/segmentation/maskformer.py:15` | MaskFormer-lite：query 解码器 + 像素解码器，输出逐类语义概率图。 |
 | `MultiLabelHead` / `multi_label` / `multi_label_head` | MultiLabelHead | `dvisionix/models/heads/classification/multi_label.py:12` | 多标签分类头：逐标签 logits（配合 BCEWithLogits 损失）。 |
 | `NMSFreeYOLOHead` / `yolo_v10_head` | NMSFreeYOLOHead | `dvisionix/models/heads/detection/nmsfree_yolo.py:10` | YOLOv10 风格解耦头：结构与 YOLOHead 一致，但训练配合 one-to-one 匹配损失 |
 | `NormFaceHead` / `normface` / `normface_head` | NormFaceHead | `dvisionix/models/heads/classification/normface.py:14` | NormFace：归一化特征与类中心后计算 s*cos(theta)（无 margin）。 |
@@ -162,23 +162,29 @@
 | `YOLOLoss` / `yolo_detection` | YOLOLoss | `dvisionix/models/losses/detection/losses.py:411` | YOLOv8 风格损失：SigmoidFocal(cls) + GIoU/L1(reg)，TaskAlignedAssigner 分配。 |
 | `YOLOv9Loss` / `yolo_v9_detection` | YOLOv9Loss | `dvisionix/models/losses/detection/losses.py:878` | YOLOv9-lite 损失：主头 YOLOLoss + PGI 辅助头损失（aux_weight 加权，仅训练）。 |
 
-### METRICS（29 键）
+### METRICS（41 键）
 
 | 注册键 | 目标 | 位置 | docstring 首行 |
 |---|---|---|---|
 | `Accuracy` / `accuracy` | Accuracy | `dvisionix/metrics/classification.py:169` | Top-1 准确率。 |
-| `ClassificationMetrics` / `classification_metrics` | ClassificationMetrics | `dvisionix/metrics/presets.py:117` | 分类默认指标组合：accuracy / precision / recall / f1。 |
-| `DetectionMetrics` / `detection_metrics` | DetectionMetrics | `dvisionix/metrics/presets.py:164` | 检测默认指标组合：mAP / mAP_50 / mAP_75。 |
+| `ClassificationMetrics` / `classification_metrics` | ClassificationMetrics | `dvisionix/metrics/presets.py:161` | 分类默认指标组合：accuracy / precision / recall / f1。 |
+| `DetectionMetrics` / `detection_metrics` | DetectionMetrics | `dvisionix/metrics/presets.py:237` | 检测默认指标组合：mAP / mAP_50 / mAP_75。 |
 | `DiceScore` / `dice_score` | DiceScore | `dvisionix/metrics/segmentation.py:220` | Dice 系数（等价于 F1，逐类后取均值）。 |
 | `F1Score` / `f1_score` | F1Score | `dvisionix/metrics/classification.py:258` | F1 分数。 |
-| `MaskAveragePrecision` / `mask_ap` | MaskAveragePrecision | `dvisionix/metrics/segmentation.py:274` | COCO 风格 mask mAP（按类别、IoU 阈值 0.5:0.95，101-point 插值）。 |
-| `MeanAveragePrecision` / `map` / `mean_average_precision` | MeanAveragePrecision | `dvisionix/metrics/detection.py:24` | COCO-style mean Average Precision。 |
+| `MaskAveragePrecision` / `mask_ap` | MaskAveragePrecision | `dvisionix/metrics/segmentation.py:319` | COCO 风格 mask mAP（按类别、IoU 阈值 0.5:0.95，101-point 插值）。 |
+| `MeanAveragePrecision` / `map` / `mean_average_precision` | MeanAveragePrecision | `dvisionix/metrics/detection.py:77` | COCO-style mean Average Precision。 |
 | `MeanIoU` / `mean_iou` | MeanIoU | `dvisionix/metrics/segmentation.py:140` | 平均交并比（mIoU）。 |
-| `PanopticQuality` / `panoptic_quality` | PanopticQuality | `dvisionix/metrics/panoptic.py:23` | 全景分割 PQ / SQ / RQ 指标。 |
+| `MultiLabelAccuracy` / `multi_label_accuracy` | MultiLabelAccuracy | `dvisionix/metrics/multilabel.py:140` | 多标签准确率。 |
+| `MultiLabelAveragePrecision` / `multi_label_map` | MultiLabelAveragePrecision | `dvisionix/metrics/multilabel.py:370` | 多标签逐类 Average Precision 与宏平均 mAP（101-point 插值）。 |
+| `MultiLabelF1Score` / `multi_label_f1` | MultiLabelF1Score | `dvisionix/metrics/multilabel.py:341` | 多标签 F1 分数（逐标签 ``2TP/(2TP+FP+FN)`` 后按 average 归约）。 |
+| `MultiLabelMetrics` / `multi_label_metrics` | MultiLabelMetrics | `dvisionix/metrics/presets.py:178` | 多标签分类默认指标组合：ml_accuracy / ml_precision / ml_recall / ml_f1 / ml_map。 |
+| `MultiLabelPrecision` / `multi_label_precision` | MultiLabelPrecision | `dvisionix/metrics/multilabel.py:283` | 多标签精确率（逐标签 TP/(TP+FP) 后按 average 归约）。 |
+| `MultiLabelRecall` / `multi_label_recall` | MultiLabelRecall | `dvisionix/metrics/multilabel.py:312` | 多标签召回率（逐标签 TP/(TP+FN) 后按 average 归约）。 |
+| `PanopticQuality` / `panoptic_quality` | PanopticQuality | `dvisionix/metrics/panoptic.py:27` | 全景分割 PQ / SQ / RQ 指标。 |
 | `PixelAccuracy` / `pixel_accuracy` | PixelAccuracy | `dvisionix/metrics/segmentation.py:185` | 像素准确率。 |
 | `Precision` / `precision` | Precision | `dvisionix/metrics/classification.py:222` | 精确率（Precision）。 |
 | `Recall` / `recall` | Recall | `dvisionix/metrics/classification.py:240` | 召回率（Recall）。 |
-| `SegmentationMetrics` / `segmentation_metrics` | SegmentationMetrics | `dvisionix/metrics/presets.py:134` | 分割默认指标组合：mIoU / pixel_accuracy。 |
+| `SegmentationMetrics` / `segmentation_metrics` | SegmentationMetrics | `dvisionix/metrics/presets.py:207` | 分割默认指标组合：mIoU / pixel_accuracy。 |
 | `TopKAccuracy` / `top_k_accuracy` | TopKAccuracy | `dvisionix/metrics/classification.py:193` | Top-K 准确率（要求输入为 (B, C) logits）。 |
 
 ### MODELS（36 键）
@@ -225,12 +231,12 @@
 
 | 注册键 | 目标 | 位置 | docstring 首行 |
 |---|---|---|---|
-| `cosine` / `cosine_annealing` | _cosine | `dvisionix/training/optim/schedulers.py:19` | — |
-| `linear_warmup` / `warmup` | _linear_warmup | `dvisionix/training/optim/schedulers.py:57` | 线性 warmup（epoch 级）后交棒给主调度器（SequentialLR）。不支持 plateau 主调度器。 |
-| `multi_step` | _multi_step | `dvisionix/training/optim/schedulers.py:48` | — |
-| `one_cycle` | _one_cycle | `dvisionix/training/optim/schedulers.py:77` | — |
-| `plateau` / `reduce_on_plateau` | _reduce_on_plateau | `dvisionix/training/optim/schedulers.py:25` | — |
-| `step` | _step | `dvisionix/training/optim/schedulers.py:44` | — |
+| `cosine` / `cosine_annealing` | _cosine | `dvisionix/training/optim/schedulers.py:71` | — |
+| `linear_warmup` / `warmup` | _linear_warmup | `dvisionix/training/optim/schedulers.py:109` | 线性 warmup（epoch 级）后交棒给主调度器（SequentialLR）。 |
+| `multi_step` | _multi_step | `dvisionix/training/optim/schedulers.py:100` | — |
+| `one_cycle` | _one_cycle | `dvisionix/training/optim/schedulers.py:150` | 按 **optimizer step** 调度的 OneCycleLR（`BUG-035`）。 |
+| `plateau` / `reduce_on_plateau` | _reduce_on_plateau | `dvisionix/training/optim/schedulers.py:77` | — |
+| `step` | _step | `dvisionix/training/optim/schedulers.py:96` | — |
 
 ### TASKS（8 键）
 
@@ -240,7 +246,7 @@
 | `DetectionTask` | DetectionTask | `dvisionix/training/tasks/detection.py:16` | 目标检测任务。 |
 | `LinearEvalTask` | LinearEvalTask | `dvisionix/training/tasks/linear_eval.py:18` | 线性评估：冻结模型 backbone（eval 模式 + 不更新），仅训练任务持有的线性头。 |
 | `MaskFormerTask` | MaskFormerTask | `dvisionix/training/tasks/maskformer.py:18` | 实例分割任务（Mask2Former 风格）。 |
-| `MultiLabelTask` | MultiLabelTask | `dvisionix/training/tasks/multi_label.py:15` | 多标签分类任务：模型输出逐标签 logits，配合 BCEWithLogits 损失。 |
+| `MultiLabelTask` | MultiLabelTask | `dvisionix/training/tasks/multi_label.py:43` | 多标签分类任务：模型输出逐标签 logits，配合 BCEWithLogits 损失。 |
 | `MultiTaskClassificationTask` | MultiTaskClassificationTask | `dvisionix/training/tasks/multi_task_classification.py:136` | 多任务分类任务：路由式共享骨干 + 每任务一个分类头。 |
 | `SegmentationTask` | SegmentationTask | `dvisionix/training/tasks/segmentation.py:16` | 语义分割任务。 |
 | `SimCLRTask` | SimCLRTask | `dvisionix/training/tasks/simclr.py:15` | SimCLR 自监督任务：模型输出两个增强视图的投影（SimCLRHead），InfoNCELoss 拉近正对。 |
@@ -255,20 +261,20 @@
 | `BoxSyncRandomHorizontalFlip` / `box_sync_random_hflip` | BoxSyncRandomHorizontalFlip | `dvisionix/data/transforms/geometric.py:139` | 随机水平翻转 image + 同步翻转 boxes。 |
 | `BoxSyncResize` / `box_sync_resize` | BoxSyncResize | `dvisionix/data/transforms/geometric.py:90` | resize image + 同步缩放 boxes（xyxy）+ mask。 |
 | `BoxesToTensor` / `boxes_to_tensor` | BoxesToTensor | `dvisionix/data/transforms/labels.py:26` | ``boxes`` (N, 4) -> torch.float32 Tensor；``labels`` -> torch.long。 |
-| `CenterCrop` / `center_crop` | CenterCrop | `dvisionix/data/transforms/image.py:136` | 中心裁剪（仅 image）。 |
-| `ClassificationTransforms` / `classification_transforms` | ClassificationTransforms | `dvisionix/data/transforms/__init__.py:87` | 分类预设 pipeline（train=True/False）—— 兼容旧 API。 |
-| `ColorJitter` / `color_jitter` | ColorJitter | `dvisionix/data/transforms/image.py:163` | 亮度/对比度/饱和度随机扰动（仅 image）。 |
-| `DetectionTransforms` / `detection_transforms` | DetectionTransforms | `dvisionix/data/transforms/__init__.py:109` | 检测预设 pipeline。 |
-| `ImageNormalize` / `normalize` | ImageNormalize | `dvisionix/data/transforms/image.py:193` | 像素归一化（uint8 -> float32 / scale -> (x - mean) / std）。 |
-| `ImageResize` / `image_resize` | ImageResize | `dvisionix/data/transforms/image.py:22` | 仅调整 image 大小（不同步处理 box/mask）。 |
+| `CenterCrop` / `center_crop` | CenterCrop | `dvisionix/data/transforms/image.py:137` | 中心裁剪（仅 image）。 |
+| `ClassificationTransforms` / `classification_transforms` | ClassificationTransforms | `dvisionix/data/transforms/__init__.py:92` | 分类预设 pipeline（train=True/False）—— 兼容旧 API。 |
+| `ColorJitter` / `color_jitter` | ColorJitter | `dvisionix/data/transforms/image.py:164` | 亮度/对比度/饱和度随机扰动（仅 image）。 |
+| `DetectionTransforms` / `detection_transforms` | DetectionTransforms | `dvisionix/data/transforms/__init__.py:114` | 检测预设 pipeline。 |
+| `ImageNormalize` / `normalize` | ImageNormalize | `dvisionix/data/transforms/image.py:194` | 像素归一化（uint8 -> float32 / scale -> (x - mean) / std）。 |
+| `ImageResize` / `image_resize` | ImageResize | `dvisionix/data/transforms/image.py:23` | 仅调整 image 大小（不同步处理 box/mask）。 |
 | `LabelToTensor` / `label_to_tensor` | LabelToTensor | `dvisionix/data/transforms/labels.py:13` | ``label`` (int / list[int]) -> torch.LongTensor。 |
 | `MaskToTensor` / `mask_to_tensor` | MaskToTensor | `dvisionix/data/transforms/labels.py:41` | ``mask`` -> ``torch.long`` Tensor，并校验形状与取值。 |
-| `RandomCrop` / `random_crop` | RandomCrop | `dvisionix/data/transforms/image.py:109` | 随机裁剪（仅 image）。 |
-| `RandomHorizontalFlip` / `random_hflip` | RandomHorizontalFlip | `dvisionix/data/transforms/image.py:39` | 随机水平翻转（仅 image）。 |
-| `RandomVerticalFlip` / `random_vflip` | RandomVerticalFlip | `dvisionix/data/transforms/image.py:55` | 随机垂直翻转（仅 image）。 |
-| `SegmentationTransforms` / `segmentation_transforms` | SegmentationTransforms | `dvisionix/data/transforms/__init__.py:138` | 分割预设 pipeline。 |
-| `SimCLRTransforms` / `simclr_transforms` | SimCLRTransforms | `dvisionix/data/transforms/simclr.py:16` | SimCLR 风格双视角增强：对同一图像生成两个增强视图（image1 / image2）。 |
-| `ToTensor` / `to_tensor` | ToTensor | `dvisionix/data/transforms/image.py:217` | numpy (H, W, C) -> torch.Tensor (C, H, W) float32。 |
+| `RandomCrop` / `random_crop` | RandomCrop | `dvisionix/data/transforms/image.py:110` | 随机裁剪（仅 image）。 |
+| `RandomHorizontalFlip` / `random_hflip` | RandomHorizontalFlip | `dvisionix/data/transforms/image.py:40` | 随机水平翻转（仅 image）。 |
+| `RandomVerticalFlip` / `random_vflip` | RandomVerticalFlip | `dvisionix/data/transforms/image.py:56` | 随机垂直翻转（仅 image）。 |
+| `SegmentationTransforms` / `segmentation_transforms` | SegmentationTransforms | `dvisionix/data/transforms/__init__.py:143` | 分割预设 pipeline。 |
+| `SimCLRTransforms` / `simclr_transforms` | SimCLRTransforms | `dvisionix/data/transforms/simclr.py:17` | SimCLR 风格双视角增强：对同一图像生成两个增强视图（image1 / image2）。 |
+| `ToTensor` / `to_tensor` | ToTensor | `dvisionix/data/transforms/image.py:218` | numpy (H, W, C) -> torch.Tensor (C, H, W) float32。 |
 
 ## 2. 公开导出（各包 `__all__`）
 
@@ -293,9 +299,9 @@
 
 - 导出：`Trainer`、`BaseTask`、`ClassificationTask`、`DetectionTask`、`LinearEvalTask`、`SegmentationTask`、`MultiLabelTask`、`MultiTaskClassificationTask`、`MaskFormerTask`、`SimCLRTask`、`build_task`、`Callback`、`CallbackList`、`ProgressBar`、`ModelCheckpoint`、`EarlyStopping`、`EMA`、`DistillCallback`、`OPTIMIZERS`、`build_optimizer`、`SCHEDULERS`、`build_scheduler`、`evaluate_detection`、`evaluate_mask_ap`、`evaluate_panoptic`、`panoptic_decode`、`default_work_root`、`resolve_work_dir`、`hash_config`、`find_latest_run`、`find_checkpoint`、`dump_config`、`build_callbacks`、`build_trainer`、`load_backbone`
 
-### `dvisionix.metrics`（20 项）
+### `dvisionix.metrics`（26 项）
 
-- 导出：`BaseMetric`、`Accuracy`、`TopKAccuracy`、`Precision`、`Recall`、`F1Score`、`MeanIoU`、`PixelAccuracy`、`MaskAveragePrecision`、`PanopticQuality`、`DiceScore`、`MeanAveragePrecision`、`MetricCollection`、`build_single_metric`、`get_preset_metrics`、`ClassificationMetrics`、`SegmentationMetrics`、`DetectionMetrics`、`METRICS`、`build_metric`
+- 导出：`BaseMetric`、`Accuracy`、`TopKAccuracy`、`Precision`、`Recall`、`F1Score`、`MultiLabelAccuracy`、`MultiLabelPrecision`、`MultiLabelRecall`、`MultiLabelF1Score`、`MultiLabelAveragePrecision`、`MeanIoU`、`PixelAccuracy`、`MaskAveragePrecision`、`PanopticQuality`、`DiceScore`、`MeanAveragePrecision`、`MetricCollection`、`build_single_metric`、`get_preset_metrics`、`ClassificationMetrics`、`MultiLabelMetrics`、`SegmentationMetrics`、`DetectionMetrics`、`METRICS`、`build_metric`
 
 ### `dvisionix.inference`（9 项）
 
@@ -359,6 +365,10 @@
 | `infer.py` | `--trusted` | — |  | allow loading a full Trainer checkpoint  |
 | `infer.py` | `--save-json` | True |  | save <stem>.json per image (default: ena |
 | `infer.py` | `--save-vis` | — |  | save <stem>_vis.jpg per image |
+| `infer.py` | `--score-threshold` | None |  | override score_threshold (priority: CLI  |
+| `infer.py` | `--iou-threshold` | None |  | override iou_threshold for detection (CL |
+| `infer.py` | `--mask-threshold` | None |  | override mask_threshold for segmentation |
+| `infer.py` | `--max-detections` | None |  | override max_detections (CLI > config ta |
 | `infer.py` | `--cfg-options` | [] |  | override config, e.g. data.image_size=64 |
 | `init_dataset.py` | `--root` | — | 是 | 数据集根目录（只读扫描） |
 | `init_dataset.py` | `--data-type` | — | 是 | 数据类型（决定 layout 合法组合与默认 splits） |
@@ -392,29 +402,29 @@
 | `ModelOutputMismatchError` | DVisionixError |
 | `CheckpointError` | DVisionixError |
 | `InferenceError` | DVisionixError |
-| `ExportError` | DVisionixError |
+| `ExportError` | DVisionixError, RuntimeError |
 
 | 异常 | raise 次数 |
 |---|---|
-| `AnnotationError` | 41  |
+| `AnnotationError` | 42  |
 | `CheckpointError` | 8  |
-| `ConfigError` | 57  |
+| `ConfigError` | 84  |
 | `DVisionixError` | 0 ⚠️ 定义未使用 |
 | `DatasetError` | 5  |
-| `DatasetSpecError` | 108  |
-| `ExportError` | 0 ⚠️ 定义未使用 |
-| `InferenceError` | 38  |
+| `DatasetSpecError` | 110  |
+| `ExportError` | 10  |
+| `InferenceError` | 42  |
 | `ModelOutputMismatchError` | 0 ⚠️ 定义未使用 |
-| `RegistryError` | 0 ⚠️ 定义未使用 |
-| `SplitError` | 74  |
+| `RegistryError` | 6  |
+| `SplitError` | 79  |
 | `TaskDataMismatchError` | 12  |
 | `TaskModelMismatchError` | 1  |
 
 ## 5. 配置键（schema 白名单 vs 默认 YAML）
 
-### `CHECKPOINT_KEYS`（5 项）
+### `CHECKPOINT_KEYS`（8 项）
 
-`mode`、`monitor`、`save_best_only`、`save_dir`、`save_last`
+`filename`、`max_epoch_checkpoints`、`mode`、`monitor`、`save_best_only`、`save_dir`、`save_every_n_epochs`、`save_last`
 
 ### `EARLY_STOPPING_KEYS`（6 项）
 
@@ -428,9 +438,9 @@
 
 `classification`、`detection`、`segmentation`、`multi_task_classification`、`simclr`
 
-### `TRAINING_KEYS`（26 项）
+### `TRAINING_KEYS`（27 项）
 
-`accumulate_grad_batches`、`amp`、`batch_size`、`channels_last`、`compile`、`device`、`devices`、`early_stopping`、`ema`、`export_best_onnx`、`find_unused_parameters`、`gradient_clip_val`、`learning_rate`、`log_interval`、`non_blocking`、`num_epochs`、`num_workers`、`optimizer`、`persistent_workers`、`pin_memory`、`prefetch_factor`、`resume_from`、`scheduler`、`seed`、`strategy`、`weight_decay`
+`accumulate_grad_batches`、`amp`、`batch_size`、`channels_last`、`compile`、`device`、`devices`、`early_stopping`、`ema`、`export_best_onnx`、`find_unused_parameters`、`gradient_clip_val`、`learning_rate`、`log_interval`、`non_blocking`、`num_epochs`、`num_workers`、`optimizer`、`persistent_workers`、`pin_memory`、`prefetch_factor`、`pretrained_backbone`、`resume_from`、`scheduler`、`seed`、`strategy`、`weight_decay`
 
 ### 默认 YAML 键（顶层 / training）
 
@@ -447,9 +457,9 @@
 
 ## 6. 测试口径（静态统计，供 `status.md` 复算）
 
-- 测试文件：114 个 `test_*.py`
-- `def test_`：1336 条；`parametrize` 装饰器：64 处；`skipif`：22 处；`importorskip`：49 处
-- marker 出现次数：`cuda`×10、`ddp`×5、`filterwarnings`×1、`integration`×23、`parametrize`×64、`skipif`×22、`slow`×10、`unit`×213、`xfail`×1
+- 测试文件：133 个 `test_*.py`
+- `def test_`：1587 条；`parametrize` 装饰器：86 处；`skipif`：38 处；`importorskip`：54 处
+- marker 出现次数：`cuda`×10、`ddp`×15、`filterwarnings`×1、`integration`×40、`parametrize`×86、`skipif`×38、`slow`×12、`unit`×248、`xfail`×1
 
 > 收集数公式：功能参数化展开需运行 pytest 才能精确；本清单只提供静态可复算项，最终数字以 `docs/todo/status.md` 与 CI 产物为准。
 

@@ -26,11 +26,12 @@
    ``todo/``，另含根级 ``README.md``/``AGENTS.md``）中把**已失效的配置键 / 旧限制**
    当作现状的声明——``training.callbacks``/``training.gradient_clip_value`` 作为
    YAML 键或配置路径、旧 DDP「需要 2+ CUDA 卡」要求、DINO 去噪「未修复」残留、
-   未限定「仅任务指标」的「rank≠0 的 ``val_*`` 恒为 0」、``ema_last.pt`` 已有
-   rank0 守卫的正向声明。同一段落含否定/历史语境（「旧/无效/不要写/声称/已过时」
-   等，见 :data:`STALE_CLAIM_NEGATION_HINTS`）视为合法说明并跳过；合法警告语境
-   缺少 ``BUG-``/``TD-`` 链接时只报 ``stale_claim.missing_link`` 警告（不阻断）。
-   规则与白名单取舍见 :meth:`Checker.check_stale_claims` 的 docstring。
+   未限定「仅任务指标」的「rank≠0 的 ``val_*`` 恒为 0」、``ema_last.pt`` 仍
+   「无 rank0 守卫 / 多 rank 竞争写」的过时声明（``BUG-055`` 已 fixed，现仅 rank0
+   原子写盘；正向「仅 rank0 写」为真、不报错）。同一段落含否定/历史语境（「旧/无效/
+   不要写/声称/已过时」等，见 :data:`STALE_CLAIM_NEGATION_HINTS`）视为合法说明并
+   跳过；合法警告语境缺少 ``BUG-``/``TD-`` 链接时只报 ``stale_claim.missing_link``
+   警告（不阻断）。规则与白名单取舍见 :meth:`Checker.check_stale_claims` 的 docstring。
 
 退出码：0 = 通过；1 = 存在错误；2 = 仓库结构/参数错误。
 本工具只读，不修改任何文件，不 import torch。
@@ -196,43 +197,63 @@ DINO_UNFIXED_ALLOW_HINTS = ("已修复", "fixed@", "已修正", "现已修复")
 RANK_ZERO_MARKER_RE = re.compile(r"rank\s*[≠!=]+\s*0|非\s*rank\s*0")
 RANK_VAL_ZERO_CLAIM_RE = re.compile(r"(?:恒为|恒等于|始终为|永远是|一律为|全为|全是)\s*0")
 
-#: ``ema_last.pt`` 已加 rank0 守卫的正向声明：``BUG-055`` 仍 open，正向声明为错。
-#: 只在 ``ema_last`` 附近的窗口内匹配，避免把同一行描述 ``best.onnx``/``history.csv``
-#: 的「仅 rank0 写」误算到 ``ema_last.pt`` 头上。
-EMA_LAST_POSITIVE_ONLY_RE = re.compile(r"(?:仅|只(?:有)?)\s*rank\s*0\s*(?:写|导出|执行|保存)")
-EMA_LAST_POSITIVE_GUARD_RE = re.compile(
-    r"rank\s*0\s*守卫[^\n]{0,8}(?:已生效|已加|已经生效)|"
-    r"(?:已加|已添加)[^\n]{0,8}rank\s*0[^\n]{0,8}守卫"
+#: ``ema_last.pt`` 的 rank0 守卫已由 ``BUG-055`` 修复（fixed@bd419ec：仅 rank0 原子写盘，
+#: 非 rank0 跳过并记录 info，``on_train_end`` 末尾 barrier）。因此「仍无 rank0 守卫 /
+#: 多 rank 竞争写」是**过时声明**；正向「仅 rank0 写」现在为真，不报错。
+#: 只在 ``ema_last`` 所在分句内匹配（按分号/句号切分），避免把同一行描述
+#: ``best.onnx``/``history.csv`` 的「仅 rank0 写」误算到 ``ema_last.pt`` 头上。
+EMA_LAST_NO_GUARD_PATTERNS = (
+    re.compile(
+        r"(?:仍|还|尚)?(?:无|没有|缺少|缺乏|未加|未设置|不存在|缺)[^\n]{0,10}rank\s*0\s*守卫"
+    ),
+    re.compile(r"rank\s*0\s*守卫[^\n]{0,10}(?:缺失|未生效|未加|不存在|待补|仍无|没有)"),
+    re.compile(
+        r"(?:多\s*rank|各\s*rank|所有\s*rank|每个\s*rank|非\s*rank\s*0)[^\n]{0,8}"
+        r"(?:并发|竞争|同时|都|各自|也)[^\n]{0,6}(?:写|落盘|导出)"
+    ),
+    re.compile(
+        r"(?:并发|竞争)(?:写|写盘|落盘)[^\n]{0,10}ema_last|"
+        r"ema_last[^\n]{0,12}(?:并发|竞争)(?:写|写盘|落盘)"
+    ),
 )
-EMA_LAST_NEGATIVE_HINTS = (
-    "无 rank0",
-    "没有 rank0",
-    "仍无",
-    "仍缺",
-    "待修",
-    "待补",
-    "open",
-    "尚未",
-    "未加",
-    "未生效",
+#: ``ema_last`` 规则的历史语境白名单：把旧说法标为已修复/过时/历史/旧文档等。
+#: 只作用于 ``ema_last`` 所在分句，避免一条旧说法被同段的无关词掩盖；正向
+#: 「仅 rank0 写」本身不命中 :data:`EMA_LAST_NO_GUARD_PATTERNS`，无需白名单。
+EMA_LAST_ALLOW_HINTS = (
+    "已修复",
+    "fixed@",
+    "过时",
+    "已作废",
+    "已改为",
+    "不再",
+    "旧文档",
+    "旧说法",
+    "旧口径",
+    "旧版",
+    "旧实现",
+    "旧行为",
+    "历史",
+    "声称",
+    "此前",
 )
 
 #: 合法警告语境需引用的稳定 ID（BUG-054 的 DoD：每条冲突有 BUG/TD 链接）。
 TRACEABILITY_ID_RE = re.compile(r"\bBUG-\d{3}\b|\bTD-\d{3}\b")
 
 
-def _ema_last_rank_guard_claim(line: str) -> bool:
-    """判断一行是否在 ``ema_last`` 所在分句内声明「已有 rank0 守卫/仅 rank0 写」。
+def _ema_last_lacks_rank_guard_claim(line: str) -> bool:
+    """判断一行是否在 ``ema_last`` 所在分句内声明「仍无 rank0 守卫/多 rank 竞争写」。
 
     先按分号/句号切分句，避免把同一行描述 ``best.onnx``/``history.csv`` 的
-    「仅 rank0 写」误算到 ``ema_last.pt`` 头上。
+    「仅 rank0 写」误算到 ``ema_last.pt`` 头上；分句命中 :data:`EMA_LAST_ALLOW_HINTS`
+    （已修复/旧说法已过时/历史说明等）时跳过，避免把历史说明当成现状声明。
     """
     for chunk in re.split(r"[；;。]", line):
         if "ema_last" not in chunk:
             continue
-        if _has_hint(chunk, EMA_LAST_NEGATIVE_HINTS):
+        if _has_hint(chunk, EMA_LAST_ALLOW_HINTS):
             continue
-        if EMA_LAST_POSITIVE_ONLY_RE.search(chunk) or EMA_LAST_POSITIVE_GUARD_RE.search(chunk):
+        if any(pattern.search(chunk) for pattern in EMA_LAST_NO_GUARD_PATTERNS):
             return True
     return False
 
@@ -613,12 +634,16 @@ class Checker:
           （``BUG-005`` fixed@52a621b），故「已修复」方向现在为真、不校验，只防反向残留；
         - ``stale_claim.rank_val_zero``：未限定「仅任务指标/全局值」的
           「rank≠0 的 ``val_*`` 恒为 0」旧口径（验证标量自 v2.0.2 起是全局加权值）；
-        - ``stale_claim.artifact_rank_guard``：``ema_last.pt`` 已有 rank0 守卫的正向
-          声明（``BUG-055`` 仍 open；``best.onnx`` 守卫已生效 ``BUG-010``，不校验）。
+        - ``stale_claim.artifact_rank_guard``：``ema_last.pt`` 「仍无 rank0 守卫 /
+          多 rank 竞争写」的过时声明（``BUG-055`` 已 fixed@bd419ec：现仅 rank0 原子
+          写盘，非 rank0 跳过并在 ``on_train_end`` 末尾 barrier；正向「仅 rank0 写」
+          为真，不报错；``best.onnx`` 守卫 ``BUG-010`` 同理不校验）。
 
         白名单：同一段落（空行分隔，fenced code block 视为段落的一部分）出现
         :data:`STALE_CLAIM_NEGATION_HINTS` 任一否定/历史语境即视为合法说明；代码块
-        内注释（如 ``# 错误示例``）同样生效。宁可漏报，把误报压到 0。
+        内注释（如 ``# 错误示例``）同样生效。``artifact_rank_guard`` 例外：只按
+        ``ema_last`` 所在分句匹配 :data:`EMA_LAST_ALLOW_HINTS`（避免整段无关词掩盖
+        旧说法）。宁可漏报，把误报压到 0。
 
         另有 ``stale_claim.missing_link`` **警告**（不阻断）：合法的警告语境提到失效
         配置键却缺 ``BUG-``/``TD-`` 链接时报告，对应 BUG-054 DoD「每条冲突有 BUG/TD
@@ -707,14 +732,16 @@ class Checker:
                     "`val_loss` 等验证标量自 v2.0.2 起是全局按样本加权值"
                     "（`BUG-054`/`DR-TRAIN-13`）",
                 )
-            # e) ema_last.pt 已有 rank0 守卫的正向声明（BUG-055 仍 open）
-            if "ema_last" in line and _ema_last_rank_guard_claim(line):
+            # e) ema_last.pt「仍无 rank0 守卫/多 rank 竞争写」的过时声明
+            #    （BUG-055 fixed@bd419ec：现仅 rank0 原子写盘 + 非 rank0 跳过 + barrier）
+            if "ema_last" in line and _ema_last_lacks_rank_guard_claim(line):
                 self.error(
                     "stale_claim.artifact_rank_guard",
                     path,
                     lineno,
-                    "`ema_last.pt` 目前仍**没有** rank0 守卫（`BUG-055` open），"
-                    "不能声明「仅 rank0 写」",
+                    "`ema_last.pt` 自 `BUG-055` fixed@bd419ec 起由 rank0 原子写盘"
+                    "（非 rank0 跳过并记录 info、`on_train_end` 末尾 barrier），"
+                    "「无 rank0 守卫 / 多 rank 竞争写」是过时声明",
                 )
 
         # a) 失效配置键的 YAML 代码块形态（training: 下的 callbacks:/gradient_clip_value:）

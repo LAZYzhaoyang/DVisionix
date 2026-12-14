@@ -3,7 +3,7 @@
 > 状态: 生效
 > 受众: maintainer / agent
 > 更新触发: 项目目标、非目标、系统边界、运行形态或关键依赖变化时（改 `pyproject.toml` 的依赖/extras、新增任务域、新增 CLI、部署运行时落地时**必须**同步）
-> 相关: `docs/architecture/01-module-map.md`、`02-data-flow.md`、`03-training-runtime.md`、`04-quality-gates.md`、`ADR-0002`、`ADR-0005`、`ADR-0010`、`docs/todo/status.md`
+> 相关: `docs/architecture/01-module-map.md`、`02-data-flow.md`、`03-training-runtime.md`、`04-quality-gates.md`、`ADR-0002`、`ADR-0005`、`ADR-0010`、`ADR-0015`、`docs/todo/status.md`、`docs/todo/real-data-audit.md`
 
 ## 1. 范围与读者
 
@@ -76,8 +76,8 @@ flowchart LR
 | 形态 | 入口 | 关键事实 |
 |---|---|---|
 | 单卡/单进程训练 | `python tools/train.py --config <yaml>` | 默认工作目录在库外；`checkpoint`/`history.csv` 等产物按 [02-data-flow.md](02-data-flow.md) 的布局落盘 |
-| 单机多卡训练 | `torchrun --nproc_per_node=N tools/train.py ... --devices 0,1` | `strategy: auto` 依据进程组或 `RANK/WORLD_SIZE` 自动判定 DDP；已知多卡缺陷见 [03-training-runtime.md](03-training-runtime.md) 的「多卡缺陷清单」 |
-| 单图 / 目录推理 | `python tools/infer.py --config <yaml> --checkpoint <ckpt> --input <p> --output <d> --trusted` | 完整 Trainer checkpoint 必须 `--trusted`；结果 JSON 与可视化落盘 |
+| 单机多卡训练 | `torchrun --nproc_per_node=N tools/train.py ... --devices 0,1` | `strategy: auto` 依据进程组或 `RANK/WORLD_SIZE` 自动判定 DDP；P2 已修采样/RNG/EMA/`one_cycle`/`ema_last` 等语义，新登记 open 项（`BUG-056`/`BUG-057`/`BUG-064`/`BUG-070`）与遗留见 [03-training-runtime.md](03-training-runtime.md) 的「多卡缺陷清单」 |
+| 单图 / 目录推理 | `python tools/infer.py --config <yaml> --checkpoint <ckpt> --input <p> --output <d> --trusted` | 完整 Trainer checkpoint 必须 `--trusted`；递归目录输出镜像相对目录；阈值优先级 CLI > `task.*` > 默认；结果 JSON 带 `schema_version=1`（`BUG-047` fixed） |
 | ONNX 导出 + 校验 | `python tools/export.py ... --output m.onnx --verify --trusted` | 导出 `<output>.json` sidecar；`--verify` 不一致时退出码 1 |
 | 编程式训练 | `Config` + `build_model`/`build_task` + `Trainer.fit` | 不经过 CLI，契约校验与回调行为不变 |
 | 数据与实验工具 | `tools/init_dataset.py`、`tools/check_dataset.py`、`tools/hparam_search.py`、`tools/benchmark.py`、`tools/check_layering.py` | 只读或离线工具；退出码口径逐脚本不同（见 `docs/contracts/09-tools-cli.md`） |
@@ -110,8 +110,9 @@ flowchart LR
 | `decode` | 模型实例方法：原始预测 + `image_hw` → `(boxes_list, scores_list, labels_list)`；阈值/NMS 在模型内完成 | `DR-MODEL-03` |
 | `input_style` | head 类属性：`single_scale`（默认，注入 `in_channels`）或 `multi_scale`（注入 `in_channels_list`），组合器据此决定传参；多尺度头的 `strides` 层数在构建期校验 | `DR-MODEL-04`（`BUG-023` fixed） |
 | `needs_batch` | 模型属性：为 `True` 时训练 forward 额外收 `batch`（DINO 去噪需要 GT；须从**未包装**模型读取） | `DR-MODEL-05`（`BUG-005` fixed@52a621b） |
-| rank0 | 分布式下 `rank==0` 的进程：唯一写 `history.csv`/`best_metrics.csv`/日志、唯一做早停决策，epoch 末广播停止 | `DR-TRAIN-01` |
-| worker | `DataLoader` 子进程；`num_workers`/`persistent_workers`/`prefetch_factor` 由配置透传 | `DR-TRAIN-07` |
+| rank0 | 分布式下 `rank==0` 的进程：唯一写 `history.csv`/`best_metrics.csv`/日志/`ema_last.pt`/`best.onnx`、唯一做早停决策，epoch 末广播停止 | `DR-TRAIN-01` |
+| worker | `DataLoader` 子进程；`num_workers`/`persistent_workers`/`prefetch_factor` 由配置透传；`seed` 非空时 `persistent_workers` 被禁用、worker 随机性由 `(seed, epoch, rank)` 派生 | `DR-TRAIN-07`、`DR-TRAIN-08` |
+| 切分指纹 | `SplitResult.fingerprint`（按扫描顺序的 `rel_path` sha256）与 `sample_count`：样本增删/改名/换序后旧切分加载期 `SplitError` | `DR-DATA-*`、`BUG-051` fixed |
 | 三级契约 | 任务↔模型能力、任务↔数据 `data_type`、首个 batch 必需字段；训练开始前/首 batch 各校验一次 | `ADR-0005`、`DR-TRAIN-14` |
 | 配置哈希 | 解析后配置的 sha1 前 8 位，进工作目录名、写进 checkpoint，resume 时校验 | `DR-CFG-05`、`DR-TRAIN-11` |
 | sidecar | ONNX 旁的 `<output>.json`：输入输出名/形状、opset、预处理规格、一致性误差 | `docs/contracts/08-export.md`、`DR-ART-07` |
@@ -146,12 +147,15 @@ flowchart LR
 
 ## 5. 已知缺口
 
-当前健康度一律以 [status.md](../todo/status.md) 为准（版本、环境、基线数字、门禁状态），缺陷以 [bugs.md](../todo/bugs.md) 为准。本页只给结构性判断：
+当前健康度一律以 [status.md](../todo/status.md) 为准（版本、环境、基线数字、门禁状态），缺陷以 [bugs.md](../todo/bugs.md) 为准，真实数据审计以 [real-data-audit.md](../todo/real-data-audit.md) 为准。本页只给结构性判断（2026-12-15 P2 修复 + 新问题登记后）：
 
-- **单卡训练链路可用**；DDP 语义修复已落地（`BUG-001`…`BUG-004`、`BUG-028`/`BUG-029` fixed），仍有 P2 工程项（sampler、RNG、EMA 累积、`ema_last.pt` rank0 等），细节见 [03-training-runtime.md](03-training-runtime.md) 的「多卡缺陷清单」与 `docs/todo/bugs.md`。
-- **正确性证据不足**：GPU/DDP/AMP 在 CPU-only CI 上零覆盖（`TD-023`）；真实数据只做过短周期冒烟；近重复切分泄漏与检测 GT 含自动标注的能力已提供（`group_by`/`pred_score_min`，`BUG-012`/`BUG-013` fixed）但**默认关闭**，仍属方法论风险；见 [04-quality-gates.md](04-quality-gates.md) 的「已知缺口」与 `docs/todo/bugs.md`。
-- **能力缺口**：多任务推理/导出缺失、ORT/TensorRT 运行时未实现；letterbox/padding 反变换与公开数据集预设已修复（`BUG-043`/`BUG-048` fixed），剩余边界汇总见 `docs/todo/unimplemented.md`。
-- **文档债**：旧根级架构文档与旧规划文档将在 P4 归档；本目录只描述当前事实，历史原因查 `docs/decisions/`。
+- **修复进度**：v2.0.2 已发布（P0 10 条 + P1 27 条）；**P2 18 条（`BUG-027`…`BUG-055` 中的 18 条）已修复并入主树、未发版**（v2.1 批次，`ADR-0015`），覆盖语义 logits 概率口径、合成数据并发、DDP 采样/RNG/EMA/`one_cycle`/compile、Panoptic/SQ、MaskAP 性能、torchmetrics 哨兵、多标签指标、归一化单一来源、verify/infer 契约、配置键接线、切分指纹/尺寸校验、异常族与 `ema_last` rank0。**全量 55 条 `fixed`、open 0（旧清单）**。
+- **新登记 open（27 条，暂缓修复）**：`BUG-056`…`BUG-082`（P1 8 / P2 19，`docs/todo/bugs.md` §5）为 2026-12-15 只读排查发现、**待排期**：含 LinearEval DDP（`BUG-056`）、EMA 跨模式/DDP validate（`BUG-057`）、YOLOv10 空 GT（`BUG-058`）、分割 `spec.ignore_index`（`BUG-059`）、YOLOv9 默认 `aux_strides`（`BUG-060`）、`pred_score` 校验（`BUG-061`）、`ema`/`task` 子键校验（`BUG-062`/`BUG-069`）、`release.yml` 发布条件（`BUG-063`）、DDP 验证整批 gather（`BUG-064`）、`DetectionPredictor` 包装（`BUG-065`）、DINO topk/ATSS/FocalLoss alpha（`BUG-066`…`BUG-068`）、空 loader（`BUG-070`）、ADE20K 布局（`BUG-071`）、`hparam_search` 工作目录（`BUG-072`）、tools 覆盖率（`BUG-073`）、`.gitignore`（`BUG-074`）、inventory 覆盖（`BUG-075`）、真实数据治理（`BUG-076`…`BUG-078`）、文档/CI（`BUG-079`…`BUG-082`）。这些是已确认缺口，不是「已修」；在新批次处理前按各条 workaround 使用。
+- **v2.1 真实数据 baseline 未完成**：`RM-v2.1-09`（评估方法学/baseline）未完成；默认 spec 未启用治理配置（`group_by`/`pred_score_min`/`exclude_background` 默认关闭），审计发现内容级重复跨 split、`group_by: dir` 空 val 等（`BUG-076`…`BUG-078`）；**用户 2026-12-15 决定治理配置与 baseline 暂缓，当前不能宣称真实数据 baseline 可信**（见 [real-data-audit.md](../todo/real-data-audit.md) 与 [status.md](../todo/status.md)）。
+- **正确性证据不足**：GPU/DDP/AMP 在 CPU-only CI 上零覆盖（`TD-023`）；P2 新 DDP 语义主要靠 CPU gloo 2 rank + 手工 2 卡 NCCL 验证（`TD-040`）；真实数据只做过只读审计/短周期冒烟（`TD-029`）；`tools/` 不在覆盖率门禁且 `benchmark` 无测试（`BUG-073`）；`check_docs` 尚未做 inventory→契约覆盖检查（`BUG-075`）。见 [04-quality-gates.md](04-quality-gates.md) 的「已知缺口」。
+- **能力缺口**：多任务推理/导出缺失、ORT/TensorRT 运行时未实现；`seg_mode: query` 未实现；批量推理/量化/FP16/TTA 缺失；letterbox/padding 反变换、公开数据集预设、MaskFormer full 推理、自定义归一化等已修复（`BUG-043`/`BUG-044`/`BUG-045`/`BUG-048` fixed），剩余边界汇总见 `docs/todo/unimplemented.md`。
+- **历史可比性**：P0/P1/P2 的语义/口径变更使历史实验不可直接比较（MaskFormer 语义、全景 PQ/SQ、多标签指标、自定义归一化、DDP 采样/RNG/EMA/`one_cycle`、合成检测 `max_boxes`、切分/尺寸校验等）；统一重跑基线见 `RM-v2.1-09` 与 `TD-052`。
+- **文档债/门禁**：`check_docs` 已含文档-实现口径校验（P2 起 `ema_last.pt` 规则反转为「声称无 rank0 守卫」才报错）；仍有文档/CI 类 open 项（`BUG-079`…`BUG-082`，含旧「v2.1 起/待发布」口径、示例不可复制、status/CI 基线数字、ADR-0010 未标注被 ADR-0014 修订）待下一文档批次收口。
 
 ## 6. 相关文档
 

@@ -3,7 +3,7 @@
 > 状态: 生效
 > 受众: user
 > 更新触发: 指标接口 / 注册名 / 预设 / 平均方式 / epoch 汇总语义 / 日志开关 / 训练产物字段变化时
-> 相关: [contracts/06-metrics.md](../contracts/06-metrics.md)、[domain/artifact-contract.md](../domain/artifact-contract.md)、[domain/training-semantics.md](../domain/training-semantics.md)、[guides/05-training.md](05-training.md)、BUG-002、BUG-010、BUG-014、BUG-030、BUG-036、BUG-037、BUG-038、BUG-039、BUG-040、BUG-041、BUG-054、BUG-055、[todo/bugs.md](../todo/bugs.md)
+> 相关: [contracts/06-metrics.md](../contracts/06-metrics.md)、[domain/artifact-contract.md](../domain/artifact-contract.md)、[domain/training-semantics.md](../domain/training-semantics.md)、[guides/05-training.md](05-training.md)、BUG-002、BUG-010、BUG-014、BUG-030、BUG-036、BUG-037、BUG-038、BUG-039、BUG-040、BUG-041、BUG-045、BUG-054、BUG-055、BUG-059、BUG-064、[todo/bugs.md](../todo/bugs.md)、[todo/status.md](../todo/status.md)
 
 ## 1. 你能做什么
 
@@ -69,6 +69,7 @@ tensorboard --logdir <work_dir>/tb          # tag 形如 epoch/val_loss
 | 分类 | `Accuracy`（`accuracy`） | float（Top-1） |
 | 分类 | `TopKAccuracy`（`top_k_accuracy`） | float（默认指标名 `top{k}_acc`） |
 | 分类 | `Precision` / `Recall` / `F1Score`（`precision` / `recall` / `f1_score`） | float 或 list（默认名 `precision` / `recall` / `f1`） |
+| 多标签（P2 新增） | `MultiLabelAccuracy` / `MultiLabelPrecision` / `MultiLabelRecall` / `MultiLabelF1Score` / `MultiLabelAveragePrecision`（`multi_label_accuracy` / `multi_label_precision` / `multi_label_recall` / `multi_label_f1` / `multi_label_map`） | 默认名 `ml_accuracy` / `ml_precision` / `ml_recall` / `ml_f1` / `ml_map`；Accuracy 默认 exact-match（`mode="hamming"` 为逐标签准确率）；P/R/F1 为 float 或逐类 list（`average` 归约）；`multi_label_map` 为宏平均 mAP（float）或逐类 AP list（`average="none"`） |
 | 分割 | `MeanIoU`（`mean_iou`） | float 或 list（默认名 `mIoU`，仅 `union>0` 的类参与均值） |
 | 分割 | `PixelAccuracy`（`pixel_accuracy`） | float |
 | 分割 | `DiceScore`（`dice_score`） | float 或 list（默认名 `dice`） |
@@ -76,7 +77,7 @@ tensorboard --logdir <work_dir>/tb          # tag 形如 epoch/val_loss
 | 检测 | `MeanAveragePrecision`（`map` / `mean_average_precision`） | dict：`mAP` / `mAP_50` / `mAP_75`（默认名 `mAP`） |
 | 全景 | `PanopticQuality`（`panoptic_quality`） | dict：`PQ` / `SQ` / `RQ`（默认名 `PQ`） |
 
-旧文档的「原子指标清单」遗漏了 `mask_ap` / `panoptic_quality`，以本表与 [06-metrics.md](../contracts/06-metrics.md) 为准。注册键是 `METRICS` 注册表的键，可用 `build_metric({"type": ...})` 构建单个指标。
+旧文档的「原子指标清单」遗漏了 `mask_ap` / `panoptic_quality`；P2 又新增了多标签专用指标（`BUG-041` fixed）。以本表、[06-metrics.md](../contracts/06-metrics.md) 与自动生成的 `contracts/_inventory.md` 为准。注册键是 `METRICS` 注册表的键，可用 `build_metric({"type": ...})` 构建单个指标。
 
 ### 4.2 组合容器 MetricCollection
 
@@ -91,7 +92,7 @@ MetricCollection(metrics=None, *, task_type=None, num_classes=None, **kwargs)
 | `add(spec)` | 链式追加成员；返回自身 |
 | 汇总规则 | 成员返回 dict → 合并其键；返回标量/list → 以成员 `name` 为键 |
 | 重名拒绝 | 构造与 `add()` 均校验 `name` 唯一，重名抛 `ValueError`（避免汇总时静默覆盖）；同名指标请显式改名 |
-| 广播约束 | `update` 把**同一组参数**广播给所有成员：检测指标的 `update` 是 5 个列表参数，不能与分类指标（2 个参数）放进同一个 collection，否则 `TypeError` |
+| 广播约束 | `update` 把**同一组参数**广播给所有成员：检测指标的 `update` 是 5 个列表参数，不能与分类指标（2 个参数）放进同一个 collection，否则 `TypeError`；多标签指标吃 `(B, K)` 多热 targets，不能与单标签分类指标混放 |
 | reset 时机 | `compute()` 不 reset；周期重置由 `BaseTask.reset_metrics` / `on_validation_epoch_end` 负责 |
 
 ### 4.3 预设组合（两套入口）
@@ -101,6 +102,7 @@ MetricCollection(metrics=None, *, task_type=None, num_classes=None, **kwargs)
 | `task_type` | 成员 | 额外 kwargs |
 |---|---|---|
 | `classification` | Accuracy + Precision + Recall + F1Score | `average`（默认 `macro`） |
+| `multi_label`（P2 新增） | MultiLabelAccuracy + MultiLabelPrecision + MultiLabelRecall + MultiLabelF1Score + MultiLabelAveragePrecision | `average`（默认 `macro`）、`threshold`（默认 0.5）、`from_logits`（默认 True）；`num_classes` 可选（标签数 K） |
 | `segmentation` | MeanIoU + PixelAccuracy | `ignore_index`（默认 255）、`exclude_classes`、`exclude_background`（默认 `False` = 含背景）；`num_classes` **必填** |
 | `detection` | MeanAveragePrecision（默认名 `mAP`） | 透传 `iou_thresholds` / `use_torchmetrics` 等；`num_classes` **必填** |
 | 其它 | 抛 `ValueError` | — |
@@ -110,10 +112,11 @@ MetricCollection(metrics=None, *, task_type=None, num_classes=None, **kwargs)
 | 类（注册名） | 构造 |
 |---|---|
 | `ClassificationMetrics`（`classification_metrics`） | `(num_classes=None, average="macro", name="classification")` |
+| `MultiLabelMetrics`（`multi_label_metrics`，P2 新增） | 多标签预设；成员名 `ml_accuracy`/`ml_precision`/`ml_recall`/`ml_f1`/`ml_map`，支持 `threshold`/`from_logits`/`average` |
 | `SegmentationMetrics`（`segmentation_metrics`） | `(num_classes, ignore_index=255, name="segmentation", *, exclude_classes=(), exclude_background=False)`：`exclude_classes`/`exclude_background` 透传给两个原子指标（`BUG-014` fixed） |
 | `DetectionMetrics`（`detection_metrics`） | `(num_classes, name="detection", **kwargs)` |
 
-单任务任务类在 `metrics=None` 时自动取预设：分类 → `val_accuracy/val_precision/val_recall/val_f1`；分割 → `val_mIoU/val_pixel_accuracy`；检测 → `val_mAP/val_mAP_50/val_mAP_75`；MaskFormer → `val_mask_mAP*`。
+单任务任务类在 `metrics=None` 时自动取预设：分类 → `val_accuracy/val_precision/val_recall/val_f1`；**多标签 → `val_ml_accuracy/val_ml_precision/val_ml_recall/val_ml_f1/val_ml_map`**（`BUG-041` fixed）；分割 → `val_mIoU/val_pixel_accuracy`；检测 → `val_mAP/val_mAP_50/val_mAP_75`；MaskFormer → `val_mask_mAP*`。
 
 ### 4.4 平均方式与 per_class
 
@@ -133,6 +136,10 @@ MetricCollection(metrics=None, *, task_type=None, num_classes=None, **kwargs)
 
 **分类的类空间（v2.0.2 起，`BUG-037` fixed）**：`num_classes=None` 时混淆矩阵随 batch 出现更大 label 动态扩展（整个生命周期只告警一次，不再静默丢类或 reshape 崩）；显式固定 `num_classes` 时越界标签/预测抛 `ValueError`（提示改成 `None` 自动推断）。
 
+**多标签指标口径（P2 起，`BUG-041` fixed）**：输入为 `(B, K)` 多热 targets 与 logits；`from_logits=True`（默认）先 `sigmoid` 再按 `>= threshold`（默认 0.5）二值化，`from_logits=False` 视输入为概率。`MultiLabelAccuracy` 默认 `mode="exact"`（整样本 K 个标签全对才计 1），`mode="hamming"` 为正确标签位比例。`MultiLabelPrecision/Recall/F1` 按标签累积 TP/FP/FN，`average` 支持 `micro` / `macro`（默认，活跃标签平均）/ `weighted` / `none`（逐类 list）。`multi_label_map` 为逐类 101-point 插值 AP 的宏平均（`average="macro"` 默认，返回 float；无正样本的标签不参与；`average="none"` 返回长度 K 列表，无正样本标签为 `nan`）。默认预设 `multi_label_metrics` 的键为 `ml_accuracy`/`ml_precision`/`ml_recall`/`ml_f1`/`ml_map`。`num_classes=None` 时由 batch 动态推断标签数。`MultiLabelTask` 构建期拒绝内置单标签指标（`ConfigError`，用户自定义指标放行）。**历史多标签任务指标不可比**。
+
+**分割 `ignore_index` 边界（`BUG-059` open）**：指标只在 `update` 过滤其自身配置的 `ignore_index`（默认 255）；数据 spec 的 `spec.ignore_index` 目前不会自动传入指标，改成非 255 值时指标仍按 255 过滤（`-1` 也会被拒）。修复前保持 `spec.ignore_index`、`loss.ignore_index`、指标 `ignore_index` 一致（默认 255）。
+
 ### 4.5 配置化指标（v2.0.2 起 YAML 可用，`BUG-030` fixed）
 
 `tools/train.py` 的 `metrics:` 与 `MetricCollection(metrics=...)` 走同一入口 `normalize_metric_specs`，支持四种形态（可混用）：
@@ -147,6 +154,7 @@ MetricCollection(metrics=None, *, task_type=None, num_classes=None, **kwargs)
 - 不写 `metrics`（或写 `null`）= 使用任务默认预设（§4.3）；**空 list `metrics: []` = 显式不启用任何指标**（例如只靠 `val_loss` 选 best）。
 - 非法形态（数字/布尔/嵌套 list/未知指标名/参数与构造签名不符）在装配期抛 `ConfigError`，带注册名与合法写法提示。
 - 显式 `metrics` **覆盖**任务默认预设而不是叠加；多任务分类的 `metrics` 还支持 `{任务名: 模板}` 映射（由 `MultiTaskClassificationTask` 解释）。
+- **多标签任务**：不写 `metrics` 用 `multi_label_metrics` 预设；显式配置内置单标签/其它任务指标会抛 `ConfigError`（`BUG-041` fixed），`multi_label_*` 指标与用户自定义指标放行。`val_ml_*` 是默认日志键，配 monitor 时注意前缀。
 - 编程式仍可直接传 `MetricCollection([...])` 或配置文件 dict 的 list；任务在 `__init__` 里自建 `MetricCollection` 也完全可用。
 
 ### 4.6 指标与 epoch 汇总（键名、展开、monitor）
@@ -157,13 +165,14 @@ MetricCollection(metrics=None, *, task_type=None, num_classes=None, **kwargs)
 |---|---|---|
 | 训练步返回的标量（含 `loss`） | `train_<key>` | `train_loss`、`train_acc` |
 | 验证步返回的标量 | `val_<key>` | `val_loss` |
-| `task.on_validation_epoch_end()` 的任务指标 | `val_<metric>`；多任务为 `val_<task>_<metric>` | `val_accuracy`、`val_mIoU`、`val_mAP`、`val_licence_accuracy` |
+| `task.on_validation_epoch_end()` 的任务指标 | `val_<metric>`；多任务为 `val_<task>_<metric>`；多标签默认 `val_ml_*` | `val_accuracy`、`val_mIoU`、`val_mAP`、`val_licence_accuracy`、`val_ml_accuracy` |
 | 非标量（list/tuple）指标 | 展开为 `<key>_0`、`<key>_1`…（逐类信息不取均值） | `val_dice_0 … val_dice_3` |
 
 汇总语义（违反会得到「看着正常但结果错」的训练）：
 
 - `on_validation_epoch_end()` **每个验证 epoch 只调用一次**：它 compute 后立即 reset；`Trainer` 不得二次调用（二次调用得到全 0 并覆盖正确值）。
-- `monitor` 必须是 epoch 日志中**真实存在**的键：`checkpoint.monitor`、`training.early_stopping.monitor`、scheduler 的 `monitor` 都按 `epoch_logs.get(monitor)` 判断，拼错**不会报错**，只会让 best.pt 永不产出、早停/plateau 永不触发（`DR-TRAIN-03`）。
+- `monitor` 必须是 epoch 日志中**真实存在**的键：`checkpoint.monitor` / `training.early_stopping.monitor` 键拼错仍**静默失效**（best.pt 永不产出、早停永不触发，`DR-TRAIN-03`）；`scheduler: reduce_on_plateau/plateau` 缺 `monitor` 在**构建期**抛 `ConfigError`，monitor 键存在但 epoch 日志缺该键时每 epoch 告警并跳过 `scheduler.step()`（`BUG-035` fixed）；非 plateau 调度器忽略 `monitor`。
+- **P2 行为变化**：`torchmetrics` 后端空预测/无 GT 等由 `-1` 哨兵清洗为 `0.0` + 告警（`BUG-040` fixed）；全景严格 `IoU > 0.5` 与 COCO 宏平均 SQ（`BUG-038` fixed）；MaskAP 数值不变、仅内存/耗时优化（`BUG-039` fixed）；`val_ml_*` 为多标签默认键（`BUG-041` fixed）。**这些口径变更使历史指标/日志不可比**。
 - 命名区分大小写：用 `val_mIoU` / `val_mAP` / `val_accuracy`，不是 `val_miou` / `val_map`。不确定时先训 1 epoch 看 `history.csv` 表头。
 - 空状态（首个 epoch 尚无数据）返回 0.0 / 全 0 dict，属正常现象，不应据此判断失败。
 
@@ -180,8 +189,8 @@ MetricCollection(metrics=None, *, task_type=None, num_classes=None, **kwargs)
 
 要点与坑：
 
-- **rank0 归属**：`history.csv` / `best_metrics.csv` / JSONL / TensorBoard 只由 rank0 写；训练结束自动导出的 `best.onnx` 也**仅 rank0 写盘**（`BUG-010` 已修复）；但 `ema_last.pt`（`BUG-055`）仍无 rank0 守卫，DDP 下会多 rank 竞争写文件。
-- **DDP 验证标量已是全局值（v2.0.2 起）**：`val_loss` 等验证标量按**样本数加权** all-gather 后求均值，日志 / best / 早停 / plateau 与单卡同口径；**历史多卡实验（旧版各 rank 分片口径）不可比**（`BUG-002` 已修复）。rank≠0 的**任务指标**（`val_accuracy` 等）仍为 0/不完整（`BUG-054`、`DR-TRAIN-13`），跨 rank 消费请以 rank0 的 `history.csv` 为准。
+- **rank0 归属**：`history.csv` / `best_metrics.csv` / JSONL / TensorBoard 只由 rank0 写；训练结束自动导出的 `best.onnx` 也**仅 rank0 写盘**（`BUG-010` fixed）；`ema_last.pt` 自 P2 起**仅 rank0 原子写盘**（非 rank0 记录 info 跳过 + 末尾 barrier，`BUG-055` fixed）。
+- **DDP 验证标量已是全局值（v2.0.2 起）**：`val_loss` 等验证标量按**样本数加权** all-gather 后求均值，日志 / best / 早停 / plateau 与单卡同口径；**历史多卡实验（旧版各 rank 分片口径）不可比**（`BUG-002` 已修复）。rank≠0 的**任务指标**（`val_accuracy` 等）仍为 0/不完整（`BUG-054`、`DR-TRAIN-13`），跨 rank 消费请以 rank0 的 `history.csv` 为准。P2 的 `drop_last=True` 使 val 只覆盖保留子集（按实际覆盖样本数加权，`BUG-032` fixed、`TD-051`）；验证 all-gather 会整批传输全分辨率预测/标签，高分辨率分割/实例掩码可能吃内存/通信（`BUG-064` open）。
 - **`logger.close()` 当前无人调用**：`TrainingLogger.close()` 会关闭 TB writer 与文件句柄，但 `Trainer` 训练结束后没有调用它（`TD-008`）。单进程训练靠进程退出回收；同一进程内连续多次训练/长驻服务请显式 `trainer.logger.close()`，否则句柄与 TB 事件可能滞留。
 - **分布式评估通信统计**：每次分布式验证会打印一次，也可 `trainer.gather_report()` 读取 `{calls, ms_total, ms_per_call, local_samples, ms_per_sample}`（只统计评估 gather，不含训练通信）。
 - 回调与库代码统一走 `trainer.logger`，不直接 `print`；手工记录指标可用 `from dvisionix.utils import get_logger, log_metrics`（`log_metrics(logger, {...}, step=..., stage="val")`）。
@@ -198,15 +207,15 @@ MetricCollection(metrics=None, *, task_type=None, num_classes=None, **kwargs)
 | `logs/dvisionix.train_*.log`、`logs/dvisionix.trainer_*.log` | 始终 | console/file 结构化日志 |
 | `logs/events.jsonl` | 始终 | 机器可读事件流（`metrics` / `train_end` / 自定义事件），仅 rank0 |
 | `tb/` | 安装 `tensorboard` 且有 epoch 日志 | tag=`epoch/<metric>`，step=epoch；缺失依赖时目录存在但无事件 |
-| `checkpoints/best.pt`、`last.pt` | monitor 改善 / 每 epoch | best 与 `best_metrics.csv` 同源；`--trusted` 才能被 infer/export 加载 |
-| `ema_last.pt` | `training.ema.enabled=true` 且 `save_final=true` | 纯 float state_dict；无 rank0 守卫（`BUG-055`） |
-| `best.onnx` + `best.onnx.json` | `training.export_best_onnx=true` 且存在 best.pt | 训练结束自动导出；**仅 rank0 写盘**（`BUG-010` 已修复） |
+| `checkpoints/best.pt`、`last.pt` | monitor 改善 / 每 epoch | best 与 `best_metrics.csv` 同源；`--trusted` 才能被 infer/export 加载；`checkpoint.filename` / `save_every_n_epochs` 可另存模板/周期 checkpoint（`BUG-050` fixed） |
+| `ema_last.pt` | `training.ema.enabled=true` 且 `save_final=true` | 纯 float state_dict（恒 CPU）；**仅 rank0 原子写盘**（非 rank0 跳过 + barrier，`BUG-055` fixed）；失败保留旧产物 |
+| `best.onnx` + `best.onnx.json` | `training.export_best_onnx=true` 且存在 best.pt | 训练结束自动导出；**仅 rank0 写盘**（`BUG-010` 已修复）；sidecar `preprocess` 与训练/推理归一化同源（`BUG-045` fixed） |
 
 「为什么我的 work_dir 没有 X」先查 [artifact-contract.md](../domain/artifact-contract.md) §1.1 的开关速查表：`best.pt` / `best_metrics.csv` 缺失最常见原因是 monitor 拼错；`ema_last.pt` / `best.onnx` 默认关闭。
 
 ## 6. 常见问题与限制
 
-**v2.0.2 / v2.1 起已修复的指标问题**（历史实验曲线/指标不可比，重跑后按新口径比较）：
+**v2.0.2 / v2.1 起已修复的指标问题**（历史实验曲线/指标不可比，重跑后按新口径比较；P2 修复经 `ADR-0015` 记录）：
 
 | 已修复 | 变化 |
 |---|---|
@@ -215,21 +224,25 @@ MetricCollection(metrics=None, *, task_type=None, num_classes=None, **kwargs)
 | `BUG-030` | `metrics:`/`loss:` 配置形态可用（§4.5） |
 | `BUG-036` | `LinearEvalTask` 默认指标与分类预设一致，`monitor: val_accuracy` 能产出 best |
 | `BUG-002` | DDP 验证标量按样本数加权全局化（`val_loss` 与单卡同口径） |
+| `BUG-038`（P2） | 全景严格 `IoU > 0.5`（边界 0.5 计 FP/FN）、SQ 按 COCO 宏平均（TP=0 类计入分母贡献 0）；历史 PQ/SQ/RQ 不可比 |
+| `BUG-039`（P2） | MaskAP 紧致 bbox 缓存 + IoU 矩阵复用 + bbox 粗筛；**数值不变**，内存/耗时显著下降；内部不再保存全分辨率 `"mask"`（`TD-045`） |
+| `BUG-040`（P2） | torchmetrics 后端负值/`-1`→`0.0`、`nan/inf`/缺失→`0.0`、`>1`→`1.0`，`last_sanitized` 记录 + 告警一次；历史 torchmetrics 指标不可比 |
+| `BUG-041`（P2） | 多标签专用指标 + `multi_label_metrics` 预设，默认 `val_ml_*`；`MultiLabelTask` 拒绝内置单标签指标（构建期 `ConfigError`，自定义放行）；历史多标签指标不可比 |
 
-**仍 open 的 P2 指标问题**（做结论时写进边界）：
+**2026-12-15 新登记 open（暂缓修复，见 [bugs.md](../todo/bugs.md) §5）与指标/日志相关的边界**：
 
 | 缺陷 | 影响 | 规避 |
 |---|---|---|
-| `BUG-038` | `PanopticQuality` 用 `IoU>=0.5`（定义要求 `>`）且 SQ 口径待核 → PQ 边界偏乐观 | 结论注明 PQ 口径；关键对比手算复核 |
-| `BUG-039` | `MaskAveragePrecision` 逐检测常驻全分辨率 bool 掩码并多次全量重算 → 内存/耗时爆炸（大图 OOM） | 降低评估频率/分辨率；大批量评估前先小样本试跑 |
-| `BUG-040` | torchmetrics 后端把 `-1` 哨兵当指标返回 | 尽量用内置后端；用 torchmetrics 时对 `-1` 做后处理或忽略 |
-| `BUG-041` | 多标签任务套分类指标：广播无意义或 `IndexError` | 多标签任务不要复用分类预设指标 |
+| `BUG-059` | `spec.ignore_index` 仅数据侧生效；loss/指标按各自 `ignore_index`（默认 255），`-1` 被拒 | 三处保持 255（或手工对齐并避开 `-1`） |
+| `BUG-064` | DDP 验证 all-gather 整批全分辨率预测/标签 → 大掩码内存/通信压力 | 高分辨率实例/全景评估先小样本试跑；必要时减小 batch |
+| `BUG-058` | YOLOv10 空 GT 图零梯度/整批空 GT 反向崩（影响验证/训练汇总） | 避免整批空 GT |
+| `BUG-076` / `BUG-077` / `BUG-078` | 真实数据治理缺口：内容级重复跨 split、`group_by: dir` 空 val、`pred_score` 阈值/审计语义 | 见 [04-datasets.md](04-datasets.md) §4.7 与 [../todo/real-data-audit.md](../todo/real-data-audit.md) |
 
 **日志/汇总常见误解**：
 
-- 「所有原子指标都返回标量」——错，mAP/MaskAP/PQ 返回 dict；`per_class`/`average="none"` 返回 list。
+- 「所有原子指标都返回标量」——错，检测 mAP / MaskAP / 全景 PQ 返回 dict；`per_class`/`average="none"` 返回 list；多标签 `multi_label_map` 返回 float（宏平均）或 list（`average="none"`），不是 dict。
 - 「rank≠0 的 `val_*` 恒为 0」——只对任务指标成立；验证标量（`val_loss` 等）自 v2.0.2 起是**全局按样本加权值**，与单卡同口径（§4.7）。
-- 「产物都已 rank0 化」——`ema_last.pt` 尚未（`BUG-055`，P2 未修）；`best.onnx` 自 v2.0.2 起仅 rank0 写盘（`BUG-010` 已修复）（§4.7）。
+- 「产物都已 rank0 化」——P2 起 `ema_last.pt` 也**仅 rank0 原子写盘**（`BUG-055` fixed）；`best.onnx` 自 v2.0.2 起仅 rank0 写盘（`BUG-010` fixed），`best.pt`/`last.pt` 经 `save_checkpoint` 的 rank0 守卫（§4.7）。
 - 「`logger.close` 会自动调用」——当前没有（`TD-008`），同一进程多次训练请手动关闭。
 
 更多排障（指标为 0、best 不产出、DDP 指标异常）见 [15-troubleshooting.md](15-troubleshooting.md)。

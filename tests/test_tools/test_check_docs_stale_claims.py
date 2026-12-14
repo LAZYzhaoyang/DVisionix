@@ -11,8 +11,9 @@
 2. **检查器自测**：在 ``tmp_path`` 造迷你文档树，逐条验证：
    - 失效配置键（``training.callbacks`` / ``training.gradient_clip_value`` 的点号形态与
      YAML 键形态）、旧 DDP「2+ CUDA 卡」要求、DINO 去噪「未修复」残留、未限定的
-     「rank≠0 的 ``val_*`` 恒为 0」、``ema_last.pt`` 已有 rank0 守卫的正向声明 → error；
-   - 同一段落带否定/历史语境（「旧文档/无效/错误示例/声称/已过时」）与真实仓库的
+     「rank≠0 的 ``val_*`` 恒为 0」、``ema_last.pt`` 「仍无 rank0 守卫 / 多 rank
+     竞争写」的过时声明 → error（``BUG-055`` 已 fixed，正向「仅 rank0 写」为真）；
+   - 同一段落带否定/历史语境（「旧文档/无效/错误示例/声称/已过时/已修复」）与真实仓库的
      合法写法 → 不误报；
    - 排除目录（``archive/``/``todo/``/``decisions/``、``CHANGELOG.md``）不参与扫描；
    - 合法警告语境缺 ``BUG-``/``TD-`` 链接 → 只报 ``stale_claim.missing_link`` 警告。
@@ -175,12 +176,37 @@ def test_rank_nonzero_val_zero_unqualified_claim_is_error(tmp_path):
 
 
 @pytest.mark.unit
-def test_ema_last_positive_rank0_guard_claim_is_error(tmp_path):
+def test_ema_last_missing_rank0_guard_claim_is_error(tmp_path):
+    """BUG-055 已 fixed：仍声称 ema_last 无 rank0 守卫是过时声明。"""
     checker = _run(
         tmp_path,
-        {"docs/domain/bad.md": "`ema_last.pt` 仅 rank0 写盘。\n"},
+        {"docs/domain/bad.md": "`ema_last.pt` 仍无 rank0 守卫。\n"},
     )
     assert _codes(checker.errors) == ["stale_claim.artifact_rank_guard"]
+
+
+@pytest.mark.unit
+def test_ema_last_multi_rank_competing_write_claim_is_error(tmp_path):
+    checker = _run(
+        tmp_path,
+        {"docs/domain/bad.md": "DDP 下 `ema_last.pt` 仍会多 rank 竞争写，内容可能损坏。\n"},
+    )
+    assert _codes(checker.errors) == ["stale_claim.artifact_rank_guard"]
+
+
+@pytest.mark.unit
+def test_ema_last_positive_rank0_guard_claim_is_not_reported(tmp_path):
+    """正向声明「仅 rank0 写」现在为真（BUG-055 fixed@bd419ec），不再报错。"""
+    checker = _run(
+        tmp_path,
+        {
+            "docs/domain/good.md": (
+                "`ema_last.pt` 仅 rank0 写盘（`BUG-055` fixed@bd419ec），"
+                "原子写失败保留旧产物。\n"
+            )
+        },
+    )
+    assert checker.errors == []
 
 
 # ---------------------------------------------------------------------------
@@ -195,7 +221,8 @@ def test_negative_or_historical_context_is_not_reported(tmp_path):
         "- 旧文档「DDP 必须 2 张 CUDA 卡」的说法已作废（`BUG-054`）。\n"
         "- DINO 去噪目标/负样本/注意力隔离已修复（`BUG-005` fixed@52a621b）。\n"
         "- rank≠0 的**任务指标**（`val_accuracy`）恒为 0，`val_loss` 是全局按样本加权值。\n"
-        "- `best.onnx` 仅 rank0 写（`BUG-010` 已修复）；`ema_last.pt` 仍无 rank0 守卫（`BUG-055`）。\n"
+        "- `best.onnx` 仅 rank0 写（`BUG-010` 已修复）；`ema_last.pt` 仅 rank0 写盘并原子落盘（`BUG-055` fixed@bd419ec）。\n"
+        "- 旧文档「`ema_last.pt` 无 rank0 守卫、DDP 多 rank 竞争写」的说法已过时（`BUG-055` fixed@bd419ec）。\n"
     )
     checker = _run(tmp_path, {"docs/guides/good.md": body})
     assert checker.errors == []

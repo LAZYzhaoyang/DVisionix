@@ -3,7 +3,7 @@
 > 状态: 生效
 > 受众: user
 > 更新触发: 修改导出接口（`BaseExporter`/`EXPORTERS`/`ExportResult`/`VerifyReport`）、`tools/export.py` 参数/产物/退出码、sidecar 或 ONNX metadata 格式、后端与校验语义、部署能力边界时（改 `dvisionix/export/**`、`tools/export.py`、`tools/train.py::export_best_onnx` 必须同步本页）
-> 相关: [contracts/08-export.md](../contracts/08-export.md)（C-EXP-01–C-EXP-12）、[contracts/07-inference.md](../contracts/07-inference.md)（`PreprocessSpec`）、[decisions/0008-export-system-and-return-types.md](../decisions/0008-export-system-and-return-types.md)、[domain/artifact-contract.md](../domain/artifact-contract.md)、BUG-042、BUG-045、BUG-046、LIM-003、LIM-004、LIM-012、LIM-017、LIM-018、LIM-020、[todo/bugs.md](../todo/bugs.md)、[todo/unimplemented.md](../todo/unimplemented.md)
+> 相关: [contracts/08-export.md](../contracts/08-export.md)（C-EXP-01–C-EXP-12）、[contracts/07-inference.md](../contracts/07-inference.md)（`PreprocessSpec`）、[decisions/0008-export-system-and-return-types.md](../decisions/0008-export-system-and-return-types.md)、[domain/artifact-contract.md](../domain/artifact-contract.md)、BUG-042、BUG-045、BUG-046、BUG-053、LIM-003、LIM-004、LIM-012、LIM-017、LIM-018、LIM-020、[todo/bugs.md](../todo/bugs.md)、[todo/unimplemented.md](../todo/unimplemented.md)
 
 本页讲 ONNX 导出、一致性校验与**当前真实的部署边界**。请先读一句话结论：**导出的是 `forward` 的原始输出，不含 decode/NMS/阈值；本项目不提供 ONNX/TensorRT 运行时推理、量化与 FP16**（LIM-004、LIM-012、LIM-018）。部署端要自己实现后处理。
 
@@ -25,6 +25,7 @@
 - `dynamo` 后端额外需要 **手动** `pip install onnxscript`（未进 extras，LIM-020）；`simplify=True` 需要手动 `pip install onnxsim`。
 - **checkpoint**：`tools/export.py` 用 `torch.load(weights_only=not trusted)`；完整 Trainer checkpoint（`best.pt`/`last.pt`）**必须 `--trusted`**，纯 state_dict 可不加（DR-ART-08）。配置/训练产物里的完整 checkpoint 自 v2.0.2 起是 **schema v2**（新增 `history`/`history_epochs`）：导出侧只读取 `model_state_dict`，不受影响；外部工具/旧加载器自行解析 checkpoint 时请按 `schema_version` 升级（v1 旧文件仍可被 Trainer 读取，历史视为空）。
 - `--config` 必须与训练一致（模型结构 / `num_classes` / `in_channels`）；导出只读 `model` / `data.image_size` / `data.mean` / `data.std` / `task_type`，**不构建数据集**，`data.spec` 占位路径不影响导出。
+- **sidecar 预处理与训练/推理同源（P2 起，`BUG-045` fixed）**：`data.mean/std` 现在是训练实际消费的归一化（此前训练预设固定 ImageNet、只有 sidecar 读配置）；导出 `resolve_export_spec`、训练 `build_transforms`、推理 `resolve_preprocess_spec_from_config` 都走同一 `resolve_normalization`。未配置回退 ImageNet；非法 `mean/std` 构建期 `ConfigError`。**旧 checkpoint 不记录归一化**：隔离加载时（没有原配置）只能回退 ImageNet——需显式提供 `data.mean/std`（`TD-046`）；历史自定义 mean/std 实验结论不可比。
 - 预处理规格的语义见 [12-inference.md](12-inference.md)（`PreprocessSpec` 是 sidecar 的 `preprocess` 字段）。
 
 ## 3. 快速步骤
@@ -77,7 +78,7 @@ CLI **没有**暴露 `--backend` / `--simplify` / `--input-names` / `--output-na
 
 - sidecar 固定为 `f"{--output}.json"`：`--output exports/cls.onnx` → `exports/cls.onnx.json`（即字面意义上「输出路径 + `.json`」，不是换扩展名）。
 - 流程：导出 → （`--verify` 时）校验 → **再落盘 sidecar**，因此带 `--verify` 时 `parity_max_abs_diff` 已回填，不带时为 `null`。
-- 退出码：成功（含 `--verify` 通过）→ `0`；`--verify` 未通过 → **模型与 sidecar 仍已写出**，以 `sys.exit(1)` 结束；其它未捕获异常（`ConfigError`/`CheckpointError`/`ValueError`/`NotImplementedError`…）→ traceback + `1`；argparse 参数错误 → `2`。
+- 退出码：成功（含 `--verify` 通过）→ `0`；`--verify` 未通过 → **模型与 sidecar 仍已写出**，以 `sys.exit(1)` 结束；其它未捕获异常（`ConfigError`/`CheckpointError`/`ExportError`/`ValueError`/`NotImplementedError`…）→ traceback + `1`；argparse 参数错误 → `2`。**导出/校验的运行期失败统一为 `ExportError`**（P2 起，`BUG-053` fixed；例如 ONNX 写盘/加载失败、onnxruntime 推理异常、PyTorch 与 ONNX 输出数量不一致、sidecar 读写失败），`ExportError` 同时继承 `DVisionixError` 与 `RuntimeError`，旧的 `except RuntimeError` 仍兼容。
 
 ### 4.3 导出体系对象（`dvisionix.export`）
 
@@ -85,10 +86,12 @@ CLI **没有**暴露 `--backend` / `--simplify` / `--input-names` / `--output-na
 |---|---|
 | `EXPORTERS` / `build_exporter(format, model, **kwargs)` | 注册表按名构建；未注册格式抛 `ConfigError` 并列出全部格式（C-EXP-01） |
 | `BaseExporter` | `format` 类属性；`export(output_path, **kwargs) -> ExportResult` 抽象；`verify(result_or_path)` 默认抛 `NotImplementedError`（C-EXP-02） |
-| `ExportResult` | `path`/`format`/`input_names`/`input_shapes`/`output_names`/`opset`/`dynamic_axes`/`preprocess`/`parity_max_abs_diff`/`extra`；实现 `__str__`/`__fspath__`（可当路径用）、`to_dict`/`from_dict`/`save`/`load`（C-EXP-03） |
+| `ExportResult` | `path`/`format`/`input_names`/`input_shapes`/`output_names`/`opset`/`dynamic_axes`/`preprocess`/`parity_max_abs_diff`/`extra`；实现 `__str__`/`__fspath__`（可当路径用）、`to_dict`/`from_dict`/`save`/`load`（C-EXP-03）；`save`/`load` 失败抛 `ExportError`（P2 起，`BUG-053` fixed） |
 | `VerifyReport` | `passed`/`max_abs_diff`/`outputs`；`__bool__ == passed`；**无** `from_dict`/`save`/`load`（C-EXP-04） |
 
 `export()` 返回 `ExportResult`（不再是 `str`）、`verify()` 返回 `VerifyReport`（不再是 `bool`）；旧用法用 `str(result)` / `bool(report)` 适配（ADR-0008、C-EXP-12）。
+
+**异常族（P2 起，`BUG-053` fixed）**：未注册导出格式 / 注册表未命中抛 `ConfigError`/`RegistryError`；导出、ONNX 写盘、`verify` 运行期失败、sidecar 读写失败统一抛 `ExportError`（可 `except DVisionixError` 或 `except RuntimeError` 捕获）。`verify` 的**数值不一致**不是异常，而是返回 `VerifyReport(passed=False)`；`num_samples` 非法抛 `ValueError`。
 
 ### 4.4 Python API
 
@@ -117,9 +120,12 @@ exporter.export("custom.onnx", dynamic_batch=False)
 # {"logits": t, "feat": t2}                      -> ["logits", "feat"]
 # {"boxes": [t0, t1], "aux": {"cls": t2}}        -> ["boxes_0", "boxes_1", "aux_cls"]
 #    output_path_map = {"boxes_0": "boxes[0]", ..., "aux_cls": "aux.cls"}
+# 显式 output_names=["b0", "b1", "aux"] 时：
+#    output_names = ["b0", "b1", "aux"]；output_path_map = {"b0": "boxes[0]", "b1": "boxes[1]", "aux": "aux.cls"}
 ```
 
 - 叶子只能是 `Tensor`；`dict`/`list`/`tuple` 可任意嵌套，其它类型抛 `TypeError` 并指出路径；显式 `output_names` 数量与展平输出数不一致抛 `ValueError`（C-EXP-06）。
+- **`output_path_map` 的键是最终输出名（P2 起，`BUG-046` fixed）**：自定义 `output_names` 时键改用最终名（值是原始输出路径）；默认输出名时行为不变。下游若按旧默认键读取自定义命名的 `output_path_map`/metadata 需迁移；`verify` 也按最终输出名/数量比对。
 - 动态维度：`dynamic_batch=True`（所有输入/输出第 0 轴）、`dynamic_size=True`（仅 trace，把秩 ≥3 图像输入的 H/W 标为动态）；`None` 哨兵表示按后端取默认（trace：`True`/`False`，dynamo：`False`/`False`）。
 - `simplify=True` 在写 metadata 之后执行，缺 `onnxsim` 或简化失败只告警并保留原图。
 - `metadata={...}` 追加到 ONNX `metadata_props`（字符串原样，非字符串 `json.dumps`）。
@@ -147,11 +153,13 @@ result = exporter.export("m.onnx", backend="dynamo")                      # 需 
 |---|---|
 | 签名 | `verify(result_or_path, rtol=1e-3, atol=1e-5, num_samples=3)`（C-EXP-09） |
 | 输入 | 复用**导出时的 `self.dummy_inputs`**，每轮 `clone()`，共 `num_samples` 轮 |
-| 比较 | 逐输出 `np.allclose(pytorch, onnx, rtol, atol)`；输出数量不一致 → `ValueError`；形状不一致 → 该输出记失败并继续 |
+| `num_samples` 校验 | 必须是 `>=1` 的整数（`bool`/浮点/字符串/`<1` 均抛 `ValueError`）；**P2 起不再有 `num_samples=0` 假通过**（`BUG-046` fixed，提示需至少 1 个样本） |
+| 比较 | 逐输出 `np.allclose(pytorch, onnx, rtol, atol)`；输出数量不一致 → `ExportError`（P2 起）；形状不一致 → 该输出记失败并继续 |
 | 汇总 | `passed` 要求全部输出/全部样本通过；`max_abs_diff` 为全局最大误差；`outputs` 为逐输出跨样本明细 |
 | 缺依赖 | 缺 `onnxruntime` → 告警并返回 `VerifyReport(passed=False)`——**是未通过，不是跳过**（CLI 退出码 1） |
 | 回填 | 传 `ExportResult` 时把全局误差回填 `parity_max_abs_diff`（不回写 ONNX 文件） |
-| 边界 | 只回答「同一 dummy 输入上 ONNX 与 PyTorch 是否一致」，**不是**数据集级精度评估；`num_samples=0` 会零次比较而假通过（BUG-046） |
+| 失败异常 | 校验阶段 ONNX 加载失败、onnxruntime 推理报错、PyTorch/ONNX 输出数量不一致等运行期失败统一抛 `ExportError`（P2 起，`BUG-053` fixed）；数值不一致仍是 `passed=False` |
+| 边界 | 只回答「同一 dummy 输入上 ONNX 与 PyTorch 是否一致」，**不是**数据集级精度评估 |
 
 ```python
 report = exporter.verify("exports/cls.onnx", rtol=1e-3, atol=1e-5, num_samples=3)
@@ -182,7 +190,7 @@ for item in report.outputs:
 }
 ```
 
-> 上例为 CLI `--dynamic-batch` 场景；静态导出时 `dynamic_axes` 为 `null`。`parity_max_abs_diff` 为 `null` 表示未做 `--verify`，做了校验会回填为实际全局最大误差。
+> 上例为 CLI `--dynamic-batch` 场景；静态导出时 `dynamic_axes` 为 `null`。`parity_max_abs_diff` 为 `null` 表示未做 `--verify`，做了校验会回填为实际全局最大误差。`preprocess.mean/std` 在上例为 ImageNet 默认值；配置了自定义 `data.mean/std` 时为解析后的值（与训练实际归一化一致，`BUG-045` fixed）。`extra.output_path_map` 在显式 `output_names` 时以最终输出名为键（`BUG-046` fixed）。**导出 sidecar 无 `schema_version` 字段**（其字段由 `ExportResult` 定义）；带 `schema_version: 1` 的是推理的 Results JSON（`BUG-047`）。
 
 - ONNX `metadata_props`：`dvisionix_export`（完整 `ExportResult.to_dict()` JSON）、`normalize_mean`/`normalize_std`/`normalize_scale`（JSON 字符串）、`output_path_map`、以及 `metadata` 参数键。`dvisionix_export` 里的 `parity_max_abs_diff` 通常为 `null`（校验不回写文件）。
 - **训练结束自动导出**（`training.export_best_onnx: true`，`tools/train.py::export_best_onnx`）：读取 `checkpoints/best.pt` → 固定用 `onnx` 导出为 `<work_dir>/best.onnx` + `<work_dir>/best.onnx.json`；`dynamic_batch=True`、**不做 verify**（sidecar 的 `parity_max_abs_diff` 为 `null`）、失败只告警不影响训练。**DDP 下仅 rank0 执行导出**（`BUG-010` 已修复），非 rank0 记录 info 后跳过，产物唯一、不会互相截断。
@@ -199,12 +207,14 @@ for item in report.outputs:
 | 无量化 / FP16 | 只导出 float32 图；无 INT8/FP16、无校准流程 | LIM-018 |
 | 无批处理/吞吐能力 | 单图导出/校验；批量吞吐基准与优化未实现 | LIM-017 |
 | dynamo 依赖与动态轴 | 需手动装 `onnxscript`（未进 extras）；不支持 `dynamic_axes` | LIM-020、C-EXP-06 |
-| sidecar 预处理可能与训练不一致 | CLI 的 `preprocess.mean/std` 取自未被训练消费的 `data.mean/std`；训练预设实际固定用 ImageNet 默认归一化 → 自定义 mean/std 时 sidecar 会误导部署端 | BUG-045、DR-BOX-08 |
-| verify 存在假通过/映射错位 | `verify(num_samples=0)` 零次比较报 `passed=True`；显式自定义 `output_names` 时 `output_path_map` 仍按默认展平名生成（键错位） | BUG-046 |
+| ~~sidecar 预处理与训练不一致~~ | ✅ P2 已修（`BUG-045` fixed）：`data.mean/std` 贯通训练/导出 sidecar/推理；未配置回退 ImageNet。旧 checkpoint 不记录归一化，隔离加载需显式提供 `data.mean/std`（`TD-046`） | BUG-045、TD-046、DR-BOX-08 |
+| ~~verify 假通过 / 映射错位~~ | ✅ P2 已修（`BUG-046` fixed）：`verify(num_samples<1)` 抛 `ValueError`；自定义 `output_names` 时 `output_path_map`/verify 用最终输出名（下游按旧键读取需迁移） | BUG-046 |
+| 错误类型与退出码 | P2 起导出/verify 运行期失败为 `ExportError`（`BUG-053` fixed）；CLI 仍未统一捕获，异常以 traceback + 退出码 1 结束（`TD-049`） | BUG-053、TD-049 |
 | sidecar 命名易误读 | 固定 `<output>.json`；`--output a.onnx` 得到 `a.onnx.json` | C-EXP-11 |
 | 只有单图像输入 CLI | 多输入/自定义 dummy/输出命名需 Python API | C-EXP-11 |
 | 多任务/SimCLR 导出未验证 | 路由模型只需整批图像即可 forward，但缺少端到端验收；多任务推理也缺失 | LIM-002 |
 | 失败可能留半成品 | 无原子写/清理承诺；`--verify` 失败时文件仍写出 | C-EXP-11 |
+| 工具覆盖缺口 | `benchmark` 零测试、`tools/` 不在覆盖率门禁（`BUG-073` open）；导出 CLI 的异常统一捕获未覆盖（`TD-049`） | BUG-073 |
 
 ## 7. 相关文档
 

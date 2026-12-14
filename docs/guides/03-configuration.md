@@ -3,7 +3,7 @@
 > 状态: 生效
 > 受众: user
 > 更新触发: `Config` 加载/合并/CLI 覆盖/schema 校验/别名/配置哈希/workdir/resume 行为或配置键变化时
-> 相关: [../contracts/01-config.md](../contracts/01-config.md)、[../domain/config-semantics.md](../domain/config-semantics.md)、`BUG-028`、`BUG-029`、`BUG-030`、`BUG-049`、`BUG-054`、[../todo/bugs.md](../todo/bugs.md)、[05-training.md](05-training.md)
+> 相关: [../contracts/01-config.md](../contracts/01-config.md)、[../domain/config-semantics.md](../domain/config-semantics.md)、`BUG-028`、`BUG-029`、`BUG-030`、`BUG-033`、`BUG-035`、`BUG-045`、`BUG-049`、`BUG-050`、`BUG-054`、`BUG-062`、`BUG-069`、[../todo/bugs.md](../todo/bugs.md)、[05-training.md](05-training.md)
 
 ## 1. 你能做什么
 
@@ -94,7 +94,7 @@ cfg.dump("my_effective.yaml")                      # 落盘生效配置（resolv
 - 形式：`a.b.c=value`，多个值用空格分隔（`nargs="*"`）；后面可以继续跟其它 `--option`（argparse 遇到 `-` 前缀即停止消费），但值本身不要以 `-` 开头。
 - 值解析顺序：`true/false` → `null/none` → `[...]`/`{...}` 尝试 YAML → `int` → `float` → 字符串；解析失败静默回退字符串。
 - 中间层缺失会自动创建 dict；**已存在的非 dict 节点会被覆盖成 dict**。
-- 不支持列表下标（`devices.0` 无效）；键名不做白名单校验（拼错后由 schema 告警兜底）。
+- 不支持列表下标（`devices.0` 无效）；键名不做白名单校验（拼错后由 schema 告警兜底；`task` / `training.ema` 子键仍可能漏过，见 4.4 与 `BUG-062`/`BUG-069`）。
 - 示例：`--cfg-options data.spec=/abs/dvx_dataset.yaml training.devices=[0,1]`。
 
 ### 4.4 schema 校验范围（重要边界）
@@ -102,28 +102,35 @@ cfg.dump("my_effective.yaml")                      # 落盘生效配置（resolv
 | 范围 | 是否校验 | 说明 |
 |---|---|---|
 | 顶层键（11 个） | 键名告警 | `experiment_name`/`task_type`/`model`/`data`/`training`/`checkpoint`/`loss`/`metrics`/`task`/`work_dir`/`resume` |
-| `training`（26 个） | 键名告警 + 部分类型/取值 | int/num 类型、`accumulate_grad_batches>=1`、`devices` 整数列表、`ema.decay` ∈ (0,1) 等 |
-| `checkpoint`（5 个） | 键名告警 + `mode` 取值 | `save_dir`/`monitor`/`mode`/`save_best_only`/`save_last` |
+| `training`（27 个） | 键名告警 + 部分类型/取值 | int/num 类型、`accumulate_grad_batches>=1`、`devices` 整数列表、`ema.decay` ∈ (0,1) 等；`pretrained_backbone` 为兼容旧位置（见下） |
+| `checkpoint`（8 个） | 键名告警 + 类型/取值 | `save_dir`/`monitor`/`mode`/`save_best_only`/`save_last`/`filename`/`save_every_n_epochs`/`max_epoch_checkpoints`（全部已接线，`BUG-050` fixed） |
 | `training.early_stopping`（6 个） | 键名告警 + `mode` 取值 | `enabled`/`monitor`/`mode`/`patience`/`min_delta`/`restore_best_weights` |
+| `training.ema` 子键 | **不校验键名** | 只校验 `decay` ∈ (0,1) 与 `enabled` 等已消费键；**未知子键静默忽略**（`BUG-062`，open） |
 | `model` 子键 | **校验** | 静态结构键（`MODEL_KEYS`）+ 目标模型构造签名；拼错抛 `ConfigError` 并给「是否想写…」建议（`BUG-049` fixed） |
-| `data` 子键 | **校验（封闭白名单）** | 只接受数据源/预处理相关键（`DATA_KEYS`）；未知键抛 `ConfigError` |
+| `data` 子键 | **校验（封闭白名单）** | 只接受数据源/预处理相关键（`DATA_KEYS`）；未知键抛 `ConfigError`；`data.return_meta` 已移出白名单并**明确报错**（`BUG-050` fixed） |
 | `loss` / `metrics` 子键 | **校验（动态白名单）** | 按目标组件构造签名校验；接受 `**kwargs` 的组件对未知键只告警 |
-| `optimizer` / `scheduler` 子键 | 不校验 | 透传组件构造参数 |
+| `task` 子键 | **不校验** | `task` 段原样透传给任务构造；拼错键可能被 `**kwargs` 吞掉（`BUG-069`，open） |
+| `optimizer` / `scheduler` 子键 | 不校验 | `optimizer` 透传组件构造参数；`scheduler` 的 `monitor`/`one_cycle` 总步数等语义在构建期校验（见 4.5） |
 | 顶层 / `training` / `checkpoint` / `early_stopping` 的未知键 | **只告警不阻断** | 入口逐条 `logger.warning`；真正的类型/取值错误才抛 `ValueError` |
 
-- `training.pretrained_backbone` 会被入口读取但不在 `training` 白名单，每次运行都会误报「未知键」（`BUG-050`，P2 未修）；请改用 `model.pretrained_backbone`。
-- 校验不能替代自检：`optimizer` / `scheduler` 子键仍透传不校验；`config.resolved.yaml` 仍是确认「我写的值到底生效没有」的唯一依据。
+- **`training.pretrained_backbone`（P2 起，`BUG-050` fixed）**：已登记进 `training` 白名单并兼容读取，但每次运行都会给出「旧位置，请迁移到 `model.pretrained_backbone`」的迁移提示；两处同时写时 **`model.pretrained_backbone` 优先**（旧位置移除时间未定，`TD-047`）。
+- **`data.return_meta`（P2 起，`BUG-050` fixed）**：不是训练配置键，写入 `data` 段会直接抛 `ConfigError`（不再是静默忽略）；编程式 `BaseDataset(..., return_meta=True)` / `CustomDataset(..., return_meta=True)` 仍可用。
+- **`data.max_boxes`（P2 起，`BUG-050` fixed）**：合成检测数据每样本随机生成 `1..max_boxes` 个框（`>=1` 的整数，缺省 `1`；官方检测合成配置为 3 → 历史合成检测对比基线变化）。
+- **`data.mean/std`**：训练/导出 sidecar/推理共用的归一化唯一来源（`resolve_normalization`；未配置回退 ImageNet；非法值构建期 `ConfigError`，`BUG-045` fixed）——见 [06-custom-components.md](06-custom-components.md) 与 [13-export-deployment.md](13-export-deployment.md)。
+- 校验不能替代自检：`optimizer` 子键与 `task` / `training.ema` 子键仍不校验；`config.resolved.yaml` 仍是确认「我写的值到底生效没有」的唯一依据。
 - `data` 段是**封闭白名单**：自定义数据库/外部工具不要在 `data` 段写扩展键（会直接 `ConfigError`），改走 `spec` 或自定义组件的 kwargs（`TD-042`）。
 - `loss` 的 list 形态要求每项是 dict 或注册名字符串，空 list / 嵌套 list 抛 `ConfigError`；`metrics` 的汇总语义由 `MetricCollection` 在构建期二次校验。
 
 ### 4.5 别名与「写了不生效」的键
 
 - `training.learning_rate` / `training.weight_decay` 是 `training.optimizer.lr` / `.weight_decay` 的便捷别名；同时出现时 **optimizer 内键生效**并给告警。
-- **EMA 的配置键是 `training.ema`**（`enabled`/`decay`/`decay_warmup_epochs`/`swap_for_validation`/`save_final`）；旧文档写的 `training.callbacks` 是无效键（会被告警忽略）。
+- **EMA 的配置键是 `training.ema`**（`enabled`/`decay`/`decay_warmup_epochs`/`swap_for_validation`/`save_final`）；旧文档写的 `training.callbacks` 是无效键（会被告警忽略）。`training.ema` 内拼错子键**不会报错**（只校验 `decay` 范围，未知子键静默忽略 → `BUG-062` open）；写完以 `config.resolved.yaml` 核对。
 - **梯度裁剪**：配置键是范数裁剪 `training.gradient_clip_val`（底层 `clip_grad_norm_`）；`training.gradient_clip_value` 不是配置键——`gradient_clip_value` 是 `Trainer` 的编程式参数，`Trainer(gradient_clip_value=…)` 可用，但 YAML 里写会被告警忽略（`BUG-054`）。
 - **`loss` 支持三种形态**：单条 dict（`{type: cross_entropy, ...}`）、注册名字符串、或 YAML **list 多损失组合**（每项按 `weight` 加权求和，`LossComposer` 实现）；不写 / `null` 表示用任务默认损失，空 list 抛 `ConfigError`。
 - **`metrics` 支持四种形态**：YAML **list**（逐项构建）、单条 dict（含 `type`/`_name_`）、`{指标名: 参数}` **映射**（参数保留）、注册名字符串；不写 / `null` 用任务默认预设，**空 list 表示显式不启用任何指标**（`BUG-030` fixed，详见 [14-metrics-and-logging.md](14-metrics-and-logging.md) §4.5）。
-- `optimizer` / `scheduler` 的子键原样透传给注册组件；`checkpoint.filename` / `save_every_n_epochs` 等是回调构造参数，配置驱动当前未接线（`BUG-050`，P2 未修）。
+- **`checkpoint.*` 全部接线（P2 起，`BUG-050` fixed）**：`checkpoint.filename`（模板，如 `"{epoch:03d}-{val_loss:.4f}.pt"`，`epoch` 为 1-based，可用日志数值键）、`save_every_n_epochs`（每 N epoch 另存 `epoch=<N>.pt`）、`max_epoch_checkpoints`（保留最近 N 个周期存档，超出删除最旧）现在真正生效；缺省时行为与旧版一致（仅 `best.pt` / `last.pt`）。
+- **调度器（P2 起，`BUG-035` fixed）**：`one_cycle` 改为 **optimizer step 级**（每个优化步 step；总步数 `total_steps` 显式配置，或 `epochs × steps_per_epoch` 推导，缺省由 Trainer 按 `num_epochs × ceil(len(train_loader)/accumulate_grad_batches)` 推导；`max_lr` 缺省取 optimizer 当前 lr）；`one_cycle` 不可与 `epochs`/`steps_per_epoch` 同 `total_steps` 混写。`reduce_on_plateau`/`plateau` **缺少 `monitor` 时构建期抛 `ConfigError`**（不再是运行期 TypeError）；monitor 键不存在时每 epoch 告警并跳过 step。非 plateau 调度器**忽略**继承来的 `monitor`（cosine 等曲线不再误收指标）。`linear_warmup` 拒绝 plateau 族与 `one_cycle` 主调度器（构建期 `ConfigError`）。
+- **`task` 段不校验键名（`BUG-069` open）**：`task` 任意键原样透传给任务构造；`LinearEvalTask` 等接受 `**kwargs` 的任务会吞掉拼写错误。`optimizer` 子键同样透传不校验；`scheduler` 子键由调度器构建器做语义校验（见上）。
 
 ```yaml
 loss:                                    # 多损失：按 weight 加权求和
@@ -146,10 +153,10 @@ metrics:                                 # 多指标：list 逐项构建
 
 | 段 | 放什么 | 典型键 |
 |---|---|---|
-| `training` | 训练运行时行为 | `num_epochs`、`batch_size`、`optimizer`、`scheduler`、`amp`、`accumulate_grad_batches`、`gradient_clip_val`、`device`、`strategy`、`devices`、`seed`、`num_workers`、`compile`、`channels_last`、`export_best_onnx`、`log_interval`、`early_stopping`、`ema`、`find_unused_parameters`、`pin_memory`/`persistent_workers`/`prefetch_factor`/`non_blocking` |
-| `checkpoint` | checkpoint 落盘与最优选择 | `save_dir`、`monitor`、`mode`、`save_best_only`、`save_last` |
-| `data` | 数据源与输入尺寸 | `dataset`（`dvx`/`custom`/`synthetic`/预设名）、`spec`、`root`、`image_size`、`num_samples`/`val_samples`、`classes`（推理类名） |
-| `model` / `loss` / `metrics` / `task` | 组件装配 | 由注册表 `type` 选择；`model`/`loss`/`metrics` 子键按组件构造签名校验（拼错抛 `ConfigError`），`task` 子键原样透传给任务构造（不校验）；`loss`/`metrics` 支持 list/dict/映射/字符串，见 4.5 |
+| `training` | 训练运行时行为 | `num_epochs`、`batch_size`、`optimizer`、`scheduler`、`amp`、`accumulate_grad_batches`、`gradient_clip_val`、`device`、`strategy`、`devices`、`seed`、`num_workers`、`compile`、`channels_last`、`export_best_onnx`、`log_interval`、`early_stopping`、`ema`、`find_unused_parameters`、`pin_memory`/`persistent_workers`/`prefetch_factor`/`non_blocking`、`pretrained_backbone`（兼容旧位置，优先用 `model.pretrained_backbone`） |
+| `checkpoint` | checkpoint 落盘与最优选择 | `save_dir`、`monitor`、`mode`、`save_best_only`、`save_last`、`filename`、`save_every_n_epochs`、`max_epoch_checkpoints` |
+| `data` | 数据源与输入尺寸 | `dataset`（`dvx`/`custom`/`synthetic`/预设名）、`spec`、`root`、`image_size`、`num_samples`/`val_samples`、`max_boxes`（合成检测 `1..max_boxes`，默认 1）、`classes`（推理类名）、`mean`/`std`（训练/导出/推理同源归一化；未配置回退 ImageNet）；`return_meta` **不是**配置键（会报 `ConfigError`） |
+| `model` / `loss` / `metrics` / `task` | 组件装配 | 由注册表 `type` 选择；`model`/`loss`/`metrics` 子键按组件构造签名校验（拼错抛 `ConfigError`），`task` 子键原样透传给任务构造（不校验，`BUG-069`）；`loss`/`metrics` 支持 list/dict/映射/字符串，见 4.5 |
 | 顶层 | 实验元信息与运行指令 | `experiment_name`、`work_dir`、`resume` |
 
 ### 4.8 工作目录：优先级与命名
@@ -176,9 +183,11 @@ run_id：单进程 <YYYYmmdd-HHMMSS>-<配置哈希前 8 位>；torchrun 下只�
 
 - **坑：`resume` 参与配置哈希。** 把 `resume: true/auto` 写进 YAML 会改变配置哈希，续训时被 `config_hash` 一致性校验拒绝；用命令行 `--resume` 不进入配置、不影响哈希。
 - 续训还会校验 `task_type` / `model_type` / `config_hash`；`schema_version` 高于当前支持版本被拒。
-- **checkpoint schema v2（v2.0.2 起）**：新增 `history` / `history_epochs` 持久化，续训后 `history.csv` 是「续训前 + 续训后」**合并**写入而不是覆盖，`best_metrics.csv` 的 `best_epoch` 是**绝对 epoch**（`BUG-028` fixed）；v1 旧 checkpoint 仍可读（历史视为空，续训从当前 epoch 起追加）。外部工具/旧加载器读取完整 checkpoint 时请按 `schema_version` 升级。
+- **checkpoint schema v2（v2.0.2 起）**：新增 `history` / `history_epochs` 持久化，续训后 `history.csv` 是「续训前 + 续训后」**合并**写入而不是覆盖，`best_metrics.csv` 的 `best_epoch` 是**绝对 epoch**（`BUG-028` fixed）；v1 旧 checkpoint 仍可读（历史视为空，续训从当前 epoch 起追加）。P2 起 `rng_state` 增嵌套 `per_rank`（schema 仍 v2，旧扁平格式兼容读取）；外部工具/旧加载器读取完整 checkpoint 时请按 `schema_version` 升级。
 - **早停从磁盘恢复 best 已修复**（`BUG-029`）：恢复一律作用在未包装模型（自动剥 `module.`/`_orig_mod.` 前缀），DDP 下 rank0 恢复后广播给其它 rank；键匹配覆盖率过低会明确报错而不是静默零加载。
-- 仍存在的 resume 边界：RNG 恢复不完整（`BUG-033`，P2）——续训后数据顺序/增广不保证逐位复现。
+- **RNG 可复现语义（P2 起，`BUG-033` fixed）**：`training.seed` 非空时，每个 epoch 的 train/val 数据顺序与 worker 增广由 `(seed, 绝对 epoch, rank, tag)` 派生（sha256，不再依赖主进程全局 RNG 消耗历史）；checkpoint 按 rank 保存/恢复 RNG（`rng_state.per_rank`，旧扁平格式仍兼容读取）；DDP 的 sampler seed 改用 `training.seed`；`persistent_workers` 在 seed 非空时被**禁用并告警**（每 epoch 重建 worker 以保证 resume 一致）。`seed: null` 仍不承诺逐位复现；worker RNG 不落盘（由当 epoch 派生种子恢复）；旧 seeded 轨迹不再逐位复现（`TD-043`）。
+- **`one_cycle` resume**：须保持相同 `num_epochs`，或显式写 `total_steps`；改变 `num_epochs` 会使总步数与已 step 进度错位（`TD-044`）。
+- 仍存在的 resume 边界：**EMA 跨模式 resume**（DDP/compile 包装 ↔ 单进程切换后影子键前缀不匹配可能停更）与 **DDP 下 `validate(raw_model)` 不换入 EMA**（`BUG-057` open）；跨模式续训前先看 [../todo/bugs.md](../todo/bugs.md)。
 
 ### 4.10 `config.resolved.yaml`
 
@@ -199,8 +208,12 @@ run_id：单进程 <YYYYmmdd-HHMMSS>-<配置哈希前 8 位>；torchrun 下只�
 - **拼错子键会报 `ConfigError`**：`model` / `data` / `loss` / `metrics` 子键都会被校验（`data` 为封闭白名单），错误信息带点号路径与拼写建议；`optimizer` / `scheduler` 子键仍透传不校验。
 - **`training.callbacks` 不是配置键**：EMA 用 `training.ema`；`gradient_clip_value` 是编程式 `Trainer` 参数、不是配置键，YAML 请写 `training.gradient_clip_val`（`BUG-054`）。
 - **配置 `metrics:` / `loss:` 现在可用**：list / 单 dict / `{指标名: 参数}` 映射 / 字符串都支持；旧文档「YAML 写 metrics 会崩」已过时，见 4.5 与 [14-metrics-and-logging.md](14-metrics-and-logging.md) §4.5。
-- **续训被拒**：先看是否有 `resume` 键入配置或哈希不一致；resume 的 history/早停行为见 4.9。
-- 未知键误告警（`training.pretrained_backbone`）见 `BUG-050`；全部缺陷分类见 [../todo/bugs.md](../todo/bugs.md)。
+- **续训被拒**：先看是否有 `resume` 键入配置或哈希不一致；resume 的 history/早停/RNG 行为见 4.9。
+- **`training.pretrained_backbone` 提示迁移**（P2 起，`BUG-050` fixed）：仍兼容读取，但每次校验都会给出「旧位置」提示；新配置写 `model.pretrained_backbone`（两处同时写时以 `model` 为准）。
+- **`data.return_meta` 直接报错**（P2 起）：训练配置里写会抛 `ConfigError`（旧版静默忽略）；如需 `meta` 字段请在编程式 Dataset API 用 `return_meta=True`。
+- **拼错键的边界**：`model`/`data`/`loss`/`metrics` 会报 `ConfigError`；`training.ema` 与 `task` 段未知键仍**静默忽略/透传**（`BUG-062`/`BUG-069` open），以 `config.resolved.yaml` 为准。
+- **`checkpoint.filename` 等不再失效**（P2 起，`BUG-050` fixed）：`checkpoint.filename`/`save_every_n_epochs`/`max_epoch_checkpoints` 已接线；若产物名不符预期，先看 `config.resolved.yaml` 的 `checkpoint` 段与 [05-training.md](05-training.md) §5。
+- 新登记待修（open，暂缓）与全部缺陷见 [../todo/bugs.md](../todo/bugs.md)；状态数字见 [../todo/status.md](../todo/status.md)。
 
 ## 7. 相关文档
 

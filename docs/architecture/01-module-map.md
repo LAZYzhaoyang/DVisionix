@@ -3,7 +3,7 @@
 > 状态: 生效
 > 受众: maintainer / agent
 > 更新触发: 新增/删除/移动子包或模块、分层清单 `layers.yaml` 或其例外变化、注册表增删或键风格变化、组件类目变化时**必须**同步
-> 相关: `docs/architecture/layers.yaml`、`ADR-0003`、`DR-MODEL-01`、`DR-MODEL-02`、`DR-MODEL-08`、`DR-MODEL-09`、`docs/contracts/02-registry.md`、`docs/contracts/04-models.md`
+> 相关: `docs/architecture/layers.yaml`、`ADR-0003`、`ADR-0015`、`DR-MODEL-01`、`DR-MODEL-02`、`DR-MODEL-08`、`DR-MODEL-09`、`docs/contracts/02-registry.md`、`docs/contracts/04-models.md`、`BUG-053`、`BUG-065`、`BUG-071`、`BUG-073`、`BUG-074`、`BUG-075`
 
 ## 1. 范围与读者
 
@@ -45,6 +45,7 @@ flowchart TB
 - 实线是「典型调用方向」：组合器装配组件，组件使用算子，算子只依赖 torch 与注册表。虚线表示 R1 允许上层直接使用任意下层（层号单调不减）；指向 level 3/4 的依赖**始终放行**，因为它们是公共底座。
 - 图上只画 `dvisionix.models` 子树与三个基础设施模块——**这正是清单的全部覆盖范围**。`data/`、`training/`、`config/`、`metrics/`、`export/`、`inference/`、`models/__init__.py` 不在清单中，检查器完全跳过（结构性缺口见 `TD-024`，详见 [tech-debt.md](../todo/tech-debt.md)）。
 - 按文件计，库内**约四成**源码不在分层判定范围内（`models/toy`、`models/__init__.py` 与上述目录）；精确扫描与计数见 `docs/todo/status.md` 的分层检查记录。这表示「R1-R3 通过」不等于全库依赖方向正确。
+- **已登记例外（5 条例外，含 R2）**：`layers.yaml` 的 `exceptions` 段登记 4 条 R3（骨干共享基类、NMS-free 头继承 YOLO 头、losses 子包/顶层共享 base 等）与 **1 条 R2**：`registry → errors`（`BUG-053` 收口 `8c2bad9`）。`registry` 与 `errors` 同属 infrastructure 层（level 4），`errors` 是所有层的共同底座；登记例外后 `registry.py` 恢复直接 `from .errors import RegistryError`，不再用 `from dvisionix import errors as _errors` 绕过。例外命中数/违规数/扫描文件数统一见 [status.md](../todo/status.md)（本页不复制现状数字）。
 
 R1-R3 的判定语义（详见 [`tools/check_layering.py`](../../tools/check_layering.py) 与 `ADR-0003`）：
 
@@ -58,16 +59,16 @@ R1-R3 的判定语义（详见 [`tools/check_layering.py`](../../tools/check_lay
 
 | 子包 | 职责 | 关键文件 / 入口 |
 |---|---|---|
-| `config/` | YAML 加载与 `_base_` 继承、深合并与 `_delete_`、点号访问、CLI 覆盖、schema 校验（顶层/`training`/`checkpoint` 告警，`model`/`data`/`loss`/`metrics` 子键白名单校验，`BUG-049` fixed）、`config.resolved.yaml` | `config/config.py`、`config/schema.py`、`config/defaults/*.yaml` |
-| `registry.py` + `errors.py` | 13 个全局注册表与 `Registry.build`；领域异常族（`ConfigError`/`DatasetSpecError`/`SplitError`/`TaskDataMismatchError`/`CheckpointError`…） | `registry.py`、`errors.py` |
-| `data/` | `Sample` 契约、`BaseDataset`、DVX 规格与切分（含 group/session 感知切分与近重复审计）、labelme/folder 解析（伪标签阈值、void 像素）、栅格化、原子/几何同步/第三方变换、数据集预设（原生 id → 连续 label 映射）、collate | `data/sample.py`、`data/base.py`、`data/spec/`、`data/parsers/`、`data/transforms/`、`data/presets.py`、`data/collate.py`、`data/dvx_dataset.py` |
-| `models/` | 模型基类与任务能力声明；算子层、骨干、颈部、头、损失、检测器、组合器、后处理原语、教学模型 | `models/base.py`、`models/layers/`、`models/backbones/`、`models/necks/`、`models/heads/`、`models/losses/`、`models/detectors/`、`models/classifiers/`、`models/segmenters/`、`models/postprocess.py`、`models/toy/` |
-| `training/` | 统一 Trainer、Task 体系、回调、优化器/调度器注册表、checkpoint 契约、三级契约校验、workdir、装配层、检测评估 | `training/trainer.py`、`training/tasks/`、`training/callbacks/`、`training/optim/`、`training/checkpoint.py`、`training/contract.py`、`training/workdir.py`、`training/builder.py`、`training/evaluation.py` |
-| `metrics/` | 原子指标、`MetricCollection`、预设组合、检测/分割/全景评估实现 | `metrics/base.py`、`metrics/collection.py`、`metrics/{classification,segmentation,detection,panoptic}.py`、`metrics/presets.py` |
-| `inference/` | 预处理规格与流水线、统一 `Results`、三任务 Predictor、结果序列化/可视化 | `inference/preprocess.py`、`inference/results.py`、`inference/predictors.py` |
-| `export/` | `BaseExporter`/`EXPORTERS`、`ExportResult`、`VerifyReport`、ONNX 导出/校验、TensorRT 占位 | `export/base.py`、`export/onnx_exporter.py`、`export/tensorrt.py` |
+| `config/` | YAML 加载与 `_base_` 继承、深合并与 `_delete_`、点号访问、CLI 覆盖、schema 校验（顶层/`training`/`checkpoint` 告警，`model`/`data`/`loss`/`metrics` 子键白名单校验，`BUG-049` fixed；`checkpoint.*` 全量接线与 `data.return_meta` 拒绝、`training.pretrained_backbone` 旧位置兼容，`BUG-050` fixed；`task`/`training.ema` 未知子键仍不校验，`BUG-062`/`BUG-069` open）、`config.resolved.yaml` | `config/config.py`、`config/schema.py`、`config/defaults/*.yaml` |
+| `registry.py` + `errors.py` | 13 个全局注册表与 `Registry.build`（未命中/重复注册/非法构建统一抛 `RegistryError`，含可用名与拼写建议，`BUG-053` fixed）；领域异常族（`ConfigError`/`DatasetSpecError`/`SplitError`/`TaskDataMismatchError`/`CheckpointError`/`RegistryError`/`ExportError`…，均可 `except DVisionixError`） | `registry.py`、`errors.py` |
+| `data/` | `Sample` 契约、`BaseDataset`、DVX 规格与切分（group/session 感知切分 + `SplitResult.fingerprint`/`sample_count` 陈旧校验，`BUG-051` fixed；det 分层按主类+框数）、labelme/folder 解析（伪标签阈值、`image_size_check` 尺寸校验默认 `error`，`BUG-052` fixed；void 像素）、栅格化、原子/几何同步/第三方变换、归一化单一来源 `resolve_normalization`（`BUG-045` fixed）、数据集预设（原生 id → 连续 label 映射）、collate | `data/sample.py`、`data/base.py`、`data/spec/`、`data/parsers/`、`data/transforms/`、`data/presets.py`、`data/collate.py`、`data/dvx_dataset.py` |
+| `models/` | 模型基类与任务能力声明；算子层、骨干、颈部、头、损失、检测器、组合器、后处理原语、教学模型；MaskFormer/Mask2Former `semantic_logits` 概率口径与共享 `maskformer_semantic_probs`（`BUG-027` fixed） | `models/base.py`、`models/layers/`、`models/backbones/`、`models/necks/`、`models/heads/`、`models/losses/`、`models/detectors/`、`models/classifiers/`、`models/segmenters/`、`models/postprocess.py`、`models/toy/` |
+| `training/` | 统一 Trainer（per-rank RNG 派生、DDP `drop_last`、`one_cycle` step 级、compile 运行期回退、优化步 EMA 标记、空 loader 边界）、Task 体系、回调（含 `ema_last` 仅 rank0 原子写，`BUG-055` fixed）、优化器/调度器注册表（plateau monitor 构建期校验）、checkpoint 契约、三级契约校验、workdir、装配层（`checkpoint.*` 接线）、检测评估 | `training/trainer.py`、`training/tasks/`、`training/callbacks/`、`training/optim/`、`training/checkpoint.py`、`training/contract.py`、`training/workdir.py`、`training/builder.py`、`training/evaluation.py` |
+| `metrics/` | 原子指标、`MetricCollection`、预设组合、检测/分割/全景评估实现；**多标签指标 `metrics/multilabel.py`**（5 个多标签指标类 + `MultiLabelMetrics` 预设，`BUG-041` fixed）；Panoptic 严格 `>0.5`/COCO SQ（`BUG-038` fixed）、MaskAP 缓存优化（`BUG-039` fixed）、torchmetrics 哨兵清洗（`BUG-040` fixed） | `metrics/base.py`、`metrics/collection.py`、`metrics/{classification,multilabel,segmentation,detection,panoptic}.py`、`metrics/presets.py` |
+| `inference/` | 预处理规格与流水线（`resolve_normalization`/`resolve_preprocess_spec_from_config` 与训练/导出同源，`BUG-045` fixed）、统一 `Results`（`schema_version=1` 与 `load` 校验，`BUG-047` fixed）、三任务 Predictor、结果序列化/可视化 | `inference/preprocess.py`、`inference/results.py`、`inference/predictors.py` |
+| `export/` | `BaseExporter`/`EXPORTERS`、`ExportResult`、`VerifyReport`、ONNX 导出/校验（`verify` 参数校验、`output_path_map` 最终名、`verify` 失败抛 `ExportError`，`BUG-046`/`BUG-053` fixed）、TensorRT 占位 | `export/base.py`、`export/onnx_exporter.py`、`export/tensorrt.py` |
 | `utils/` | 设备选择、`move_to_device`、`set_seed`、console/file 日志、JSONL、TensorBoard | `utils/device.py`、`utils/logging/` |
-| `tools/`（库外） | 8 个业务 CLI：train/infer/export/init_dataset/check_dataset/benchmark/hparam_search/check_layering；另有 `check_docs.py`（P6 文档检查工具） | `tools/*.py` |
+| `tools/`（库外） | 8 个业务 CLI：train/infer/export/init_dataset/check_dataset/benchmark/hparam_search/check_layering；另有 `check_docs.py`（文档体系与文档-实现口径检查）与 `gen_docs_inventory.py`（`_inventory.md` 生成/漂移检查） | `tools/*.py` |
 
 ### 2.3 注册表全景
 
@@ -83,7 +84,7 @@ R1-R3 的判定语义（详见 [`tools/check_layering.py`](../../tools/check_lay
 | `LOSSES` | `registry.py` | `models/losses/` | `models.losses.build_loss(es)` | 双键 |
 | `DATASETS` | `registry.py` | `data/base.py`、`data/presets.py`、`data/datasets/` | `data.build_dataset` | 双键（含多别名） |
 | `TRANSFORMS` | `registry.py` | `data/transforms/` | `build_transform`/`build_pipeline` | 双键 |
-| `METRICS` | `registry.py` | `metrics/` | `metrics.build_metric`、预设 | 双键 |
+| `METRICS` | `registry.py` | `metrics/`（含 `metrics/multilabel.py`、预设） | `metrics.build_metric`、预设 | 双键 |
 | `TASKS` | `registry.py` | `training/tasks/`（循环注册） | `training.build_task` | **单键**（类名） |
 | `EXPORTERS` | `export/base.py` | `export/onnx_exporter.py`、`export/tensorrt.py` | `export.build_exporter` | **单键**（`name=`） |
 | `OPTIMIZERS` | `training/optim/optimizers.py` | 直接注册 torch 优化器类 | `build_optimizer` | **单键**（`name=`） |
@@ -101,7 +102,7 @@ flowchart LR
 图后解释（另见 `ADR-0002`）：
 
 - 组件选择**首选 `type`**；`_name_` 是显式别名；`name` 只在「值恰好是本表注册键」时作为选择器并发出 `DeprecationWarning`，否则原样传给构造函数（`timm_backbone` 的 `name=resnet18` 依赖这一点）。
-- 重复注册默认抛 `KeyError`（`force=True` 才覆盖）；注册键只有「类名」与「snake_case」两类，`_name_` 仅是构建侧兼容。
+- **注册/构建失败统一抛 `RegistryError`（P2 起，`BUG-053` fixed）**：未命中（含可用名与拼写建议）、重复注册（`force=True` 才覆盖）、非法构建参数都抛 `RegistryError`（`DVisionixError` 子类）；构造器自身参数错误不包装。注册键只有「类名」与「snake_case」两类，`_name_` 仅是构建侧兼容。
 - 组合器只经注册表构建下层（R5），不直接 import 具体组件类——这是「注册即可用」的实现基础。
 - 根包 `dvisionix` 只懒导出部分 builder 与注册表对象；`LAYERS`/`EXPORTERS`/`OPTIMIZERS`/`SCHEDULERS` 不在根导出，需从子模块取。若干公开数据集预设类注册进 `DATASETS` 但未在 `dvisionix.data` 顶层导出，只能从 `dvisionix.data.presets` 取（导出面缺口，见本页「已知缺口」）。
 
@@ -120,7 +121,7 @@ flowchart LR
 | 检测器 | FCOS、RetinaNet、YOLOv5/7/8/9/10/11、DETR 家族、CenterNet、DINO-lite；各带 `decode` | `models/detectors/` |
 | 组合器 | `LinearClassifier`、`MultiTaskClassifier`、`SegmentationModel`、`SwinUNet` | `models/classifiers/`、`models/segmenters/` |
 | 损失 | 分类/分割/检测损失 + assigner/matcher/box_loss、蒸馏损失、`LossComposer` | `models/losses/` |
-| 指标 | Accuracy/TopK/Precision/Recall/F1、mIoU/PixelAcc/Dice、mAP、MaskAP、PanopticQuality、`MetricCollection` 与预设 | `metrics/` |
+| 指标 | Accuracy/TopK/Precision/Recall/F1、多标签 `MultiLabel*`（Accuracy/Precision/Recall/F1/AP）、mIoU/PixelAcc/Dice、mAP、MaskAP、PanopticQuality、`MetricCollection` 与预设（含 `MultiLabelMetrics`） | `metrics/`（多标签在 `metrics/multilabel.py`） |
 | 任务 | Classification/Detection/Segmentation/MultiLabel/MultiTaskClassification/SimCLR/LinearEval/MaskFormer | `training/tasks/` |
 | 回调 | ProgressBar（Trainer 默认注入）、ModelCheckpoint、EarlyStopping、EMA、DistillCallback | `training/callbacks/` |
 | 数据集 | `BaseDataset`、`CustomDataset`、`DVXDataset`、CIFAR/ImageNet/COCO/VOC/Cityscapes/ADE20K/ImageFolder | `data/` |
@@ -148,6 +149,7 @@ flowchart LR
 图后解释：
 
 - 可机器判定的只有 `MODELS` 内部与 `registry/errors/utils`（实线中进入 `MODELS` 之后的部分）；`tools`、`training`、`data`、`metrics`、`export`、`inference` 之间的依赖**没有**分层门禁，靠各自测试与约定约束。
+- **同层例外已登记**：`registry → errors` 是 infrastructure 层内的 R2 依赖，P2 收口（`BUG-053` fixed、`8c2bad9`）已在 `layers.yaml` 登记为 R2 例外（`dvisionix/registry.py` → `dvisionix/errors.py`），`registry.py` 恢复直接导入 `RegistryError`；其余 4 条例外均为 R3（骨干共享基类、NMS-free 头继承 YOLO 头、losses 子包/顶层共享）。例外数与命中统计见 `docs/todo/status.md`。
 - `inference/` 允许 import `training.tasks` 是**有意设计**：推理必须复用训练期预设变换才能保证预处理一致，`inference/preprocess.py` 用模块名字符串延迟导入以避免循环依赖。它不在清单内，故不是漏登记例外；若将来纳入 `layers.yaml`，必须同时登记该例外。
 - `data/` 与 `training/` 可 import `models` 的任何部分（包含内部模块），是当前最大的耦合面；新增跨层 import 前先确认是否应下沉到 `layers/` 或经 Registry 注入。
 
@@ -155,14 +157,14 @@ flowchart LR
 
 | 约束 | 规则 ID | 说明 |
 |---|---|---|
-| 分层例外先登记再改代码 | `DR-MODEL-01`、`ADR-0003` | 新增例外必须与引入它的代码同一变更；`reason` 必须能说明为什么下沉/注入不可行；R2 例外尤其谨慎；未命中的过期例外需人工清理 |
+| 分层例外先登记再改代码 | `DR-MODEL-01`、`ADR-0003` | 新增例外必须与引入它的代码同一变更；`reason` 必须能说明为什么下沉/注入不可行；R2 例外尤其谨慎（当前仅 `registry → errors` 1 条，`BUG-053` 收口登记）；未命中的过期例外需人工清理 |
 | 新组件成套交付 | `DR-MODEL-02` | 注册 + 可运行配置 + 测试 + 契约更新 + `docs/todo` 状态 |
 | 组件文件组织 | `DR-MODEL-08`、`R7` | 每头/每类一文件；组合器是子包；新增组合模型在对应子包新建文件并导出 |
 | toy 隔离 | `DR-MODEL-09` | 教学模型只放 `models/toy/`，不得与生产组件混放；当前**无机器门禁**，靠评审 |
 | decode 统一契约 | `DR-MODEL-03` | 前两个位置参数必须是 `(preds, image_hw)`，并接受 `score_threshold`/`iou_threshold`/`max_detections`；由 `tests/test_model_contracts.py` 门禁 |
 | 能力声明优先序 | `DR-MODEL-11` | `supported_tasks` 优先于 `task_type`；类属性不得被实例属性覆盖 |
 | `input_style`/`needs_batch` 契约 | `DR-MODEL-04`、`DR-MODEL-05` | 多尺度头自声明 `input_style="multi_scale"`（官方多尺度检测头自 v2.1 起全部声明，`BUG-023` fixed）；`strides` 与特征层数在构建期交叉校验；需要 `batch` 的模型声明 `needs_batch=True` |
-| 注册命名与重复 | `DR-MODEL-10` | `type` 首选；重复注册默认 `KeyError`；不要新增第三种主键 |
+| 注册命名与重复 | `DR-MODEL-10` | `type` 首选；未命中/重复注册/非法构建统一 `RegistryError`（`BUG-053` fixed）；不要新增第三种主键 |
 | 惰性导入副作用 | `DR-MODEL-12` | 使用注册表前显式导入对应子模块，否则拿到空表 |
 
 ## 4. 扩展点与修改指南
@@ -198,7 +200,7 @@ flowchart LR
 |---|---|---|
 | PANet 同 stride 组合 | ✅ 已修复（P1，`BUG-022` fixed@660de55）：自底向上路径按相邻层实际 shape 自适应（1:1 直连 / 2:1 stride-2 卷积 / 其它比例插值） | 同 stride 组合可用；对应 `downsample_convs` 成为未使用参数，DDP 默认 `find_unused_parameters=false` 会中断（`TD-041`） |
 | 多尺度检测头 | ✅ 已修复（P1，`BUG-023` fixed@acdf076）：全部多尺度检测头显式声明 `input_style="multi_scale"`；`strides` 与特征层数不匹配构建期抛 `ConfigError`（`validate_head_strides`） | 自定义头仍需自声明；重训历史结果不可比 |
-| Mask2Former | ✅ 已修复（P1，`BUG-024` fixed@fd73b81）：全部 PixelDecoder 层进入 memory 与 mask 融合，无死参数、DDP 可默认 `find_unused_parameters=false`；全背景 mask 的 `-inf` 注意力行回退为 0（`BUG-026` fixed@560a566），不再 NaN | 输出分辨率契约不变；CPU 训练开销增加（`TD-037`，已获用户接受）；两侧 `semantic_logits` 语义仍不一致（`BUG-027` open） |
+| Mask2Former / MaskFormer | ✅ 已修复（P1/P2）：全部 PixelDecoder 层进入 memory 与 mask 融合，无死参数、DDP 可默认 `find_unused_parameters=false`（`BUG-024` fixed@fd73b81）；全背景 mask 的 `-inf` 注意力行回退为 0（`BUG-026` fixed@560a566）；`semantic_logits` 统一为概率图（`BUG-027` fixed@4b9822a：值域 `[0,1]`、像素类和为 1，`pred_masks` 仍 logits） | 输出分辨率契约不变；CPU 训练开销增加（`TD-037`，已获用户接受）；键名仍叫 `semantic_logits`（`TD-053`）；历史 MaskFormer 语义训练/结果不可比 |
 | Swin / SwinV2 | ✅ 已修复（P1，`BUG-018` fixed@2c341f6）：shift region mask + WindowAttention 相对位置偏置对齐官方语义；SwinV2 复用同一 mask 语义 | 仍为 compact 堆叠、权重不与官方互导；`swin_backbone` 旧本项目 checkpoint 因新增 RPB 参数 key 不兼容（SwinV2 不新增参数但数值语义变化）；SwinV2 仍缺 LayerScale/logit scale（`TD-017`） |
 | ViT 非方形输入 | ✅ 已修复（P1，`BUG-021` fixed@5e58df5）：patch 网格由实际 `(H//p, W//p)` 推导；不可整除抛 `ConfigError` | 仍为单尺度、FFN 用默认 ReLU（`TD-013`） |
 | GRN（ConvNeXtV2） | ✅ 已修复（P1，`BUG-017` fixed@6b8d8cf）：官方公式含 identity 与加性 `beta`，零初始化恒等 | 历史 ConvNeXtV2 曲线/权重不可比 |
@@ -210,7 +212,9 @@ flowchart LR
 - 分层机器检查只覆盖 `models` 子树与基础设施；`data/`、`training/`、`config/`、`metrics/`、`export/`、`inference/` 无 R1-R3 约束（约四成文件），跨层耦合可能漂移（`TD-024`）。
 - `models/toy` 隔离、`R4`-`R7` 的语义约束没有任何机器门禁，只靠评审与专项测试。
 - 导出面缺口：部分公开数据集预设未在 `dvisionix.data` 顶层导出；`dvisionix.models.__all__` 曾有重复导出项；根包不导出 `LAYERS`/`EXPORTERS`/`OPTIMIZERS`/`SCHEDULERS`。
-- `decode` 的**数值**契约只覆盖部分检测器（`TD-026`），签名门禁不等于标签/坐标对应关系正确。
+- `decode` 的**数值**契约只覆盖部分检测器（`TD-026`），签名门禁不等于标签/坐标对应关系正确；`DetectionPredictor` 未剥包装（`BUG-065` open）。
+- **P2 新增缺口（open，暂缓）**：`metrics/multilabel.py` 已纳入注册/导出，但 `check_docs` 尚未实现 inventory→契约覆盖检查（`BUG-075`）；`tools/benchmark.py` 无测试、`tools/` 不在覆盖率门禁（`BUG-073`）；`.gitignore` 未覆盖 `<repo>/project/data`（`BUG-074`）；ADE20K 预设目录布局与官方不符（`BUG-071`）；`hparam_search` 默认把 `runs/` 写进仓库（`BUG-072`）；`task`/`training.ema`/`scheduler` 子键仍不校验（`BUG-062`/`BUG-069`/`TD-050`）。
+- **异常族已接入**（P2，`BUG-053` fixed）：registry 抛 `RegistryError`、导出/verify 抛 `ExportError`（兼 `RuntimeError`）、sidecar 读写抛 `ExportError`；`ModelOutputMismatchError`/`DVisionixError` 仍为定义未直接 raise 的基类/专用异常（保留）；CLI 统一捕获仍不完整（`TD-049`）。
 - 旧根级架构文档（P4 归档）与本目录内容重叠，当前以本目录为准；`docs/README.md` 的状态列由文档维护者统一更新。
 
 ## 6. 相关文档
@@ -218,6 +222,6 @@ flowchart LR
 - [`layers.yaml`](layers.yaml)：R1-R3 机器清单与例外（**不得手改以绕过规则**）
 - `ADR-0002`（配置驱动 + 注册表 + 惰性导入）、`ADR-0003`（分层规则与 AST 检查器）
 - `docs/contracts/02-registry.md`、`docs/contracts/04-models.md`、`docs/domain/model-dev-rules.md`
-- `docs/contracts/_inventory.md`（自动生成：注册键/公开导出/CLI/异常/配置键全量清单）
+- `docs/contracts/_inventory.md`（自动生成：注册键/公开导出/CLI/异常/配置键全量清单；含多标签指标与 `infer.py` 新阈值参数）
 - [02-data-flow.md](02-data-flow.md)、[03-training-runtime.md](03-training-runtime.md)、[04-quality-gates.md](04-quality-gates.md)
-- `docs/todo/bugs.md`、`docs/todo/tech-debt.md`、`docs/todo/status.md`
+- `docs/todo/bugs.md`、`docs/todo/tech-debt.md`、`docs/todo/status.md`、`docs/todo/real-data-audit.md`

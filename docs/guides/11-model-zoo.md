@@ -3,7 +3,7 @@
 > 状态: 生效
 > 受众: user
 > 更新触发: 任一注册表新增/删除/改名组件、组件能力或已知缺陷变化、`input_style`/`needs_batch`/`out_channels` 契约变化时（改 `dvisionix/models/**`、`dvisionix/data/{datasets,transforms}`、`dvisionix/metrics/`、`dvisionix/training/**` 必须同步本页；全量清单由 `contracts/_inventory.md` 重新生成）
-> 相关: [contracts/04-models.md](../contracts/04-models.md)、[contracts/02-registry.md](../contracts/02-registry.md)、[architecture/01-module-map.md](../architecture/01-module-map.md)、[domain/model-dev-rules.md](../domain/model-dev-rules.md)、BUG-005、BUG-006、BUG-011、BUG-015、BUG-016、BUG-017、BUG-018、BUG-020、BUG-021、BUG-022、BUG-023、BUG-024、BUG-026、BUG-027、BUG-044、BUG-048、TD-037、TD-041、LIM-001、LIM-003、LIM-012、`contracts/_inventory.md`（自动生成：`tools/gen_docs_inventory.py`）、[todo/status.md](../todo/status.md)
+> 相关: [contracts/04-models.md](../contracts/04-models.md)、[contracts/02-registry.md](../contracts/02-registry.md)、[architecture/01-module-map.md](../architecture/01-module-map.md)、[domain/model-dev-rules.md](../domain/model-dev-rules.md)、BUG-005、BUG-006、BUG-011、BUG-015、BUG-016、BUG-017、BUG-018、BUG-020、BUG-021、BUG-022、BUG-023、BUG-024、BUG-026、BUG-027、BUG-038、BUG-039、BUG-040、BUG-041、BUG-044、BUG-048、BUG-050、BUG-058、BUG-060、BUG-066、BUG-067、BUG-071、TD-037、TD-041、TD-053、LIM-001、LIM-003、LIM-012、`contracts/_inventory.md`（自动生成：`tools/gen_docs_inventory.py`）、[todo/status.md](../todo/status.md)
 
 本页是「有哪些组件、怎么选、哪些只是 lite/未验证」的选型地图。**全量注册键与公开导出清单**以自动生成的 `contracts/_inventory.md` 为准（数量等现状数字见 [todo/status.md](../todo/status.md)），本页只给类别与代表项，不复制计数。
 
@@ -115,7 +115,7 @@ loss: {type: "yolo_detection"}      # LOSSES
 | `bisenet_head` | BiSeNet-lite（细节 + 全局上下文双分支） |
 | `segformer_head` / `segformer_v2_head` / `segformer_v3_head` | SegFormer 系 MLP 解码（v2/v3 为变体 lite 实现） |
 | `unet_decoder` / `swin_unet_decoder` | U-Net / Swin-UNet 风格解码器（多尺度上采样 + 跳连） |
-| `maskformer_head` / `mask2former_head` | full 模式（实例/全景分割 + 语义 logits），输出 dict；Mask2Former 已用全部 PixelDecoder 层、全背景 mask 有回退（`BUG-024`/`BUG-026` fixed；多尺度带来 CPU 开销，`TD-037` 已接受）；两者 `semantic_logits` 语义仍不一致（`BUG-027` open） |
+| `maskformer_head` / `mask2former_head` | full 模式（实例/全景分割 + 语义概率图），输出 dict；Mask2Former 已用全部 PixelDecoder 层、全背景 mask 有回退（`BUG-024`/`BUG-026` fixed；多尺度带来 CPU 开销，`TD-037` 已接受）；`semantic_logits` 现已统一为**概率图**（值域 `[0,1]`、逐像素类别和为 1；键名仍叫 logits，`BUG-027` fixed、`TD-053`）——MaskFormer 两种模式语义输出改变、Mask2Former 由未归一化→归一化、full `return_probs` 数值改变 |
 
 ### 4.6 检测器（`MODELS`，各带 `decode`）
 
@@ -155,14 +155,17 @@ loss: {type: "yolo_detection"}      # LOSSES
 | 类别 | 注册名 |
 |---|---|
 | 分类 | `accuracy`、`top_k_accuracy`、`precision`、`recall`、`f1_score` |
+| 多标签（P2 新增，`BUG-041` fixed） | `multi_label_accuracy`、`multi_label_precision`、`multi_label_recall`、`multi_label_f1`、`multi_label_map` |
 | 分割 | `mean_iou`、`pixel_accuracy`、`dice_score`、`mask_ap` |
 | 检测 | `map` / `mean_average_precision`（COCO 风格 mAP） |
-| 全景 | `panoptic_quality` |
-| 预设组合 | `classification_metrics`、`segmentation_metrics`、`detection_metrics`（预设与命名规则见 [contracts/06-metrics.md](../contracts/06-metrics.md)） |
+| 全景 | `panoptic_quality`（`BUG-038` fixed：严格 `IoU > 0.5` + COCO 宏平均 SQ） |
+| 预设组合 | `classification_metrics`、`multi_label_metrics`、`segmentation_metrics`、`detection_metrics`（预设与命名规则见 [contracts/06-metrics.md](../contracts/06-metrics.md)） |
+
+> 多标签指标/预设是 P2 新增的注册项（`BUG-041` fixed）；全量注册键与计数以 `contracts/_inventory.md` 与 [todo/status.md](../todo/status.md) 为准，本页不复制计数。
 
 ### 4.10 数据集（`DATASETS`）与变换（`TRANSFORMS`）
 
-- 数据集注册代表项：`base_dataset`、`custom`、`imagefolder`，以及公开预设（`cifar10`/`cifar100`/`imagenet`/`coco`/`voc_detection`/`cityscapes`/`ade20k`/`voc_segmentation` 等）。公开预设的 **split/collate 已修复**（`BUG-007`/`BUG-008` fixed），**类别 id 也已重映射为连续 0-based**（`BUG-048` fixed：COCO 80 / Cityscapes 19 / ADE20K 150 / VOC det 20 / VOC seg 21 含背景，暴露 `id2label`/`label2id`；历史预设标签映射不可比）→ 预设可用于最小训练/评估，完整训练仍建议统一转 DVX；DVX 数据只能经 `data.dataset: dvx` + `data.spec` 构建（`DVXDataset` 未注册 `DATASETS`，LIM-001）。
+- 数据集注册代表项：`base_dataset`、`custom`、`imagefolder`，以及公开预设（`cifar10`/`cifar100`/`imagenet`/`coco`/`voc_detection`/`cityscapes`/`ade20k`/`voc_segmentation` 等）。公开预设的 **split/collate 已修复**（`BUG-007`/`BUG-008` fixed），**类别 id 也已重映射为连续 0-based**（`BUG-048` fixed：COCO 80 / Cityscapes 19 / ADE20K 150 / VOC det 20 / VOC seg 21 含背景，暴露 `id2label`/`label2id`；历史预设标签映射不可比）→ 预设可用于最小训练/评估，完整训练仍建议统一转 DVX；DVX 数据只能经 `data.dataset: dvx` + `data.spec` 构建（`DVXDataset` 未注册 `DATASETS`，LIM-001）。**ADE20K 预设目录名与官方布局不符**（`BUG-071` open）：预设按 `images/{split}/…` + `annotations/{split}/…` 约定，使用前核对/整理目录。
 - 变换注册代表项：原子图像变换（`image_resize`、`random_hflip`、`random_crop`、`center_crop`、`color_jitter`、`normalize`、`to_tensor`）、几何同步（`box_sync_resize`、`box_sync_random_hflip`、`box_sync_random_crop`、`box_sync_pad`）、标签张量化（`label_to_tensor`/`boxes_to_tensor`/`mask_to_tensor`）、任务预设（`classification_transforms`/`detection_transforms`/`segmentation_transforms`/`simclr_transforms`）、第三方适配（`albumentations`）。
 
 ### 4.11 任务 / 回调 / 优化器 / 调度器
@@ -178,9 +181,10 @@ loss: {type: "yolo_detection"}      # LOSSES
 | 分类（通用） | `linear_classifier` + `mobilenetv3_backbone`/`efficientnet_lite_backbone` + `cls_head` | 轻量、CPU 也可跑；度量学习换 margin 头（见 10 指南） |
 | 分类（大模型/迁移学习） | `timm_backbone(pretrained=True)` + `cls_head` | timm 权重联网下载；需 `[models]` extra |
 | 检测（官方合成配置基线） | `yolo` + `timm_backbone`/`cspdarknet_backbone` + `fpn` + `yolo_head` | `configs/detection/yolo_synthetic.yaml` 等 E2E 覆盖 |
-| 检测（anchor-free / DETR 系） | `fcos`+`fpn`+`fcos_head`；`detr`/`rtdetr` 家族 | DETR 家族为 lite 实现；FCOS `scales` 边长语义已修复（P0），历史 FCOS 结果不可比 |
+| 检测（anchor-free / DETR 系） | `fcos`+`fpn`+`fcos_head`；`detr`/`rtdetr` 家族 | DETR 家族为 lite 实现；FCOS `scales` 边长语义已修复（P0），历史 FCOS 结果不可比；YOLOv10/YOLOv9/DINO/ATSS 有 2026-12-15 新登记 open 项（`BUG-058`/`BUG-060`/`BUG-066`/`BUG-067`，见 [08-task-detection.md](08-task-detection.md) §5/§9） |
 | 分割（语义） | `mit_backbone` + `segformer_head`；`convnext_backbone` + `upernet_head`/`unet_decoder` | SegFormer 系是主流路径（官方 `segformer_mit_synthetic.yaml`） |
-| 分割（full/实例/全景） | `segmentation_model` + `maskformer_head`/`mask2former_head` | full 模式推理已支持（`BUG-044` fixed）；Mask2Former 多尺度已修（`BUG-024` fixed，CPU 开销见 `TD-037`）；`semantic_logits` 语义未统一（`BUG-027` open） |
+| 分割（full/实例/全景） | `segmentation_model` + `maskformer_head`/`mask2former_head` | full 模式推理已支持（`BUG-044` fixed）；Mask2Former 多尺度已修（`BUG-024` fixed，CPU 开销见 `TD-037`）；`semantic_logits` 已统一为概率图（`BUG-027` fixed，历史 MaskFormer 结果不可比）；全景指标严格 `IoU > 0.5` + COCO SQ（`BUG-038` fixed） |
+| 多标签分类 | `linear_classifier` + `multi_label_head` + `MultiLabelTask` | 仅编程式（`LIM-015`）；默认多标签预设（`val_ml_*`）、拒绝单标签指标（`BUG-041` fixed） |
 | 部署/低算力 | `mobilenetv3_backbone`、`efficientnet_lite_backbone`；导出 forward 见 13 指南 | 无量化/FP16；导出图不含 decode/NMS（LIM-012、LIM-018） |
 
 ## 6. 常见问题与限制
@@ -196,8 +200,9 @@ loss: {type: "yolo_detection"}      # LOSSES
 | `mobilenetv3_backbone` / `efficientnet_lite_backbone` | 结构特殊 | **每个 block 是一个 stage**（不是常规 4~5 stage），stride 与层数需按 `out_indices` 选；与 FPN/PANet/检测头的 strides 对齐需手工核对（层数不一致自 v2.1 起会在构建期报 `ConfigError`，`BUG-023` fixed） |
 | `feature_backbone_base` | 内部基类 | 供自定义骨干继承，不建议在配置里直接选 |
 | `timm_classifier` | 放错注册表 | 是「骨干 + 线性头」的完整分类模型（输出 logits），**不能当 backbone** 塞进检测器/分割组合器；且只注册在 `BACKBONES`，`build_model` 的 `MODELS` 表取不到，配置驱动不可用，只可编程式 `from dvisionix.models import TimmClassifier` |
-| RT-DETR / DINO / Deformable-DETR / DETR 家族 | lite/compact | 命名带 `-lite`/`compact`，与官方实现不等价；DINO 去噪（`BUG-005`）、可变形注意力（`BUG-016`）、loss batch 归一（`BUG-015`）均已修，训练语义变化、历史不可比；框细化概率空间累加仍待修（`TD-035`） |
-| MaskFormer / Mask2Former full | 可用（有语义待统一项） | `semantic_logits` 语义不一致（`BUG-027` open）；Mask2Former 全层融合与 NaN 回退已修（`BUG-024`/`BUG-026` fixed）；full 模式推理已支持（`BUG-044` fixed） |
+| RT-DETR / DINO / Deformable-DETR / DETR 家族 | lite/compact | 命名带 `-lite`/`compact`，与官方实现不等价；DINO 去噪（`BUG-005`）、可变形注意力（`BUG-016`）、loss batch 归一（`BUG-015`）均已修，训练语义变化、历史不可比；框细化概率空间累加仍待修（`TD-035`）；DINO 头 `topk` 未限制到 `num_queries`（`BUG-066` open） |
+| MaskFormer / Mask2Former full | 可用（语义已统一） | `semantic_logits` 已统一为概率图（`BUG-027` fixed；键名仍叫 logits，`TD-053`）；Mask2Former 全层融合与 NaN 回退已修（`BUG-024`/`BUG-026` fixed）；full 模式推理已支持（`BUG-044` fixed）；全景 SQ/严格匹配（`BUG-038` fixed）、MaskAP 内存/耗时优化（`BUG-039` fixed） |
+| 检测损失/分配器（新登记 open） | 待修 | YOLOv10 空 GT 跳过（`BUG-058`）、YOLOv9 默认 `aux_strides`（`BUG-060`）、ATSS 单候选 NaN（`BUG-067`）、`FocalLoss.alpha` 仅 Tensor（`BUG-068`，分类 focal）；见 [08-task-detection.md](08-task-detection.md) §9 |
 
 ### 6.2 组合性约束（建模前先查）
 
@@ -211,7 +216,7 @@ loss: {type: "yolo_detection"}      # LOSSES
 ### 6.3 预训练权重加载
 
 - **timm 内置权重**：`timm_backbone` / `timm_classifier` 的 `pretrained=True` 在构造期联网加载（需 timm）。
-- **本项目骨干权重**：配置写 `model.pretrained_backbone: /path/weights.pt`（推荐）或 `training.pretrained_backbone`（未进 schema 白名单 → 误导告警 BUG-050），入口调用 `load_backbone(model, path)`：自动剥 `module.`/`_orig_mod.` 前缀、只取 `backbone.` 前缀键、`strict=False`（缺失/多余键只告警）。**默认 `weights_only=True`**，完整 Trainer checkpoint 会因含优化器/RNG 等非张量状态而失败——请用纯 state_dict（如 `ema_last.pt`）或另行导出权重。
+- **本项目骨干权重**：配置写 `model.pretrained_backbone: /path/weights.pt`（推荐）；旧位置 `training.pretrained_backbone` 自 P2 起仍兼容读取但每次校验给迁移提示（`BUG-050` fixed，两处同写时 `model` 优先）。入口调用 `load_backbone(model, path)`：自动剥 `module.`/`_orig_mod.` 前缀、只取 `backbone.` 前缀键、`strict=False`（缺失/多余键只告警）。**默认 `weights_only=True`**，完整 Trainer checkpoint 会因含优化器/RNG 等非张量状态而失败——请用纯 state_dict（如 `ema_last.pt`）或另行导出权重。
 - **冻结/解冻**：`BaseModel.freeze()`/`unfreeze()` 只切 `requires_grad`，**不冻结 BN running stats**；要冻结统计量需 `model.eval()`（参考 `LinearEvalTask`，C-MOD-04）。`TimmBackbone`/`TimmClassifier` 另有 `freeze_backbone()`/`unfreeze_backbone()`。
 - **Swin 旧权重不兼容**：`BUG-018` 修复后 `WindowAttention` 新增相对位置偏置参数，旧本项目 `swin_backbone` checkpoint 的 state_dict key 对不上（加载会提示缺失/多余键）；需重训或用 `load_backbone` 的 `strict=False` 迁移可对应部分。`swinv2_backbone` 的 mask 修复不新增参数，旧权重可加载但结果不可比。
 
