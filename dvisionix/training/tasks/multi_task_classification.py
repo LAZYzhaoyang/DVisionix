@@ -156,11 +156,18 @@ class MultiTaskClassificationTask(BaseTask):
     required_batch_fields = ("image", "label", "task")
 
     @classmethod
-    def build_transforms(cls, train: bool, image_size: int):
-        """返回多任务分类的预设变换（复用 ``ClassificationTransforms``）。"""
-        from ...data.transforms import ClassificationTransforms
+    def build_transforms(cls, train: bool, image_size: int, mean=None, std=None):
+        """返回多任务分类的预设变换（复用 ``ClassificationTransforms``）。
 
-        return ClassificationTransforms(train=train, image_size=image_size)
+        ``mean`` / ``std`` 为配置 ``data.mean/std`` 解析后的归一化参数；``None``
+        时回退 ImageNet 默认值（`BUG-045`）。
+        """
+        from ...data.transforms import ClassificationTransforms, resolve_normalization
+
+        resolved_mean, resolved_std = resolve_normalization(mean, std)
+        return ClassificationTransforms(
+            train=train, image_size=image_size, mean=resolved_mean, std=resolved_std
+        )
 
     def __init__(
         self,

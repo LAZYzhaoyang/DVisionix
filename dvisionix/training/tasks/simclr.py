@@ -25,11 +25,21 @@ class SimCLRTask(BaseTask):
     required_batch_fields = ("image1", "image2")
 
     @classmethod
-    def build_transforms(cls, train: bool, image_size: int):
-        """返回 SimCLR 双视角增强（``SimCLRTransforms``）。"""
-        from ...data.transforms import SimCLRTransforms
+    def build_transforms(cls, train: bool, image_size: int, mean=None, std=None):
+        """返回 SimCLR 双视角增强（``SimCLRTransforms``）。
 
-        return SimCLRTransforms(train=train, image_size=image_size)
+        ``mean`` / ``std`` 为配置 ``data.mean/std`` 解析后的归一化参数；``None``
+        时回退 ImageNet 默认值（`BUG-045`）。
+        """
+        from ...data.transforms import SimCLRTransforms, resolve_normalization
+
+        resolved_mean, resolved_std = resolve_normalization(mean, std)
+        return SimCLRTransforms(
+            image_size=image_size,
+            train=train,
+            mean=resolved_mean,
+            std=resolved_std,
+        )
 
     def __init__(
         self,

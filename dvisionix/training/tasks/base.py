@@ -104,7 +104,7 @@ class BaseTask(ABC):
     required_batch_fields: ClassVar[tuple[str, ...]] = ("image",)
 
     @classmethod
-    def build_transforms(cls, train: bool, image_size: int):
+    def build_transforms(cls, train: bool, image_size: int, mean=None, std=None):
         """返回该任务的预设 ``TransformPipeline``；默认 ``None`` 表示不提供。
 
         约定：子类在**函数内部** import 变换类，避免
@@ -113,6 +113,8 @@ class BaseTask(ABC):
         Args:
             train: True 构建训练期增广，False 构建验证/推理期确定性变换。
             image_size: 目标图像边长（像素）。
+            mean: 归一化均值（RGB 顺序）；``None`` 时用 ImageNet 默认值。
+            std: 归一化标准差（RGB 顺序）；``None`` 时用 ImageNet 默认值。
         """
         return None
 

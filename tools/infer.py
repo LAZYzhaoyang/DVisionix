@@ -30,6 +30,7 @@ import cv2
 from dvisionix.config import Config
 from dvisionix.errors import ConfigError
 from dvisionix.inference.predictors import build_predictor
+from dvisionix.inference.preprocess import PreprocessPipeline, resolve_preprocess_spec_from_config
 from dvisionix.models import build_model
 
 #: 支持推理的图片扩展名（小写，含点）
@@ -108,13 +109,25 @@ def collect_images(input_path):
 
 
 def build_predictor_from_checkpoint(
-    model, task_type, checkpoint, *, trusted, device, image_size, class_names
+    model,
+    task_type,
+    checkpoint,
+    *,
+    trusted,
+    device,
+    image_size,
+    class_names,
+    data_cfg=None,
 ):
     """构建任务预测器并载入 checkpoint 权重。
 
     先用 ``build_predictor`` 取得任务对应的具体预测器子类（分类/检测/分割），
     再通过其 ``from_checkpoint`` 载入权重 —— 预处理与后处理只依赖预测器实现，
     本入口不重复实现任何前后处理逻辑。
+
+    ``data_cfg`` 中的 ``mean/std`` 经 ``resolve_preprocess_spec_from_config``
+    解析后构造预处理流水线（与训练/导出同一数据源，`BUG-045`）；未配置时回退
+    ImageNet 默认值（兼容旧模型/旧配置）。
 
     Args:
         model: 已构建的模型（结构由 ``model.load_state_dict`` 校验）。
@@ -124,6 +137,7 @@ def build_predictor_from_checkpoint(
         device: 推理设备。
         image_size: 预处理输入边长。
         class_names: 类别名列表；无则为 None。
+        data_cfg: 配置的 ``data`` 段（读取 ``mean/std``）；``None`` 时用 ImageNet。
 
     Returns:
         对应的 ``BasePredictor`` 子类实例。
@@ -133,7 +147,16 @@ def build_predictor_from_checkpoint(
         "image_size": image_size,
         "class_names": class_names,
     }
+    # 先构造一次以校验任务类型（不支持的 task_type 仍抛 ConfigError，语义不变）。
     predictor = build_predictor(model, task_type, **kwargs)
+    spec = resolve_preprocess_spec_from_config(
+        task_type,
+        data_cfg or {},
+        image_size=int(image_size),
+        fallback_unknown_task=False,
+    )
+    if spec is not None:
+        kwargs["preprocess"] = PreprocessPipeline(spec)
     return type(predictor).from_checkpoint(
         model,
         checkpoint,
@@ -188,6 +211,7 @@ def main(argv=None):
         device=args.device,
         image_size=image_size,
         class_names=class_names,
+        data_cfg=data_cfg,
     )
 
     inputs = collect_images(args.input)

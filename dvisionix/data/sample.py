@@ -21,6 +21,11 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any, List
 
+#: ImageNet 归一化均值（RGB 顺序）；训练 / 导出 / 推理默认归一化参数的唯一来源
+IMAGENET_MEAN = (0.485, 0.456, 0.406)
+#: ImageNet 归一化标准差（RGB 顺序）
+IMAGENET_STD = (0.229, 0.224, 0.225)
+
 
 class ImageMode(str, Enum):
     """图像色彩约定，dataset 输出与 transform 默认按此约定工作。"""
@@ -84,6 +89,6 @@ class ImageInfo:
 class NormalizationSpec:
     """图像归一化参数（ImageNet 默认值）。"""
 
-    mean: tuple = (0.485, 0.456, 0.406)
-    std: tuple = (0.229, 0.224, 0.225)
+    mean: tuple = IMAGENET_MEAN
+    std: tuple = IMAGENET_STD
     scale: float = 1.0 / 255.0  # 像素除以此值（默认 1/255 把 uint8 -> [0,1]）

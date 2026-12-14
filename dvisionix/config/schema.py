@@ -148,7 +148,7 @@ DATA_KEYS = {
     "max_boxes",
     "synthetic",
     "return_meta",
-    # tools/infer.py 的类别名 / 可视化与 tools/export.py 的预处理元数据（BUG-045）
+    # tools/infer.py 的类别名 / 可视化；mean/std 由训练/导出/推理共用解析（BUG-045）
     "classes",
     "mean",
     "std",

@@ -34,6 +34,7 @@ from .image import (
     ToTensor,
 )
 from .labels import BoxesToTensor, LabelToTensor, MaskToTensor
+from .normalization import IMAGENET_MEAN, IMAGENET_STD, resolve_normalization
 from .simclr import SimCLRTransforms
 from .third_party import AlbumentationsWrapper
 
@@ -43,6 +44,10 @@ __all__ = [
     "TransformPipeline",
     "build_transform",
     "build_pipeline",
+    # 归一化（data.mean/std 解析，单一事实来源）
+    "IMAGENET_MEAN",
+    "IMAGENET_STD",
+    "resolve_normalization",
     # 图像原子变换
     "ImageResize",
     "RandomHorizontalFlip",
@@ -95,8 +100,8 @@ class ClassificationTransforms(TransformPipeline):
         self,
         train: bool = True,
         image_size: int = 224,
-        mean=(0.485, 0.456, 0.406),
-        std=(0.229, 0.224, 0.225),
+        mean=IMAGENET_MEAN,
+        std=IMAGENET_STD,
     ):
         super().__init__(
             _build_classification_pipeline(image_size, mean, std, train)
@@ -117,8 +122,8 @@ class DetectionTransforms(TransformPipeline):
         self,
         train: bool = True,
         image_size: int = 640,
-        mean=(0.485, 0.456, 0.406),
-        std=(0.229, 0.224, 0.225),
+        mean=IMAGENET_MEAN,
+        std=IMAGENET_STD,
     ):
         # 训练时先放大再随机裁剪：直接把图 resize 到目标尺寸再裁剪会退化成恒等操作
         # （随机偏移恒为 0），数据增强完全失效（ADR-0009 的 D9）。
@@ -146,8 +151,8 @@ class SegmentationTransforms(TransformPipeline):
         self,
         train: bool = True,
         image_size: int = 512,
-        mean=(0.485, 0.456, 0.406),
-        std=(0.229, 0.224, 0.225),
+        mean=IMAGENET_MEAN,
+        std=IMAGENET_STD,
     ):
         ops = [BoxSyncResize((image_size, image_size))]
         if train:

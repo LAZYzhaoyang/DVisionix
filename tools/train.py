@@ -30,6 +30,7 @@ from torch.utils.data import DataLoader
 
 from dvisionix.config import Config
 from dvisionix.data import CustomDataset, DVXDataset, build_dataset
+from dvisionix.data.transforms import resolve_normalization
 from dvisionix.errors import ConfigError
 from dvisionix.metrics.collection import normalize_metric_specs
 from dvisionix.models import build_model
@@ -61,21 +62,29 @@ _TASK_MAPPING = {
 _MULTI_TASK_CLASSIFICATION = "multi_task_classification"
 
 
-def build_transforms(task, image_size, train):
+def build_transforms(task, image_size, train, mean=None, std=None):
     """向任务索取预设变换流水线（契约 P2-2：任务承担任务知识）。
 
     训练入口不再按 ``task_type`` 硬编码 if/else 分派，而是统一委托
-    ``task.build_transforms(train, image_size)``。
+    ``task.build_transforms(train, image_size)``。配置了 ``data.mean/std`` 时，
+    解析后的归一化参数会透传给任务预设（`BUG-045`：训练实际消费配置的归一化）；
+    未配置时保持旧调用形式（任务预设使用 ImageNet 默认值）。
 
     Args:
         task: 任务实例。
         image_size: 目标图像边长。
         train: True 构建训练变换，False 构建验证变换。
+        mean: 归一化均值（RGB 顺序）；``None`` 且 ``std is None`` 时不传。
+        std: 归一化标准差（RGB 顺序）；``None`` 且 ``mean is None`` 时不传。
 
     Raises:
         ConfigError: 任务未提供预设变换（``build_transforms`` 返回 None）。
     """
-    transforms = task.build_transforms(train, image_size)
+    kwargs = {}
+    if mean is not None or std is not None:
+        resolved_mean, resolved_std = resolve_normalization(mean, std)
+        kwargs = {"mean": resolved_mean, "std": resolved_std}
+    transforms = task.build_transforms(train, image_size, **kwargs)
     if transforms is None:
         raise ConfigError(
             f"任务 {type(task).__name__} 未提供预设变换（build_transforms 返回 None）",
@@ -384,8 +393,16 @@ def build_data(cfg, task, work_dir=None):
                 hint="例如 data.spec: ./data/cls/dvx_dataset.yaml",
             )
 
-    train_tf = build_transforms(task, image_size, train=True)
-    val_tf = build_transforms(task, image_size, train=False)
+    # `BUG-045`：data.mean/std 是训练实际归一化的来源；未配置时保持旧调用形式
+    # （Task 预设默认 ImageNet），配置后解析并传入 train/val 两条流水线。
+    normalization = {}
+    if data_cfg.get("mean") is not None or data_cfg.get("std") is not None:
+        resolved_mean, resolved_std = resolve_normalization(
+            data_cfg.get("mean"), data_cfg.get("std")
+        )
+        normalization = {"mean": resolved_mean, "std": resolved_std}
+    train_tf = build_transforms(task, image_size, train=True, **normalization)
+    val_tf = build_transforms(task, image_size, train=False, **normalization)
 
     if dataset_name == "dvx":
         train_ds = DVXDataset(spec_path, split="train", transforms=train_tf)
@@ -736,19 +753,41 @@ def export_best_onnx(cfg, work_dir: str, logger=None):
         import torch
 
         from dvisionix.export import build_exporter
+        from dvisionix.inference.preprocess import resolve_preprocess_spec_from_config
 
         model = build_model(cfg.model.to_dict())
         state = torch.load(best_pt, map_location="cpu", weights_only=False)
         if state.get("model_state_dict"):
             model.load_state_dict(state["model_state_dict"])
         in_channels = cfg.model.get("in_channels", 3)
-        image_size = cfg.data.get("image_size", 32)
+        data_cfg = cfg.get("data") or {}
+        image_size = int(data_cfg.get("image_size", 32))
+        task_type = cfg.get("task_type")
+        # `BUG-045`：sidecar 的 preprocess 必须与训练实际消费的归一化一致，
+        # 从同一配置解析（data.mean/std → 任务预设流水线）后再交给导出器。
+        preprocess = resolve_preprocess_spec_from_config(
+            task_type,
+            data_cfg,
+            image_size=image_size,
+            fallback_unknown_task=True,
+        )
+        mean, std = resolve_normalization(data_cfg.get("mean"), data_cfg.get("std"))
+        if preprocess is not None:
+            normalize = {
+                "mean": list(preprocess.mean),
+                "std": list(preprocess.std),
+                "scale": preprocess.scale,
+            }
+        else:
+            normalize = {"mean": list(mean), "std": list(std), "scale": 1.0 / 255.0}
         exporter = build_exporter(
             "onnx",
             model,
             input_shape=(in_channels, image_size, image_size),
             device="cpu",
-            task_type=cfg.get("task_type"),
+            task_type=task_type,
+            normalize=normalize,
+            preprocess=preprocess,
         )
         out_path = os.path.join(work_dir, "best.onnx")
         result = exporter.export(out_path, dynamic_batch=True)

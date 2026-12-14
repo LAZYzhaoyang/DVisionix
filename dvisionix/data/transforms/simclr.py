@@ -11,6 +11,7 @@ import torch
 from ...registry import TRANSFORMS
 from ..sample import Sample
 from .base import BaseTransform
+from .normalization import IMAGENET_MEAN, IMAGENET_STD
 
 
 @TRANSFORMS.register()
@@ -28,8 +29,8 @@ class SimCLRTransforms(BaseTransform):
         self,
         image_size: int = 64,
         train: bool = True,
-        mean: Tuple[float, ...] = (0.485, 0.456, 0.406),
-        std: Tuple[float, ...] = (0.229, 0.224, 0.225),
+        mean: Tuple[float, ...] = IMAGENET_MEAN,
+        std: Tuple[float, ...] = IMAGENET_STD,
         jitter: float = 0.4,
     ):
         self.image_size = int(image_size)

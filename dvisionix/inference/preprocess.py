@@ -37,13 +37,11 @@ import torch
 from PIL import Image as PILImage
 
 from ..data.sample import Sample
-from ..data.transforms import ImageNormalize
+from ..data.transforms import IMAGENET_MEAN, IMAGENET_STD, ImageNormalize, resolve_normalization
 from ..errors import InferenceError
 
-#: ImageNet 归一化均值（RGB 顺序，与训练预设一致）
-IMAGENET_MEAN: Tuple[float, float, float] = (0.485, 0.456, 0.406)
-#: ImageNet 归一化标准差（RGB 顺序）
-IMAGENET_STD: Tuple[float, float, float] = (0.229, 0.224, 0.225)
+#: ImageNet 归一化常量由 ``dvisionix.data.sample`` 唯一定义，此处经 transforms 复用；
+#: ``IMAGENET_MEAN`` / ``IMAGENET_STD`` 仍在本模块可见（历史导入路径兼容）。
 
 #: 任务类型 -> (模块相对路径, Task 类名)；预设变换的唯一来源
 _TASK_SOURCES = {
@@ -94,12 +92,14 @@ def _canonical_task_type(task_type: str) -> str:
     return canonical
 
 
-def _build_task_pipeline(task_type: str, image_size: int):
+def _build_task_pipeline(task_type: str, image_size: int, mean=None, std=None):
     """按 Task 的 ``build_transforms(train=False)`` 构建确定性预设流水线。
 
     Args:
         task_type: 任务类型（支持别名）。
         image_size: 短边/目标尺寸，含义由具体任务预设决定。
+        mean: 归一化均值（RGB 顺序）；``None`` 时用 Task 预设默认值（ImageNet）。
+        std: 归一化标准差（RGB 顺序）；``None`` 时用 Task 预设默认值（ImageNet）。
 
     Returns:
         任务的验证态变换流水线（``TransformPipeline`` 或单个组合变换）。
@@ -108,13 +108,69 @@ def _build_task_pipeline(task_type: str, image_size: int):
     module_name, class_name = _TASK_SOURCES[canonical]
     module = importlib.import_module(module_name, package=__package__)
     task_cls = getattr(module, class_name)
-    pipeline = task_cls.build_transforms(train=False, image_size=int(image_size))
+    kwargs = {"train": False, "image_size": int(image_size)}
+    if mean is not None or std is not None:
+        resolved_mean, resolved_std = resolve_normalization(mean, std)
+        kwargs["mean"] = resolved_mean
+        kwargs["std"] = resolved_std
+    pipeline = task_cls.build_transforms(**kwargs)
     if pipeline is None:  # pragma: no cover - 预设实现异常时才会触发
         raise InferenceError(
             f"{class_name}.build_transforms(train=False) 返回了 None",
             hint="检查该 Task 的 build_transforms 实现",
         )
     return pipeline
+
+
+def resolve_preprocess_spec_from_config(
+    task_type: Optional[str],
+    data_cfg: Any = None,
+    *,
+    image_size: int,
+    fallback_unknown_task: bool = False,
+) -> Optional[PreprocessSpec]:
+    """从任务配置解析预处理规格（训练 / 导出 / 推理共用的单一数据源）。
+
+    解析顺序：``data.mean/std``（缺省回退 ImageNet）→ 与训练相同的 Task 预设变换
+    （``build_transforms(train=False, ...)``）→ ``PreprocessSpec.from_pipeline``。
+    因此导出 sidecar 与推理预处理记录的均值/方差/尺寸和训练实际消费的严格一致
+    （`BUG-045` / ``DR-ART-07``）。
+
+    Args:
+        task_type: 任务类型；为空时返回 ``None``（无任务上下文不推断预处理）。
+        data_cfg: 配置的 ``data`` 段（dict 或等价映射）；读取 ``mean/std``。
+        image_size: 目标输入边长（各入口默认值由调用方决定）。
+        fallback_unknown_task: 自定义任务类型不在预处理任务表时，是否退回按解析后的
+            归一化直接构造 ``PreprocessSpec``；默认 False 抛 ``InferenceError``。
+            导出入口为兼容历史行为可置 True。
+
+    Returns:
+        解析出的不可变规格；``task_type`` 为空时返回 ``None``。
+
+    Raises:
+        InferenceError: 未知任务类型且 ``fallback_unknown_task=False``。
+        ConfigError: ``data.mean/std`` 非法（长度/类型/标准差非正）。
+    """
+    if not task_type:
+        return None
+    cfg = data_cfg if data_cfg is not None else {}
+    mean = cfg.get("mean") if hasattr(cfg, "get") else None
+    std = cfg.get("std") if hasattr(cfg, "get") else None
+    resolved_mean, resolved_std = resolve_normalization(mean, std)
+    try:
+        pipeline = _build_task_pipeline(
+            str(task_type), int(image_size), mean=resolved_mean, std=resolved_std
+        )
+    except InferenceError:
+        if not fallback_unknown_task:
+            raise
+        return PreprocessSpec(
+            task_type=str(task_type),
+            image_size=int(image_size),
+            mean=resolved_mean,
+            std=resolved_std,
+        )
+    return PreprocessSpec.from_pipeline(pipeline, task_type=str(task_type))
 
 
 def _iter_transforms(pipeline: Any) -> list:
@@ -524,10 +580,12 @@ class PreprocessPipeline:
                 hint="用 PreprocessSpec(...) 或 PreprocessSpec.from_pipeline(...) 构造规格",
             )
         self._spec = spec
+        # 未显式提供 pipeline 时按 spec 的归一化参数构建：若直接用任务默认值，
+        # 自定义 ``PreprocessSpec(mean/std)`` 会与实际变换不一致（`BUG-045`）。
         self._pipeline = (
             pipeline
             if pipeline is not None
-            else _build_task_pipeline(spec.task_type, spec.image_size)
+            else _build_task_pipeline(spec.task_type, spec.image_size, mean=spec.mean, std=spec.std)
         )
         if not callable(self._pipeline):
             raise InferenceError(
@@ -536,18 +594,23 @@ class PreprocessPipeline:
             )
 
     @classmethod
-    def from_task(cls, task_type: str, image_size: int) -> "PreprocessPipeline":
+    def from_task(
+        cls, task_type: str, image_size: int, *, mean=None, std=None
+    ) -> "PreprocessPipeline":
         """按任务类型构建推理预处理流水线（复用 Task 预设，``train=False``）。
 
         Args:
             task_type: 任务类型，支持 classification / multi_task_classification /
                 detection / segmentation / MaskFormer / simclr 及其别名。
             image_size: 目标尺寸，传给 ``build_transforms``。
+            mean: 归一化均值（RGB 顺序）；``None`` 时回退 ImageNet 默认值（兼容旧
+                模型/未配置 ``data.mean`` 的配置）。
+            std: 归一化标准差（RGB 顺序）；``None`` 时回退 ImageNet 默认值。
 
         Returns:
             可直接调用的预处理流水线；``spec`` 从实际流水线提取，保证与预设一致。
         """
-        pipeline = _build_task_pipeline(task_type, image_size)
+        pipeline = _build_task_pipeline(task_type, image_size, mean=mean, std=std)
         spec = PreprocessSpec.from_pipeline(pipeline, task_type=str(task_type))
         return cls(spec, pipeline)
 
@@ -616,4 +679,5 @@ __all__ = [
     "PreprocessSpec",
     "PreprocessMeta",
     "PreprocessPipeline",
+    "resolve_preprocess_spec_from_config",
 ]

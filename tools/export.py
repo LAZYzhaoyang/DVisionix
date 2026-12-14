@@ -31,15 +31,13 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import torch
 
 from dvisionix.config import Config
+from dvisionix.data.transforms import resolve_normalization
 from dvisionix.errors import CheckpointError, ConfigError
 from dvisionix.export import build_exporter
+from dvisionix.inference.preprocess import resolve_preprocess_spec_from_config
 from dvisionix.models import build_model
 from dvisionix.training.checkpoint import strip_wrapper_prefixes
 
-#: ImageNet 归一化均值（RGB，与训练/推理预设一致）
-_IMAGENET_MEAN = [0.485, 0.456, 0.406]
-#: ImageNet 归一化标准差（RGB）
-_IMAGENET_STD = [0.229, 0.224, 0.225]
 #: 默认导出的 ONNX opset 版本
 _DEFAULT_OPSET = 17
 #: 配置缺少 ``data.image_size`` 时的默认输入边长（与 toy SimpleCNN 对齐）
@@ -145,8 +143,48 @@ def load_checkpoint(model, checkpoint, *, trusted=False):
     return state
 
 
+def resolve_export_spec(cfg):
+    """从配置解析导出所需的输入形状、归一化元数据与预处理规格。
+
+    ``preprocess`` 从与训练相同的任务预设流水线提取（``data.mean/std`` 经
+    ``resolve_normalization`` 解析后传入 ``Task.build_transforms``），不再独立读
+    未接线的配置键，保证 sidecar 与训练实际归一化一致（`BUG-045` / ``DR-ART-07``）。
+    ``normalize`` 元数据与 ``preprocess`` 同源，避免 metadata 与 sidecar 漂移。
+
+    Args:
+        cfg: 完整的 :class:`~dvisionix.config.Config`。
+
+    Returns:
+        ``(input_shape, normalize, preprocess)``。``input_shape`` 为不含 batch 的
+        ``(C, H, W)``；``normalize`` 为 ``{"mean", "std", "scale"}``；``preprocess``
+        为 ``PreprocessSpec``，配置无 ``task_type`` 时为 ``None``。
+    """
+    model_cfg = cfg.get("model") or {}
+    data_cfg = cfg.get("data") or {}
+    in_channels = int(model_cfg.get("in_channels", 3))
+    image_size = int(data_cfg.get("image_size", _DEFAULT_IMAGE_SIZE))
+    input_shape = (in_channels, image_size, image_size)
+
+    preprocess = resolve_preprocess_spec_from_config(
+        cfg.get("task_type"),
+        data_cfg,
+        image_size=image_size,
+        fallback_unknown_task=True,
+    )
+    mean, std = resolve_normalization(data_cfg.get("mean"), data_cfg.get("std"))
+    if preprocess is not None:
+        normalize = {
+            "mean": list(preprocess.mean),
+            "std": list(preprocess.std),
+            "scale": preprocess.scale,
+        }
+    else:
+        normalize = {"mean": list(mean), "std": list(std), "scale": 1.0 / 255.0}
+    return input_shape, normalize, preprocess
+
+
 def build_input_spec(cfg):
-    """从配置提取导出所需的输入形状与归一化元数据。
+    """从配置提取导出所需的输入形状与归一化元数据（兼容旧调用）。
 
     Args:
         cfg: 完整的 :class:`~dvisionix.config.Config`。
@@ -155,16 +193,8 @@ def build_input_spec(cfg):
         ``(input_shape, normalize)``。``input_shape`` 为不含 batch 的 ``(C, H, W)``；
         ``normalize`` 为 ``{"mean", "std", "scale"}`` 形式的归一化元数据。
     """
-    model_cfg = cfg.get("model") or {}
-    data_cfg = cfg.get("data") or {}
-    in_channels = int(model_cfg.get("in_channels", 3))
-    image_size = int(data_cfg.get("image_size", _DEFAULT_IMAGE_SIZE))
-    normalize = {
-        "mean": list(data_cfg.get("mean", _IMAGENET_MEAN)),
-        "std": list(data_cfg.get("std", _IMAGENET_STD)),
-        "scale": 1.0 / 255.0,
-    }
-    return (in_channels, image_size, image_size), normalize
+    input_shape, normalize, _preprocess = resolve_export_spec(cfg)
+    return input_shape, normalize
 
 
 def print_summary(result, sidecar_path, dynamic_batch):
@@ -238,7 +268,7 @@ def main(argv=None):
     model = build_model(cfg.model.to_dict())
     load_checkpoint(model, args.checkpoint, trusted=args.trusted)
 
-    input_shape, normalize = build_input_spec(cfg)
+    input_shape, normalize, preprocess = resolve_export_spec(cfg)
     exporter = build_exporter(
         args.format,
         model,
@@ -246,6 +276,7 @@ def main(argv=None):
         device=args.device,
         task_type=cfg.get("task_type"),
         normalize=normalize,
+        preprocess=preprocess,
     )
     result = exporter.export(
         args.output,

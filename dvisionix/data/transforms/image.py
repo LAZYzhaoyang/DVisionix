@@ -17,6 +17,7 @@ import numpy as np
 from ...registry import TRANSFORMS
 from ..sample import Sample
 from .base import BaseTransform
+from .normalization import IMAGENET_MEAN, IMAGENET_STD
 
 
 @TRANSFORMS.register()
@@ -200,8 +201,8 @@ class ImageNormalize(BaseTransform):
 
     def __init__(
         self,
-        mean: Tuple[float, float, float] = (0.485, 0.456, 0.406),
-        std: Tuple[float, float, float] = (0.229, 0.224, 0.225),
+        mean: Tuple[float, float, float] = IMAGENET_MEAN,
+        std: Tuple[float, float, float] = IMAGENET_STD,
         scale: float = 1.0 / 255.0,
     ):
         self.mean = np.array(mean, dtype=np.float32).reshape(1, 1, 3)

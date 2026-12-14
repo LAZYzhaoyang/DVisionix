@@ -36,11 +36,18 @@ class MaskFormerTask(BaseTask):
     required_batch_fields = ("image", "mask")
 
     @classmethod
-    def build_transforms(cls, train: bool, image_size: int):
-        """返回实例/全景分割的预设变换（``SegmentationTransforms``）。"""
-        from ...data.transforms import SegmentationTransforms
+    def build_transforms(cls, train: bool, image_size: int, mean=None, std=None):
+        """返回实例/全景分割的预设变换（``SegmentationTransforms``）。
 
-        return SegmentationTransforms(train=train, image_size=image_size)
+        ``mean`` / ``std`` 为配置 ``data.mean/std`` 解析后的归一化参数；``None``
+        时回退 ImageNet 默认值（`BUG-045`）。
+        """
+        from ...data.transforms import SegmentationTransforms, resolve_normalization
+
+        resolved_mean, resolved_std = resolve_normalization(mean, std)
+        return SegmentationTransforms(
+            train=train, image_size=image_size, mean=resolved_mean, std=resolved_std
+        )
 
     def __init__(
         self,
