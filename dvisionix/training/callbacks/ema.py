@@ -158,15 +158,97 @@ class EMA(Callback):
             return
         trainer.model.load_state_dict(self._saved)
 
+    @staticmethod
+    def _is_rank0(trainer: Any) -> bool:
+        """当前进程是否 rank0（决定是否写 ``ema_last.pt``）。
+
+        优先复用 ``Trainer._is_rank0()``（与 Trainer 的日志/checkpoint 归属判断保持
+        同一来源）；没有该属性的测试替身/自定义 trainer 按 ``torch.distributed``
+        进程组状态判断；进程组未初始化（单进程）时默认 True，保持旧行为。
+        """
+        is_rank0 = getattr(trainer, "_is_rank0", None)
+        if callable(is_rank0):
+            return bool(is_rank0())
+        try:
+            import torch.distributed as dist
+
+            if dist.is_available() and dist.is_initialized():
+                return dist.get_rank() == 0
+        except Exception:  # pragma: no cover - 分布式状态不可查询时按单进程默认
+            pass
+        return True
+
+    @staticmethod
+    def _sync_ranks(trainer: Any) -> None:
+        """DDP 下等所有 rank 一起离开 ``on_train_end``（rank0 写完再继续）。
+
+        只在 Trainer 处于分布式模式且进程组已初始化时执行；屏障本身失败不影响已
+        落盘产物（记录 warning），避免测试替身或异常进程组让训练结束阶段失败。
+        """
+        if not bool(getattr(trainer, "is_distributed", False)):
+            return
+        try:
+            import torch.distributed as dist
+
+            if not (dist.is_available() and dist.is_initialized()):
+                return
+            if dist.get_world_size() > 1:
+                dist.barrier()
+        except Exception as exc:  # pragma: no cover - 仅异常进程组/替身触发
+            _log(trainer, "warning", f"EMA on_train_end 的 rank 同步屏障跳过：{exc}")
+
+    @staticmethod
+    def _write_state_dict_atomic(state: Dict[str, torch.Tensor], path: str) -> None:
+        """原子写盘：同目录临时文件写完后 ``os.replace``，避免留下半文件。
+
+        临时文件沿用仓库既有的 ``.<name>.tmp<pid>`` 命名约定（``tools/train.py`` 的
+        就绪标记/PNG 写盘同款），由 ``torch.save`` 正常创建（遵循进程 umask，产物权限
+        与此前直接写盘一致）。写失败（异常/中断）时删除临时文件，原 ``path`` 保持不变。
+        """
+        directory = os.path.dirname(path) or "."
+        tmp_path = os.path.join(directory, f".{os.path.basename(path)}.tmp{os.getpid()}")
+        try:
+            torch.save(state, tmp_path)
+            os.replace(tmp_path, path)
+        except BaseException:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+            raise
+
     def on_train_end(self, trainer: Any) -> None:
-        """训练结束：按 save_final 导出 ema_last.pt（纯 CPU float state_dict）。"""
+        """训练结束：仅 rank0 按 save_final 导出 ema_last.pt（纯 CPU float state_dict）。
+
+        DDP 下所有 rank 都会调用本钩子（``Trainer.fit`` 无条件触发 ``on_train_end``），
+        而 ``ema_last.pt`` 是单份共享产物：只能由 rank0 写盘，否则多 rank 并发写同一
+        路径会让文件截断/内容交错损坏（``BUG-055``、``DR-ART-06``）。
+
+        - 非 rank0：记录跳过日志后直接返回（不再碰文件）；
+        - rank0：影子统一 ``.float().cpu()`` 后经临时文件 + ``os.replace`` 原子落盘；
+        - 分布式：写盘（或跳过）后做一次 barrier，让其它 rank 在文件完整落盘前不退出
+          ``on_train_end``；rank0 写盘抛异常时也会进入 barrier，避免其它 rank 孤立等待。
+        """
         if not self.save_final or not getattr(trainer, "work_dir", None):
             return
         path = os.path.join(trainer.work_dir, "ema_last.pt")
-        # 影子可能已在 CUDA 上（resume 后被搬到模型设备）：导出前统一 .cpu()，
-        # 保证产物是设备无关的纯权重、可被 map_location 无关地加载（DR-ART-06）。
-        torch.save({k: v.float().cpu() for k, v in self.shadow.items()}, path)
-        _log(trainer, "info", f"EMA 权重已导出到 {path}")
+        if not self._is_rank0(trainer):
+            _log(
+                trainer,
+                "info",
+                f"EMA 权重导出跳过：非 rank0 进程，ema_last.pt 仅由 rank0 写盘（{path}）",
+            )
+            self._sync_ranks(trainer)
+            return
+
+        try:
+            # 影子可能已在 CUDA 上（resume 后被搬到模型设备）：导出前统一 .cpu()，
+            # 保证产物是设备无关的纯权重、可被 map_location 无关地加载（DR-ART-06）。
+            state = {k: v.float().cpu() for k, v in self.shadow.items()}
+            self._write_state_dict_atomic(state, path)
+            _log(trainer, "info", f"EMA 权重已导出到 {path}")
+        finally:
+            self._sync_ranks(trainer)
 
     def state_dict(self) -> Dict[str, Any]:
         """返回 EMA 影子权重状态。"""
