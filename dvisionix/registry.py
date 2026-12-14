@@ -22,13 +22,11 @@ import difflib
 import warnings
 from typing import Any, Callable, Dict, Iterable, Optional
 
-from dvisionix import errors as _errors
-
-# 说明：``registry`` 与 ``errors`` 同属基础设施层，``errors`` 是所有层的共同底座；
-# 注册表抛 ``RegistryError`` 才能让调用方用 ``except DVisionixError`` 统一捕获（BUG-053）。
-# 别名让 ``raise RegistryError(...)`` 保持可静态识别（tools/gen_docs_inventory.py 按
-# ``raise <Name>`` 统计异常使用次数），同时避免同层 import 的 R2 误报。
-RegistryError = _errors.RegistryError
+# 基础设施层内 registry 依赖 errors 异常族：``errors`` 是所有层的共同底座，注册表抛
+# ``RegistryError`` 才能让调用方用 ``except DVisionixError`` 统一捕获（BUG-053）。
+# 同层跨模块 import 已按 DR-MODEL-01 在 docs/architecture/layers.yaml 登记 R2 例外。
+# 直接导入后 ``from dvisionix.registry import RegistryError`` 仍可用（兼容旧调用方）。
+from .errors import RegistryError
 
 
 def _closest_name(key: str, candidates: Iterable[str]) -> Optional[str]:

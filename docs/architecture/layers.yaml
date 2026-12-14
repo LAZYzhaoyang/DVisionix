@@ -49,3 +49,11 @@ exceptions:
     to_glob: "dvisionix/models/losses/*.py"
     rule: R3
     reason: "实测补充：顶层 losses 模块共享 base/classification/segmentation（同上 DR-MODEL-01 例外）"
+  # BUG-053 收口：registry 与 errors 同属 infrastructure 层（level 4），errors 是所有层
+  # 的共同底座；registry 抛 RegistryError 才能让调用方统一捕获 DVisionixError。
+  # 按 DR-MODEL-01 先登记例外，再把 `from dvisionix import errors as _errors` 的
+  # R2 绕过写法恢复为直接导入（from .errors import RegistryError）。
+  - from: "dvisionix/registry.py"
+    to: "dvisionix/errors.py"
+    rule: R2
+    reason: "基础设施层内 registry 依赖 errors 异常族（DR-MODEL-01 例外）"

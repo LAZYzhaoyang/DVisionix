@@ -12,7 +12,9 @@
 自测用例不依赖真实仓库目录结构，也不导入 torch，保持秒级。
 """
 
+import ast
 import json
+import os
 
 import pytest
 import yaml
@@ -77,6 +79,65 @@ def test_repository_has_no_layering_violation(repo_root):
 
     assert report["violations"] == []
     assert report["checked_files"] > 0
+
+
+@pytest.mark.unit
+def test_registry_to_errors_r2_exception_is_registered_and_hit(repo_root):
+    """DR-MODEL-01：registry→errors 的 R2 例外必须登记且被真实 import 命中。"""
+    manifest = check_layering.load_manifest(
+        os.path.join(repo_root, "docs", "architecture", "layers.yaml")
+    )
+    registered = [
+        spec
+        for spec in manifest.exceptions
+        if spec.rule == "R2"
+        and spec.from_path == "dvisionix/registry.py"
+        and spec.to_path == "dvisionix/errors.py"
+    ]
+    assert len(registered) == 1, "layers.yaml 必须且只能登记一条 registry→errors 的 R2 例外"
+    assert "DR-MODEL-01" in registered[0].reason
+
+    report = check_layering.check_repository(repo_root)
+    assert report["violations"] == []
+    used = [
+        item
+        for item in report["exceptions_used"]
+        if item["rule"] == "R2"
+        and item.get("from") == "dvisionix/registry.py"
+        and item.get("to") == "dvisionix/errors.py"
+    ]
+    assert len(used) == 1, "R2 例外必须被 registry.py 的真实 import 命中（不是规则放宽）"
+    assert used[0]["hits"] == 1, f"registry→errors 应恰好命中 1 次，实际 {used[0]['hits']}"
+
+
+@pytest.mark.unit
+def test_registry_imports_errors_directly_and_reexports_registry_error(repo_root):
+    """registry 直接导入 errors（不得用 ``from dvisionix import errors`` 绕过 R2）。"""
+    registry_path = os.path.join(repo_root, "dvisionix", "registry.py")
+    with open(registry_path, "r", encoding="utf-8") as handle:
+        tree = ast.parse(handle.read(), filename=registry_path)
+
+    direct_imports = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            if node.level == 0 and node.module == "dvisionix":
+                assert "errors" not in {alias.name for alias in node.names}, (
+                    "不得用 `from dvisionix import errors` 绕过 R2；"
+                    "请直接 `from .errors import RegistryError` 并登记 R2 例外"
+                )
+            if (node.level == 1 and node.module == "errors") or (
+                node.level == 0 and node.module == "dvisionix.errors"
+            ):
+                direct_imports.append({alias.name for alias in node.names})
+    assert any(
+        "RegistryError" in names for names in direct_imports
+    ), "registry.py 必须直接导入 RegistryError（已登记 R2 例外）"
+
+    from dvisionix import errors as errors_module
+    from dvisionix import registry as registry_module
+
+    assert registry_module.RegistryError is errors_module.RegistryError
+    assert "RegistryError" in dir(registry_module), "旧调用方 from dvisionix.registry import 需兼容"
 
 
 @pytest.mark.unit
