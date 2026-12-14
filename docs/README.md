@@ -97,6 +97,7 @@
 | `0010-version-packaging-release.md` | maintainer | 版本单一来源、打包与发布门禁 | 决策记录 | 生效 |
 | `0011-test-baseline-and-truth.md` | maintainer | 测试基线以 CI/生成物为准、文档真相优先级、归档策略 | 决策记录 | 生效 |
 | `0012-v2.0.2-correctness-fixes.md` | maintainer | v2.0.2 正确性修复（`BUG-001`…`BUG-010`）的决策、允许的语义变更与回滚方式 | 决策记录 | 生效 |
+| `0013-v2.1-p1-correctness-fixes.md` | maintainer | v2.1 P1 正确性修复（`BUG-011`…`BUG-054` 中的 27 条）的决策、允许的语义变更与回滚方式 | 决策记录 | 生效 |
 
 ### 2.6 `docs/guides/` — 用户使用文档
 

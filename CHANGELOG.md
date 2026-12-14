@@ -43,6 +43,134 @@
 - **`BUG-010`（DDP 导出竞争）**：`training.export_best_onnx` 在 DDP 下仅 rank0 写
   `best.onnx` 与 `.json` sidecar，非 rank0 跳过；产物唯一、不再截断/损坏。
 
+### 正确性修复（P1，v2.1 修复批次，未发版）
+
+> P1 27 条（`BUG-011`…`BUG-054` 中的 27 条；`BUG-019` 与 `BUG-015` 同根因、随同一提交修复）
+> 已全部修复、未发版；决策、允许的语义变更与回滚方式见
+> [ADR-0013](docs/decisions/0013-v2.1-p1-correctness-fixes.md)，逐条触发条件/证据/回归测试见
+> [docs/todo/bugs.md](docs/todo/bugs.md) §3。以下按领域分组说明用户可感知的修复与影响面；
+> ⚠️ 标注的行为变更/breaking 项在文末汇总，升级前请先读。
+
+**模型语义**
+
+- **`BUG-011`（YOLOv9 PGI 辅助头 stride）**：辅助头改为按 `aux_stage_index` 对应骨干特征的
+  **真实 stride** 监督（官方配置 aux 头 stride 与 `loss.aux_strides` 均为 8），装配期校验模型/
+  损失 stride 一致、不一致抛 `ConfigError`。⚠️ 行为变更/历史结果不可比：PGI 辅助损失位置修正，
+  历史辅助损失/收敛曲线不可比。
+- **`BUG-015`（DETR 系 loss 归一化）**：DETR/DINO/YOLOv10/CenterNet/MaskFormer 损失改为
+  「**逐图独立归一化后对 batch 取均值**」，loss 不再随 `batch_size` 线性放大、等效学习率口径
+  固定。⚠️ 行为变更/历史结果不可比：单卡 `batch_size>1` 也受影响，历史 loss 曲线/best 判据
+  不可比。
+- **`BUG-019`（CenterNet focal）**：负样本 focal 权重改回 `(1-hm)^4`、归一化改为
+  `sum/num_pos`；无正样本时 loss=0 但保持计算图连通（避免 DDP 未使用参数）。⚠️ 行为变更/
+  历史结果不可比：历史 CenterNet 训练曲线不可比。
+- **`BUG-016`（可变形注意力）**：多尺度可变形注意力对 `(level, point)` 做**联合 softmax**，
+  权重在 `(L*P)` 维归一化。⚠️ 行为变更/历史结果不可比：DeformableDETR/RT-DETR-full 注意力
+  数值改变（参数形状不变）。
+- **`BUG-017`（GRN）**：GRN 改为 ConvNeXtV2 官方公式 `out = x + gamma * (x * Nx) + beta`
+  （补 identity 项、`beta` 加性），零初始化时支路不再恒 0。⚠️ 行为变更/历史结果不可比：
+  ConvNeXtV2 训练轨迹改变、历史曲线/权重不可比。
+- **`BUG-018`（Swin/SwinV2 注意力）**：`shift>0` 采用官方 region attention mask + 相对位置
+  偏置（移除此前的 lite 近似）。⚠️ 行为变更（breaking）：旧 checkpoint 因**新增 RPB 参数键**
+  不兼容（需重训或权重迁移）；窗口注意力数值与历史 lite 版本不同。
+- **`BUG-020`（CircleLoss）**：按官方公式改用归一化相似度、`alpha` 由 detach 的 cos 计算；
+  输入契约改为**余弦相似度**（`|cos|<=1`）或**显式 `scale`**（`CircleLossHead` 的 `s*cos` 须配
+  `scale=<head.s>`）。⚠️ 行为变更（breaking）：旧 `s*cos` 直接传入会抛 `ValueError`，历史
+  度量学习结果/调用方式不可比。
+- **`BUG-021`（ViT 非方形输入）**：ViT 按 `(H//p, W//p)` 推导 patch 网格，支持任意非方形输入；
+  H/W 不能被 `patch_size` 整除时抛 `ConfigError`（提示 pad 到整数倍），不再崩溃或静默重排 token。
+- **`BUG-022`（PANet 相邻同 stride）**：PANet 自底向上按相邻特征实际尺寸自适应融合（1:1 直连、
+  2:1 用 stride-2 卷积、其它比例最近邻插值），可与相邻同 stride 的骨干组合。⚠️ 行为变更：
+  同 stride 组合下对应 `downsample_convs` 成为未使用参数（DDP 需 `find_unused_parameters: true`，
+  见 `TD-041`）；历史 PANet 数值不同。
+- **`BUG-023`（多尺度检测头契约）**：多尺度检测头必须显式声明 `input_style="multi_scale"`；
+  `strides` 与特征层数不匹配时**构建期**抛 `ConfigError`（不再静默丢层或形状崩溃）。
+- **`BUG-024`（Mask2Former 多尺度）**：Mask2Former 使用**全部 PixelDecoder 层**进入 memory 与
+  mask 融合，其余层不再是无梯度死参数、DDP 可默认 `find_unused_parameters: false`；输出分辨率
+  契约不变。⚠️ 行为变更：CPU forward+backward 较「仅最细层」方案 **+17%**（已获用户接受，见
+  `TD-037`）；历史 Mask2Former 精度/轨迹不可比。
+- **`BUG-025`（AdaFace batch=1）**：AdaFace 在 `batch=1` 时按 `std=0` 回退（margin 退化为常数
+  `0.5m`），不再 NaN；`batch>=2` 官方无偏 std 口径不变。
+- **`BUG-026`（Mask2Former 空 mask 行）**：首轮 mask 全背景的 query 的 `attn_mask` 行由全
+  `-inf` 回退为全 0（该层退化为无 mask 注意力），softmax/loss 不再 NaN；混合 query 行为不变。
+
+**数据/配置**
+
+- **`BUG-012`（伪标签过滤）**：labelme 解析新增形状级 `pred_score` 读取与
+  `spec.parse.labelme.pred_score_field/min` 阈值（默认 `None`=不过滤，历史数据行为不变），
+  低于阈值的形状整条丢弃并计入 `meta.pseudo_dropped`；`check_dataset` 新增 `--pred-score-min`
+  伪标签审计。
+- **`BUG-013`（group 感知切分）**：新增 `splits.group_by`/`group_regex`，ratio 模式按 group
+  **整组分配**（同 group 不跨 train/val）；dir/list 模式只审计并告警；`SplitResult.stats["groups"]`
+  记录 `cross_split`，`check_dataset` 新增 `--group-audit`。
+- **`BUG-014`（分割 void/背景口径）**：`DVXDataset` 栅格化 void 消费 `spec.ignore_index`
+  （默认 255）；分割指标过滤 `ignore_index` 像素并支持 `exclude_background=True` 排除 0 号背景类
+  （默认仍含背景、历史行为不变，显式开启后与 Cityscapes 口径对齐）。
+- **`BUG-048`（预设类别 id）**：COCO/VOC/Cityscapes/ADE20K 预设类别 id 全部重映射为**连续
+  0-based**（COCO=80、Cityscapes=19、ADE20K=150、VOC det=20、VOC seg=21 含背景），并暴露
+  `id2label`/`label2id`/`num_classes`；非法原生 id 抛 `AnnotationError`。⚠️ 行为变更（breaking）：
+  历史预设标签映射/预训练结果不可比，旧原始 id checkpoint 不可直接复用。
+- **`BUG-049`（config schema 子键校验）**：`model`/`data`/`loss`/`metrics` 段增加子键校验：
+  `model`/`data` 未知子键由静默改为 `ConfigError`（`data` 段为**封闭白名单**），`loss`/`metrics`
+  按目标类构造签名做**动态白名单**（`**kwargs` 组件未知键仅告警）。⚠️ 行为变更（breaking）：
+  依赖未消费键透传的外部配置会从「静默忽略」变为报错。
+
+**训练**
+
+- **`BUG-028`（resume 产物）**：checkpoint schema 升到 **v2**（持久化 `history`/`history_epochs`）；
+  resume 后 `history.csv` 合并而非覆盖、`best_metrics.csv` 的 `best_epoch` 用**绝对 epoch**；
+  v1 旧 checkpoint 可读（历史置空）。⚠️ 行为变更（breaking）：旧外部工具/加载器需按
+  `schema_version` 升级。
+- **`BUG-029`（早停恢复 best）**：`restore_best_weights` 一律作用在**未包装**模型（剥离
+  `module.`/`_orig_mod.` 前缀并归一化 key），rank0 恢复后把完整 state_dict 广播到其它 rank；
+  DDP/compile 下不再静默零加载，单进程行为不变。
+- **`BUG-030`（metrics/loss 配置形态）**：`metrics`/`loss` 支持 YAML list（多损失按 `weight`
+  加权）、单 dict、`{指标名: 参数}` 映射与注册名字符串；空 list 表示显式不启用任何指标，
+  非法类型抛 `ConfigError`。
+- **`BUG-036`（LinearEval 指标）**：`LinearEvalTask` 未显式配置 metrics 时默认使用分类预设，
+  `monitor: val_accuracy` 能正常产出 `best.pt`/`best_metrics.csv`（显式 metrics 优先）。
+- **`BUG-037`（分类指标类空间）**：`num_classes=None` 时分类指标类空间随 batch **动态增长**
+  （不再静默丢类/reshape 崩）；显式固定 `num_classes` 时越界标签/预测改为明确 `ValueError`。
+  ⚠️ 行为变更：固定类数下越界输入从静默/崩溃变为可操作报错。
+
+**导出/推理**
+
+- **`BUG-042`（dynamo 导出训练态）**：dynamo 后端导出在临时 eval 上下文内执行（异常路径也恢复
+  调用方模型状态），ONNX 中 BN/Dropout 为推理态、输出与 PyTorch eval 一致。
+- **`BUG-043`（letterbox 反变换）**：`PreprocessMeta` 新增 `pad_left`/`pad_top`（默认 0），
+  `BoxSyncPad` 把实际 padding 偏移与 scale 写回 meta；反变换为 `x_orig=(x-pad_left)/sw`、
+  `y_orig=(y-pad_top)/sh`。⚠️ 行为变更：使用 padding 的检测框/mask 反变换由整体偏移变为正确
+  （无 padding 时结果不变）。
+- **`BUG-044`（MaskFormer full 推理）**：分割 `Predictor` 支持 dict 输出（MaskFormer/Mask2Former
+  full）：`mask`=语义类别图、`boxes/scores/labels`=实例；优先模型 `decode`，无 `decode` 的
+  自定义模型回退 `maskformer_decode`；`tools/infer.py` 可对 full 模式推理。
+
+**文档/工具**
+
+- **`BUG-054`（文档-实现口径校验）**：`tools/check_docs.py` 新增 `stale_claim.*` 文档-实现口径
+  机器校验（失效配置键、旧 DDP 卡数要求、DINO 去噪旧声明、未限定的 rank≠0 `val_*` 口径、
+  `ema_last.pt` 守卫声明 → error；合法历史语境缺 `BUG-`/`TD-` 链接 → warning），审计确认的
+  冲突文档已修正。
+
+**⚠️ 行为变更 / breaking 汇总（升级前必读）**
+
+- **loss 与注意力/骨干语义**：DETR 系 loss 归一化与 CenterNet 公式（`BUG-015`/`BUG-019`）、
+  可变形注意力联合 softmax（`BUG-016`）、GRN 官方公式（`BUG-017`）→ 历史 loss 曲线、训练轨迹与
+  模型结果不可比；Swin/SwinV2 加 mask + RPB（`BUG-018`）→ 旧 checkpoint 因新增 RPB 键不兼容。
+- **损失与骨干输入契约**：CircleLoss 需 cos 或显式 `scale`（`BUG-020`，旧 `s*cos` 直接传会报错）；
+  ViT 非方形/多尺度头/严格构建期校验（`BUG-021`/`BUG-023`，配置错误从静默变 `ConfigError`）。
+- **分割与推理语义**：Mask2Former 用全部 PixelDecoder 层（`BUG-024`，**性能 +17% 已获用户接受**，
+  输出契约/state_dict 兼容、历史数值不可比）；Predictor 支持 MaskFormer full dict（`BUG-044`）；
+  letterbox meta 新增 `pad_left`/`pad_top`（`BUG-043`）。
+- **标签与产物**：公开预设标签映射连续 0-based（`BUG-048`）→ 旧原始 id checkpoint 不可比；
+  checkpoint schema v2（`BUG-028`）→ 旧外部工具需升级；`num_classes` 固定时越界标签改
+  `ValueError`（`BUG-037`）。
+- **配置接受范围**：metrics/loss YAML list/dict 配置（`BUG-030`）；config 四 section 未知键
+  `ConfigError`、`data` 段封闭白名单（`BUG-049`）。
+- 其他行为变化：YOLOv9 PGI 辅助头 stride（`BUG-011`）、PANet 同 stride 融合与 DDP 未使用参数
+  （`BUG-022`，见 `TD-041`）、AdaFace `batch=1` 回退（`BUG-025`）、resume history 合并/绝对
+  epoch（`BUG-028`）、`LinearEvalTask` 默认指标（`BUG-036`）、dynamo 导出切 eval（`BUG-042`）。
+
 ### 文档体系重构（P0–P7，无代码行为变更）
 
 - 新增根级 [AGENTS.md](AGENTS.md)：agent 入口（环境/命令/目录/硬性约束/停手条件/PR 清单）。

@@ -78,7 +78,7 @@ python tools/export.py --config configs/classification/demo_synthetic.yaml \
 
 - 当前健康度、环境事实与测试基线以 [docs/todo/status.md](docs/todo/status.md) 为**全项目唯一来源**；本文件不复制数字。
 - 已知缺陷与规避方式见 [docs/todo/bugs.md](docs/todo/bugs.md)；明确未实现的能力边界见 [docs/todo/unimplemented.md](docs/todo/unimplemented.md)；技术债见 [docs/todo/tech-debt.md](docs/todo/tech-debt.md)。
-- 概览：单卡训练链路可用；多卡（DDP）与部分真实数据链路存在已知缺陷；GPU / DDP / AMP 在 CPU-only CI 中零覆盖，相关结论必须以真机验证为准。开始新工作前先读 `docs/todo/`。
+- 概览：单卡训练链路可用；v2.0.2/v2.1 正确性修复批次已完成（P0/P1 已修、未发版；逐条验收与剩余缺陷见 [docs/todo/bugs.md](docs/todo/bugs.md)，语义变更见 [docs/decisions/](docs/decisions/README.md) 的 ADR-0012/ADR-0013）。多卡（DDP）验证/检测/MaskFormer 等 P0 级缺陷已修复，但仍存 P2 工程项；真实数据链路的方法学保护（伪标签过滤、group 感知切分、排除背景类）需按指南显式开启；GPU / DDP / AMP 在 CPU-only CI 中零覆盖，相关结论必须以真机验证为准。开始新工作前先读 `docs/todo/`。
 
 ## 版本说明
 
