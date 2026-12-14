@@ -12,11 +12,11 @@
 | 项 | 值 | 来源 |
 |---|---|---|
 | 当前版本 | **v2.0.2**（已发布，2026-12-14；正确性收口：P0 10 条 + P1 27 条修复 + 发布门禁） | `dvisionix/__init__.py:26`（唯一来源） |
-| HEAD | **v2.0.2 发布提交**（发布门禁提交 `a4c48af` → 版本/CHANGELOG/文档发布提交；发布前基线 `ec434ad`，以 `git log` 为准） | `git log`（2026-12-14） |
-| 工作区 | **干净**；v2.0.2 发布准备 2 个提交（发布门禁 + 版本/CHANGELOG/文档）；P1 修复批次 26 个提交已合并（`f1b3675`…`5580b72`，BUG-011…BUG-054 中 27 条 P1 fixed，其中 BUG-019 与 BUG-015 同提交 `cf23da2`）；tags `v1.0.0`…`v2.0.1` 共 5 个（`v2.0.2` tag 由 Lead 验收后创建，本轮未 push/未打 tag） | `git status` / `git log` / `git tag` |
+| HEAD | **v2.0.2 发布 tag 提交**（发布门禁 `a4c48af` → 版本/CHANGELOG/发布文档 `653be20` → 本地 tag 记录提交；发布前基线 `ec434ad`；`git describe --tags` 可验证） | `git log` / `git describe --tags`（2026-12-14） |
+| 工作区 | **干净**；v2.0.2 发布准备 2 个提交（发布门禁 + 版本/CHANGELOG/文档）；P1 修复批次 26 个提交已合并（`f1b3675`…`5580b72`，BUG-011…BUG-054 中 27 条 P1 fixed，其中 BUG-019 与 BUG-015 同提交 `cf23da2`）；tags `v1.0.0`…`v2.0.1` + **本地 `v2.0.2`**（2026-12-14 创建）共 6 个；本轮未 push、未上传 PyPI） | `git status` / `git log` / `git tag` |
 | 进行中批次 | **v2.0.2 已发布**；下一批次 = **v2.1 真实数据可信度 + P2 剩余 18 条**（P2 清单见 [bugs.md](bugs.md) §4；v2.1 评估方法学/真实数据 baseline 见 [roadmap.md](roadmap.md)） | `docs/todo/bugs.md` / `docs/todo/roadmap.md` |
 | 最近发布 | **v2.0.2**（2026-12-14，正确性收口；本轮为本地发布准备，未 push/未上传 PyPI） | `CHANGELOG.md` 的 `[2.0.2]` 段 |
-| 发布物 | v2.0.2 本地构建：`dvisionix-2.0.2-py3-none-any.whl` + `dvisionix-2.0.2.tar.gz`（干净 venv 冒烟通过；构建目录不入库）；历史 v2.0.1 外层 `/data/lzy/DVisionix/DVisionix-v2.0.1.{bundle,tar.gz}` | 发布验证实测 |
+| 发布物 | v2.0.2 本地构建：`dvisionix-2.0.2-py3-none-any.whl` + `dvisionix-2.0.2.tar.gz`（干净 venv 冒烟通过；构建目录不入库）；源码快照外层 `/data/lzy/DVisionix/DVisionix-v2.0.2.{bundle,tar.gz}`（与 v2.0.1 同格式）；历史 v2.0.1 为 `/data/lzy/DVisionix/DVisionix-v2.0.1.{bundle,tar.gz}` | 发布验证实测 |
 
 ## 2. 环境事实（本批实测，2026-12-14）
 
@@ -93,3 +93,4 @@
 | 2026-12-14 | **P1 修复批次（BUG-011…BUG-054 共 27 条 fixed，26 个提交）**：全量 1567 passed / 1 skipped、快测 1544 / 1 / 23 deselected；同步 `bugs.md`（27 条 fixed + `fixed@commit` + 测试名 + 行为变更）、`roadmap.md`（v2.0.2 代码范围完成、v2.1 提前完成 19 条）、`tech-debt.md`（关闭 2 条、缩窄 9 条、新增 6 条 P1 遗留）、`unimplemented.md`（LIM-005/007/008 已实现、LIM-010 边界补充）、`docs/todo/README.md` 计数 | P1 修复后实测（`python -m pytest tests -q`） |
 | 2026-12-14 | **v2.0.2 发布门禁工程（TD-028 缩窄）**：release.yml 新增 `verify` job（tag-版本一致性 + 发布前快测）、`build` 加 `needs: verify`、sdist 内容与发行物版本校验；新增 `MANIFEST.in`、`tests/test_packaging.py` sdist/版本契约、`dev` extras 构建工具；新增 `ADR-0014` | 发布门禁提交 `a4c48af`；本地 YAML/脚本模拟 + 打包契约实测 |
 | 2026-12-14 | **v2.0.2 发布**：版本号 `2.0.1 → 2.0.2`（唯一来源）、CHANGELOG 新增 `[2.0.2]` 发布段（P0 10 + P1 27 + 文档体系与工程 + 发布门禁，无测试数字）、同步 `roadmap.md`（v2.0.2 done/released + 验收结论）、`tech-debt.md`、`AGENTS.md`、`README.md` 版本说明、ADR-0012/0013 元信息状态；契约文档「未发版」改为「已随 v2.0.2 发布」；inventory 重生成 | 本次发布准备实测（全量 1569/1、快测、打包、干净 venv） |
+| 2026-12-14 | **v2.0.2 本地 tag 与发布快照**：创建 annotated tag `v2.0.2`、外层源码包 `DVisionix-v2.0.2.{bundle,tar.gz}`；未 push、未上传 PyPI（发布链路需先登记 PyPI/TestPyPI environment） | 发布收尾实测 |
