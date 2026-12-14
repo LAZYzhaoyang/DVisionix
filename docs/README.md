@@ -1,9 +1,9 @@
 # DVisionix 文档索引
 
-> 状态: 草稿（P0 骨架；内容文档由 P2–P7 填充）
+> 状态: 生效（P1 文档同步后全量索引）
 > 受众: agent / 维护者 / 使用者
 > 更新触发: 新增、移动、删除文档；修改文档职责或更新触发条件时
-> 相关: [AGENTS.md](../AGENTS.md)、`docs/decisions/0001-docs-system.md`（待写）
+> 相关: [AGENTS.md](../AGENTS.md)、`docs/decisions/0001-docs-system.md`
 
 本页是**全项目文档地图**：每份文档的受众、内容、更新触发条件都在表中。目标：agent 不需要通读仓库就能找到「该改哪里、不能碰什么」；维护者知道「改代码时同步哪篇文档」；使用者只读 `guides/`。
 

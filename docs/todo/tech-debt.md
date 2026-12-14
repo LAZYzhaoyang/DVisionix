@@ -86,7 +86,7 @@
 
 | ID | 项 | 证据（file:line） | 影响 / 说明 | 建议优先级 |
 |---|---|---|---|---|
-| TD-037 | Mask2Former 多尺度改造的 CPU 训练微基准 +17%（`BUG-024` fixed@fd73b81 的代价） | `dvisionix/models/heads/segmentation/mask2former.py:77-139`（全部 PixelDecoder 层进入 memory 与 mask 融合）；对照方案为旧「仅最细层」实现；微基准由 P1 修复批次实测 | 正确性修复（消除死参数/恢复 DDP 默认可用）带来 CPU 训练性能代价 **+17%**，超过 `AGENTS.md` §5「性能回归 >10% 需人工决策」阈值 → **是否接受待用户决策**；GPU 上的相对开销待补测 | 高 |
+| TD-037 | Mask2Former 多尺度改造的 CPU 训练微基准 +17%（`BUG-024` fixed@fd73b81 的代价） | `dvisionix/models/heads/segmentation/mask2former.py:77-139`（全部 PixelDecoder 层进入 memory 与 mask 融合）；对照方案为旧「仅最细层」实现；微基准由 P1 修复批次实测 | 正确性修复（消除死参数/恢复 DDP 默认可用）带来 CPU 训练性能代价 **+17%**，超过 `AGENTS.md` §5「性能回归 >10% 需人工决策」阈值 → **用户已于 2026-12-14 接受**（决策记录见 `docs/decisions/0013-v2.1-p1-correctness-fixes.md`）；GPU 上的相对开销待补测 | 高 |
 | TD-038 | CircleLoss 契约变更（`BUG-020` fixed@a49e84b）只做 CPU/float32 与参考实现数值对拍，AMP（autocast bf16/fp16）训练未压测 | `dvisionix/models/losses/classification.py:109-190`（`logsumexp`/softplus/alpha）；`tests/test_models/test_circle_loss.py`（无 autocast 用例） | CircleLoss 的 logsumexp/softplus 在低精度下可能溢出或梯度失真；度量学习通常开 AMP → 训练稳定性未验证 | 中 |
 | TD-039 | 推理 `Results.mask`（语义类别图）在 ONNX 导出链路未专项验证 | `dvisionix/inference/predictors.py:672-735`（dict→decode 生成 mask）；`dvisionix/export/onnx_exporter.py`（只导 forward，不含 decode）；`LIM-012`（ONNX 不含 decode/NMS） | 导出只导 forward 原始预测，mask 的生成/布尔语义/消费端契约未纳入导出验证；部署端自行实现后处理时缺少对拍用例 | 中 |
 | TD-040 | P1 批次新增 DDP 语义（checkpoint schema v2 history 合并、EarlyStopping rank0 广播、Mask2Former 全层）仅在 CPU gloo 2 rank 验证，无多卡真机/多机 CI 覆盖 | `tests/test_training/test_ddp_mask2former.py`、`tests/test_training/test_early_stopping_restore.py:387`（CPU gloo 2 rank）；`tests/test_training/test_resume_history.py`（单进程） | NCCL/多机下的广播、恢复与 history 合并未验证；多机能力本身仍未实现（`LIM-010`）；发布前建议 2 卡 NCCL 复跑（P1 批次已人工通过检测/分类回归） | 中 |
@@ -100,4 +100,4 @@
 3. **v2.2 部署批次**：TD-020、TD-021（性能）、TD-032（依赖声明）、TD-039（导出 mask 语义验证）。
 4. **v3 模型库瘦身**：TD-005、TD-011、TD-013、TD-016、TD-017 决策「补齐语义或移出核心集」，见 `roadmap.md` 的 RM-v3-03（TD-012 已随 `BUG-018` 关闭）。
 5. **P0 修复批次遗留**：TD-034（`train_*` 标量口径）随 v2.0.2 DDP 收口；TD-035（框细化概率空间）随 v2.1 检测正确性；TD-036（公开数据集真实链路 E2E）v2.1 前补最小 E2E 或文档标注。
-6. **P1 修复批次遗留**：TD-037（Mask2Former +17% 性能，**发布前需用户决策**）、TD-038（CircleLoss AMP）、TD-039（mask ONNX）、TD-040（DDP 新语义真机/多机验证）、TD-041（PANet 同 stride 死参数）、TD-042（两处白名单偏保守）随对应批次清理；`TD-012`、`TD-031` 已关闭，保留条目不复用编号。
+6. **P1 修复批次遗留**：TD-037（Mask2Former +17% 性能，**已获用户接受并记入 ADR-0013**）、TD-038（CircleLoss AMP）、TD-039（mask ONNX）、TD-040（DDP 新语义真机/多机验证）、TD-041（PANet 同 stride 死参数）、TD-042（两处白名单偏保守）随对应批次清理；`TD-012`、`TD-031` 已关闭，保留条目不复用编号。
