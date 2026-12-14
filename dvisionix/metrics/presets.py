@@ -5,7 +5,7 @@
 
 两种入口：
 - get_preset_metrics(task_type, num_classes=...)：函数式快捷入口，返回 MetricCollection。
-- ClassificationMetrics / SegmentationMetrics / DetectionMetrics：预设类，
+- ClassificationMetrics / MultiLabelMetrics / SegmentationMetrics / DetectionMetrics：预设类，
   它们既是"开箱即用的默认组合"，也是"如何基于 BaseMetric + 原子指标封装自定义
   Metrics 类"的参考范例——使用者可仿照它们实现自己的组合指标。
 """
@@ -17,6 +17,13 @@ from .base import BaseMetric
 from .classification import Accuracy, F1Score, Precision, Recall
 from .collection import MetricCollection
 from .detection import MeanAveragePrecision
+from .multilabel import (
+    MultiLabelAccuracy,
+    MultiLabelAveragePrecision,
+    MultiLabelF1Score,
+    MultiLabelPrecision,
+    MultiLabelRecall,
+)
 from .segmentation import MeanIoU, PixelAccuracy
 
 
@@ -28,6 +35,37 @@ def _classification_metrics(
         Precision(num_classes=num_classes, average=average),
         Recall(num_classes=num_classes, average=average),
         F1Score(num_classes=num_classes, average=average),
+    ]
+
+
+def _multilabel_metrics(
+    num_classes: Optional[int] = None,
+    average: str = "macro",
+    threshold: float = 0.5,
+    from_logits: bool = True,
+) -> List[BaseMetric]:
+    """多标签分类默认指标：exact-match accuracy + macro P/R/F1 + 逐类 AP 宏平均。"""
+    return [
+        MultiLabelAccuracy(num_classes=num_classes, threshold=threshold, from_logits=from_logits),
+        MultiLabelPrecision(
+            num_classes=num_classes,
+            average=average,
+            threshold=threshold,
+            from_logits=from_logits,
+        ),
+        MultiLabelRecall(
+            num_classes=num_classes,
+            average=average,
+            threshold=threshold,
+            from_logits=from_logits,
+        ),
+        MultiLabelF1Score(
+            num_classes=num_classes,
+            average=average,
+            threshold=threshold,
+            from_logits=from_logits,
+        ),
+        MultiLabelAveragePrecision(num_classes=num_classes, from_logits=from_logits),
     ]
 
 
@@ -64,14 +102,20 @@ def get_preset_metrics(
     """返回某任务的默认指标组合（MetricCollection）。
 
     Args:
-        task_type: 'classification' / 'segmentation' / 'detection'。
-        num_classes: 类别数（分割/检测必填，分类可选）。
+        task_type: 'classification' / 'multi_label' / 'segmentation' / 'detection'。
+        num_classes: 类别数（分割/检测必填，分类可选；多标签为标签数 K，可选）。
         **kwargs: 传给具体指标的额外参数（如 average / ignore_index /
-            exclude_classes / exclude_background / use_torchmetrics）。
+            exclude_classes / exclude_background / use_torchmetrics；
+            多标签还支持 threshold / from_logits）。
     """
     if task_type == "classification":
         average = kwargs.pop("average", "macro")
         return MetricCollection(_classification_metrics(num_classes, average))
+    if task_type == "multi_label":
+        average = kwargs.pop("average", "macro")
+        threshold = kwargs.pop("threshold", 0.5)
+        from_logits = kwargs.pop("from_logits", True)
+        return MetricCollection(_multilabel_metrics(num_classes, average, threshold, from_logits))
     if task_type == "segmentation":
         ignore_index = kwargs.pop("ignore_index", 255)
         exclude_classes = kwargs.pop("exclude_classes", ())
@@ -132,6 +176,35 @@ class ClassificationMetrics(_PresetMetric):
 
 
 @METRICS.register()
+@METRICS.register(name="multi_label_metrics")
+class MultiLabelMetrics(_PresetMetric):
+    """多标签分类默认指标组合：ml_accuracy / ml_precision / ml_recall / ml_f1 / ml_map。
+
+    ``num_classes`` 为标签数 K（None 时由 batch 动态推断）；``average`` 控制
+    P/R/F1 的归约方式（默认 macro，活跃标签平均）；``threshold``/``from_logits``
+    透传给各原子指标（默认 logits + sigmoid(>=0.5)）。
+    """
+
+    def __init__(
+        self,
+        num_classes: Optional[int] = None,
+        average: str = "macro",
+        threshold: float = 0.5,
+        from_logits: bool = True,
+        name: str = "multi_label",
+    ):
+        super().__init__(
+            name,
+            _multilabel_metrics(
+                num_classes=num_classes,
+                average=average,
+                threshold=threshold,
+                from_logits=from_logits,
+            ),
+        )
+
+
+@METRICS.register()
 @METRICS.register(name="segmentation_metrics")
 class SegmentationMetrics(_PresetMetric):
     """分割默认指标组合：mIoU / pixel_accuracy。
@@ -173,6 +246,7 @@ class DetectionMetrics(_PresetMetric):
 __all__ = [
     "get_preset_metrics",
     "ClassificationMetrics",
+    "MultiLabelMetrics",
     "SegmentationMetrics",
     "DetectionMetrics",
 ]

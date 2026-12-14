@@ -6,10 +6,13 @@
 设计：原子指标（可自由组合）+ MetricCollection（组合容器）+ 预设组合。
 
 - 原子指标：Accuracy / TopKAccuracy / Precision / Recall / F1Score（分类），
+  MultiLabelAccuracy / MultiLabelPrecision / MultiLabelRecall / MultiLabelF1Score /
+  MultiLabelAveragePrecision（多标签分类，``BUG-041``），
   MeanIoU / PixelAccuracy / DiceScore（分割），MeanAveragePrecision（检测）。
 - 组合：MetricCollection([...]) 接受实例 / 配置字典 / 字符串，可混用。
 - 预设：get_preset_metrics(task_type, num_classes=...) 或
-  ClassificationMetrics / SegmentationMetrics / DetectionMetrics（预设组合 + 自定义范例）。
+  ClassificationMetrics / MultiLabelMetrics / SegmentationMetrics / DetectionMetrics
+  （预设组合 + 自定义范例）。
 - 所有指标都注册到全局 METRICS 注册表，可配置驱动构建。
 """
 
@@ -17,10 +20,18 @@ from .base import BaseMetric
 from .classification import Accuracy, F1Score, Precision, Recall, TopKAccuracy
 from .collection import MetricCollection, build_single_metric
 from .detection import MeanAveragePrecision
+from .multilabel import (
+    MultiLabelAccuracy,
+    MultiLabelAveragePrecision,
+    MultiLabelF1Score,
+    MultiLabelPrecision,
+    MultiLabelRecall,
+)
 from .panoptic import PanopticQuality
 from .presets import (
     ClassificationMetrics,
     DetectionMetrics,
+    MultiLabelMetrics,
     SegmentationMetrics,
     get_preset_metrics,
 )
@@ -33,6 +44,11 @@ __all__ = [
     "Precision",
     "Recall",
     "F1Score",
+    "MultiLabelAccuracy",
+    "MultiLabelPrecision",
+    "MultiLabelRecall",
+    "MultiLabelF1Score",
+    "MultiLabelAveragePrecision",
     "MeanIoU",
     "PixelAccuracy",
     "MaskAveragePrecision",
@@ -43,6 +59,7 @@ __all__ = [
     "build_single_metric",
     "get_preset_metrics",
     "ClassificationMetrics",
+    "MultiLabelMetrics",
     "SegmentationMetrics",
     "DetectionMetrics",
 ]
