@@ -62,19 +62,20 @@ epoch 汇总时展开为 `key_0 / key_1 / ...`（`DR-TRAIN-02`），指标自身
 | `task_type` | 返回成员 | 额外 kwargs |
 |---|---|---|
 | `classification` | `Accuracy` + `Precision` + `Recall` + `F1Score` | `average`（默认 `macro`） |
-| `segmentation` | `MeanIoU` + `PixelAccuracy` | `ignore_index`（默认 255） |
+| `segmentation` | `MeanIoU` + `PixelAccuracy` | `ignore_index`（默认 255）、`exclude_classes` / `exclude_background`（报告口径过滤，默认不排除） |
 | `detection` | `MeanAveragePrecision` | 透传给该指标（`iou_thresholds` / `use_torchmetrics` 等） |
 | 其它 | 抛 `ValueError` | — |
 
 分割/检测的 `num_classes` 必需（`None` 会导致构造失败）；分类的 `num_classes=None`
-时走混淆矩阵自动推断（已知缺陷 `BUG-037`）。
+时混淆矩阵类空间**随 batch 动态增长**（`BUG-037` fixed@64fe8f7），后续 batch 出现更大类别
+会扩容并只告警一次，不再静默丢类或 reshape 崩溃。
 
 #### C-MET-04 预设类
 
 | 类（注册名） | 签名 | 说明 |
 |---|---|---|
 | `ClassificationMetrics`（`classification_metrics`） | `(num_classes=None, average="macro", name="classification")` | 预设组合；也是自定义组合指标的参考实现 |
-| `SegmentationMetrics`（`segmentation_metrics`） | `(num_classes, ignore_index=255, name="segmentation")` | mIoU + pixel_accuracy |
+| `SegmentationMetrics`（`segmentation_metrics`） | `(num_classes, ignore_index=255, name="segmentation", *, exclude_classes=(), exclude_background=False, **kwargs)` | mIoU + pixel_accuracy；排除参数透传给两个原子指标 |
 | `DetectionMetrics`（`detection_metrics`） | `(num_classes, name="detection", **kwargs)` | mAP / mAP_50 / mAP_75 |
 
 三者都继承 `_PresetMetric`（内部持 `MetricCollection` 并委托 `reset/update/compute`），
@@ -94,9 +95,10 @@ epoch 汇总时展开为 `key_0 / key_1 / ...`（`DR-TRAIN-02`），指标自身
 | 项 | 内容 |
 |---|---|
 | 签名 | `(num_classes: Optional[int] = None, average: str = "macro", name: str = ...)`；默认名分别为 `precision` / `recall` / `f1` |
-| update | `(logits, targets)`，累积混淆矩阵；`targets<0` 或 `>=num_classes` 的样本被过滤 |
+| update | `(logits, targets)`，累积混淆矩阵；`targets<0`（ignore 约定）样本过滤 |
 | average | `macro` / `micro` / `weighted` / `none`；`none` 返回逐类 list；其它值抛 `ValueError` |
-| `num_classes=None` | 按首次 `update` 见到的最大标签推断并固定矩阵尺寸；后续出现更大标签/类别时不会扩矩阵 → 静默错算或 `ValueError`（`BUG-037`） |
+| `num_classes=None` | 类空间随 batch **动态扩展**：后续 batch 出现更大标签/预测时扩容混淆矩阵（保留旧计数、新增行列补零）并在整个生命周期只告警一次；`reset` 保留已扩展类空间（`BUG-037` fixed@64fe8f7） |
+| 固定 `num_classes` | 类空间是固定契约：标签或预测 `>=num_classes` 抛明确 `ValueError`（提示改成 None 自动推断或修正类别数），不再静默过滤（`BUG-037` fixed@64fe8f7） |
 
 ### 2.5 分割原子指标
 
@@ -104,13 +106,16 @@ epoch 汇总时展开为 `key_0 / key_1 / ...`（`DR-TRAIN-02`），指标自身
 
 | 指标（注册名） | 签名 | compute |
 |---|---|---|
-| `MeanIoU`（`mean_iou`） | `(num_classes, ignore_index=255, per_class=False, name="mIoU")` | 仅对 `union>0` 的类求均值；`per_class=True` → list |
-| `PixelAccuracy`（`pixel_accuracy`） | `(num_classes, ignore_index=255, name="pixel_accuracy")` | 全像素正确率 |
-| `DiceScore`（`dice_score`） | `(num_classes, ignore_index=255, per_class=False, name="dice")` | 逐类 Dice 后取均值（`denom>0` 的类） |
+| `MeanIoU`（`mean_iou`） | `(num_classes, ignore_index=255, per_class=False, name="mIoU", *, exclude_classes=(), exclude_background=False)` | 仅对 `union>0` 的类求均值；`per_class=True` → list；被排除类从逐类均值中剔除（`per_class` 时其位置为 `nan`） |
+| `PixelAccuracy`（`pixel_accuracy`） | `(num_classes, ignore_index=255, name="pixel_accuracy", *, exclude_classes=(), exclude_background=False)` | 全像素正确率；被排除类的 GT 像素不参与统计 |
+| `DiceScore`（`dice_score`） | `(num_classes, ignore_index=255, per_class=False, name="dice", *, exclude_classes=(), exclude_background=False)` | 逐类 Dice 后取均值（`denom>0` 的类），被排除类剔除 |
 
 三者的 `update` 均为 `(logits, targets)`：先 `argmax(dim=1)`，按 `ignore_index` 与非法标签
-过滤后累积混淆矩阵。背景类是否计入 mIoU 取决于类别表与 `ignore_index` 的实际取值——
-DVX 分割把 `__background__` 当作 0 号类计入 → `BUG-014`。
+过滤后累积混淆矩阵。**报告口径过滤（`BUG-014` fixed@971fa13）**：`exclude_classes` 把指定
+类别 id 从指标聚合中剔除，`exclude_background=True` 等价于把 0 号类（DVX 的
+`__background__`）加入排除集；二者只影响**报告口径**，不改变混淆矩阵本身的 FP/FN 记录。
+默认不排除（保持历史含背景口径）；Cityscapes 口径需显式开启。分割训练侧的
+`SegmentationTask.validation_step` 同样按 `ignore_index` 过滤无效像素（`training/tasks/segmentation.py:78`），指标与训练侧口径保持一致。
 
 #### C-MET-08 `MaskAveragePrecision`
 
@@ -166,6 +171,8 @@ DVX 分割把 `__background__` 当作 0 号类计入 → `BUG-014`。
 | 命名与汇总 | `name` 是 collection 的 key，重名被拒绝；`compute` 的 dict 键由成员名或成员自带键决定 | `DR-TRAIN-02` |
 | 非标量展开 | `per_class`/`average="none"` 的 list 在 epoch 汇总时展开为 `key_i`，不取均值 | `DR-TRAIN-02` |
 | 前缀 | 任务指标以 `val_<name>` 进入 epoch 日志；多任务为 `<task>_<metric>` | `DR-TRAIN-02` |
+| 分类类空间 | `num_classes=None` 时混淆矩阵随 batch 动态扩容（只告警一次、reset 保留）；显式固定 `num_classes` 时越界标签/预测抛 `ValueError`（`BUG-037` fixed@64fe8f7） | `C-MET-06` |
+| 分割报告口径 | `exclude_classes` / `exclude_background` 只影响指标聚合口径、不改变混淆矩阵 FP/FN；默认不排除（历史含背景口径），Cityscapes 口径显式开启（`BUG-014` fixed@971fa13） | `C-MET-07` |
 | 指标口径变更 | 属高风险：必须 ADR + CHANGELOG，否则历史实验不可比（`AGENTS.md` §4.3、§5） | — |
 
 ## 4. 错误、降级与可选依赖
@@ -176,9 +183,12 @@ DVX 分割把 `__background__` 当作 0 号类计入 → `BUG-014`。
   并回退内置实现；`numpy` 为必需依赖。
 - 空状态：各指标 `compute()` 在无数据时返回 `0.0` / 全 0 dict，不抛错（训练初期指标为 0
   是正常现象，不应据此判定失败）。
-- 已知偏差：`BUG-014`（分割背景计入 mIoU）、`BUG-037`（`num_classes=None` 类空间不增长）、
-  `BUG-038`（PQ 边界）、`BUG-039`（MaskAP 内存）、`BUG-040`（torchmetrics -1）、
-  `BUG-041`（多标签套分类指标）。
+- 已修复（v2.0.2/v2.1 P1 批次 `ADR-0013`）：`BUG-014`（分割 void `ignore_index` 过滤 +
+  `exclude_background`/`exclude_classes` 报告口径）、`BUG-037`（分类指标 `num_classes=None`
+  动态扩容 / 固定越界 `ValueError`）、`BUG-036`（`LinearEvalTask` 默认指标，训练侧见
+  `05-training.md`）不再列为待修。
+- 已知偏差（仍 open）：`BUG-038`（PQ 匹配 `>=0.5` 应为 `>0.5`、SQ 口径待核）、`BUG-039`
+  （MaskAP 内存/耗时）、`BUG-040`（torchmetrics `-1` 哨兵）、`BUG-041`（多标签套分类指标）。
 
 ## 5. 兼容性
 
@@ -187,7 +197,12 @@ DVX 分割把 `__background__` 当作 0 号类计入 → `BUG-014`。
 - `MetricCollection.compute()` 的合并规则变更属破坏性变更；`add()` 从「静默重复」改为
   「重名报错」是 v1.1 的行为变化（历史脚本若重复添加同名指标需改名）。
 - `PanopticQuality` 的内部实现（v1.1 起包围盒粗筛）数值不变，属性能优化。
-- 指标口径修复（如分割 ignore_index、背景类）必须同步 ADR-0009 与 CHANGELOG，旧指标不可直接比较。
+- 指标口径修复（如分割 ignore_index、背景类）必须同步 ADR 与 CHANGELOG，旧指标不可直接比较。
+- v2.0.2/v2.1 P1 批次（`ADR-0013`，未发版）：分类指标 `num_classes=None` 的类空间改为动态
+  扩容、固定 `num_classes` 越界改为 `ValueError`（历史「静默过滤」结果不可比）；分割指标
+  新增 `exclude_classes`/`exclude_background` 报告口径（默认不排除，历史含背景口径不变，显式
+  开启后与 Cityscapes 口径对齐）；分割 `update` 过滤 void `ignore_index` 像素。默认口径
+  不变，显式启用属行为变更。
 
 ## 6. 与 inventory 的一致性
 

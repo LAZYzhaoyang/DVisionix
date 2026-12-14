@@ -3,7 +3,7 @@
 > 状态: 生效
 > 受众: agent
 > 更新触发: 修改 `Sample` 字段语义、几何 transforms、检测头输出契约、`decode` 输出、mask 的 dtype/背景/ignore 语义、颜色约定或 collate 时必须同步本页
-> 相关: `DR-BOX-01`–`DR-BOX-09`、`ADR-0009`、`ADR-0012`、`BUG-014`、`BUG-023`、`BUG-043`、[docs/README.md](../README.md)
+> 相关: `DR-BOX-01`–`DR-BOX-09`、`ADR-0009`、`ADR-0012`、`ADR-0013`、`BUG-008`、`BUG-014`、`BUG-043`、[docs/README.md](../README.md)
 
 这些规则此前只散落在代码注释、docstring 与历史计划里。违反它们的代码通常**不会崩**，而是静默产出错位的框、错误的掩码或不可比的指标。本页把「哪一层用什么坐标」讲清楚，并给出每条规则的可执行判断与证据。
 
@@ -22,7 +22,7 @@
 两个容易忽略的边界条件：
 
 - `decode` 的像素 xyxy **允许**取到 `img_w`/`img_h`（含边界），因此消费方负责最终 clip（`inference/predictors.py:420-436`）；数据层则要求 `x1<=x2<=W`、`y1<=y2<=H`，两者不是同一约束。
-- `image_hw` 指的是**模型实际看到**的图像尺寸（即预处理/几何变换之后的尺寸），不是原图尺寸；推理侧反变换靠 `PreprocessMeta`/`meta["scale"]` 完成，当前 padding/letterbox 没有逆变换元数据（`BUG-043`）。
+- `image_hw` 指的是**模型实际看到**的图像尺寸（即预处理/几何变换之后的尺寸），不是原图尺寸；推理侧反变换靠 `PreprocessMeta`/`meta["scale"]` 完成。`BUG-043` fixed@b73e63f 起 `PreprocessMeta` 增加 `pad_left`/`pad_top`，`BoxSyncPad` 把实际 padding 偏移与 scale 写回 `sample["meta"]`，反变换先减 offset 再除 scale（无 padding 时 offset=0，历史结果不变）。
 
 ### 1.2 常见误用（这些写法违反了本页规则）
 
@@ -43,8 +43,8 @@
 | `DR-BOX-03` | 裁剪 on_small=error；检测训练管线先 1.1× resize 再裁 | 否则随机裁剪退化成恒等、增强失效 | `data/transforms/geometric.py:55-87,183-209`；`data/transforms/__init__.py:123-133` | `tests/test_data/test_transforms.py`（detection pipeline 用例） | 生效 |
 | `DR-BOX-04` | decode 输出像素 xyxy 且首两个位置参数为 (preds, image_hw) | 推理/验证/指标都按像素 xyxy 消费 | `models/detectors/base.py:96-140`；`tasks/detection.py:84-90` | `tests/test_model_contracts.py` | 生效 |
 | `DR-BOX-05` | 头坐标格式按家族分层，decode 与 head 必须成对 | 归一化/stride 语义只在成对实现内自洽 | `heads/detection/detr.py:19-22`、`heads/detection/yolo.py:16-20`、`heads/detection/fcos.py:19-21` | `tests/test_models/test_decode_correctness.py` | 生效 |
-| `DR-BOX-06` | mask=int64；分类 ignore=-100 与分割 ignore=255 两套语义不得混用；**分割 spec 的 `classes[0]` 必须是 `__background__`**（已生效） | 混用会把背景当类别或把类别当忽略；背景类错位会让背景像素被当 0 号前景类 | `models/losses/classification.py:19-33`；`models/losses/segmentation.py:21-30`；`data/spec/schema.py:59,411-418` | 人工评审 + `tests/test_metrics` + `tests/test_data/test_seg_background.py` | 生效（背景类校验 `BUG-009` fixed@751da65）；`ignore_index` 空转/背景计入 mIoU 仍待修（`BUG-014`） |
-| `DR-BOX-07` | DVX 栅格化：背景=0、int64、按需生成；分割 spec 强制 0 号背景类（已生效） | 常驻掩码会吃掉内存；背景语义必须唯一 | `data/parsers/rasterize.py:43-94`；`data/dvx_dataset.py:209-210,247-255`；`data/spec/schema.py:411-418` | `tests/test_data/test_dvx_dataset.py`、`test_mask_dtype.py`、`tests/test_data/test_seg_background.py` | 生效（背景类校验 `BUG-009` fixed@751da65）；`ignore_index` 未消费仍待修（`BUG-014`） |
+| `DR-BOX-06` | mask=int64；分类 ignore=-100 与分割 ignore=255 两套语义不得混用；**分割 spec 的 `classes[0]` 必须是 `__background__`**；分割 void 像素必须以 `spec.ignore_index` 栅格化并被指标/损失过滤；背景类是否计入 mIoU 由 `exclude_classes`/`exclude_background` 报告口径决定（默认计入，Cityscapes 口径显式排除） | 混用会把背景当类别或把类别当忽略；背景类错位会让背景像素被当 0 号前景类；void 不落地会让 `ignore_index` 空转 | `models/losses/classification.py:19-33`；`models/losses/segmentation.py:21-30`；`metrics/segmentation.py:60-275`；`data/spec/schema.py:59,191-205,396-418`；`data/dvx_dataset.py:185-192,267-300` | `tests/test_data/test_seg_background.py`、`tests/test_data/test_seg_ignore_index.py`、`tests/test_metrics/test_seg_ignore_background.py` | 生效（`BUG-009` fixed@751da65、`BUG-014` fixed@971fa13） |
+| `DR-BOX-07` | DVX 栅格化：背景=0、int64、按需生成；分割 spec 强制 0 号背景类；`ignore_segments`（`parse.labelme.void_labels` 命中）以 `spec.ignore_index` **覆盖**类别多边形（void 优先、后写覆盖先写；无 void 标注时不出现 ignore 像素） | 常驻掩码会吃掉内存；背景语义必须唯一；void 不落地会让 ignore 空转 | `data/parsers/rasterize.py:43-94`；`data/dvx_dataset.py:185-192,267-300`；`data/spec/schema.py:191-205,411-418` | `tests/test_data/test_dvx_dataset.py`、`tests/test_data/test_seg_ignore_index.py`、`tests/test_data/test_seg_background.py` | 生效（`BUG-009` fixed@751da65、`BUG-014` fixed@971fa13） |
 | `DR-BOX-08` | 内存图像 RGB；单条管线只做一次归一化 | BGR/RGB 混淆让预训练权重复现失效；重复归一化不可逆 | `data/base.py:98-117`；`data/transforms/__init__.py:129-133` | `tests/test_data/test_transforms.py`、`tests/test_inference` | 生效 |
 | `DR-BOX-09` | collate：检测 boxes/labels 变长 list、分割 mask stack；缺省时 `BaseDataset` 回退子类类级 `collate_fn`（解包 staticmethod） | 变长字段不能用默认 collate；实例属性遮蔽类属性会让预设首个 batch 崩溃 | `data/collate.py:16-36`；`data/dvx_dataset.py:390-396`；`data/base.py:77-87` | `tests/test_data/test_data.py`、`tests/test_data/test_preset_collate.py`、E2E 门禁 | 生效（`BUG-008` fixed@b0dd1ee） |
 
@@ -59,7 +59,7 @@
 | 代码位置 | 实现：`dvisionix/data/sample.py:13-15`（契约）、`dvisionix/data/transforms/geometric.py:9-10`、`dvisionix/data/dvx_dataset.py:371-387`（`_detection_arrays` 强制 float32/int64 并校验数量）、`dvisionix/data/parsers/labelme.py:322-334`（min/max 转 xyxy）。消费/守护：`dvisionix/data/transforms/geometric.py:23-38`、`dvisionix/data/transforms/labels.py:28-38`（`BoxesToTensor` 固定 dtype）。 |
 | 检查方式 | `tests/test_data/test_dvx_parsers.py`、`tests/test_data/test_dvx_dataset.py`、`tests/test_data/test_transforms.py`；代码断言见 `_detection_arrays` 与 `_validate_boxes_labels`。 |
 | 违反后果 | 标签与框错位或坐标被当成归一化值，loss 正常下降但 mAP 无意义。 |
-| 关联 | `DR-BOX-02`、`DR-BOX-05`；契约见 `docs/contracts/03-data.md`（P2 交付）。 |
+| 关联 | `DR-BOX-02`、`DR-BOX-05`；契约见 `docs/contracts/03-data.md`。 |
 
 ### DR-BOX-02 几何变换同步 image/boxes/mask 且退化框同步过滤
 
@@ -67,10 +67,10 @@
 |---|---|
 | 规则 | 任何几何变换必须「同一参数」作用于 `image`、`boxes`、`mask`（mask 用最近邻），并在变换后丢弃 w<=0 或 h<=0 的退化框，同时用同一布尔掩码裁剪 `labels`；入口发现 boxes/labels 长度不一致必须立即报错而不是继续处理。 |
 | 原因 | 历史上靠「看起来正常」的错误样本静默污染训练；退化框同步过滤与数量校验是 `ADR-0009` 的基础不变量。 |
-| 代码位置 | 实现：`dvisionix/data/transforms/geometric.py:102-136`（resize+clip）、`149-164`（hflip）、`187-209`（crop）、`224-238`（pad）。消费/守护：`data/transforms/geometric.py:23-38`（数量校验）、`41-52`（`_filter_invalid_boxes`）、`data/transforms/__init__.py:129-133`（检测预设按序组合）。 |
+| 代码位置 | 实现：`dvisionix/data/transforms/geometric.py:102-136`（resize+clip）、`149-164`（hflip）、`187-209`（crop）、`214-295`（pad、含 `pad_left`/`pad_top` 与 meta 写回）。消费/守护：`data/transforms/geometric.py:23-38`（数量校验）、`41-52`（`_filter_invalid_boxes`）、`data/transforms/__init__.py:129-133`（检测预设按序组合）。 |
 | 检查方式 | `tests/test_data/test_transforms.py` 的 `test_geometric_crop_keeps_image_boxes_mask_in_sync`、`test_mismatched_boxes_and_labels_raise`、`test_box_sync_resize_with_mask`。 |
 | 违反后果 | 框与像素错位、mask 与标签错位；检测/分割指标不可比。 |
-| 关联 | `DR-BOX-03`、`DR-BOX-04`；`BUG-043`（padding/letterbox 尚无逆变换元数据）。 |
+| 关联 | `DR-BOX-03`、`DR-BOX-04`；`BUG-043`（fixed：padding 偏移写回 meta，反变换可逆）。 |
 
 ### DR-BOX-03 裁剪 on_small=error、检测管线先 1.1× resize
 
@@ -92,7 +92,7 @@
 | 代码位置 | 实现：`dvisionix/models/detectors/base.py:96-140`（`decode` 签名 + `detr_decode` 归一化→像素）、`detectors/fcos.py:69-143`、`detectors/yolo.py:59-126`（clamp 到 img_w/img_h）、`detectors/dino.py:41-50`。消费/守护：`training/tasks/detection.py:84-90`（无条件传 3 个阈值关键字）、`inference/predictors.py:411-436`（反变换回原图像素）、`tests/test_model_contracts.py:35,77-94`（关键字与参数顺序门禁）。 |
 | 检查方式 | `tests/test_model_contracts.py`（全部已注册检测器参数化）；`tests/test_models/test_decode_correctness.py` 用受控输入锁定 (label, box) 对应关系。 |
 | 违反后果 | 推理框错位/漏检；mAP 与可视化全部不可信。 |
-| 关联 | `DR-BOX-01`、`DR-MODEL-03`；`BUG-043`（letterbox 反变换缺失）。 |
+| 关联 | `DR-BOX-01`、`DR-MODEL-03`；`BUG-043`（fixed：推理反变换先减 padding offset 再除 scale）。 |
 
 ### DR-BOX-05 头坐标格式分层（DETR 归一化 cxcywh / YOLO ltrb / FCOS）
 
@@ -105,27 +105,27 @@
 | 违反后果 | 框位置/尺寸系统性偏移；训练 loss 正常、指标全错。 |
 | 关联 | `DR-BOX-04`、`DR-MODEL-03`、`DR-MODEL-13`；`BUG-005`（DINO 去噪目标坐标错误，fixed@52a621b）。 |
 
-### DR-BOX-06 mask=int64 与 ignore 语义（分类 -100 vs 分割 255 不混用）
+### DR-BOX-06 mask=int64 与 ignore 语义（分类 -100 vs 分割 255 不混用；void 与背景报告口径）
 
 | 字段 | 内容 |
 |---|---|
-| 规则 | 分割 mask 在整条链路上必须是 `int64 (H,W)`；分类任务用 PyTorch 语义 `ignore_index=-100`（`CrossEntropyLoss` 默认），分割任务用像素语义 `ignore_index=255`（`MeanIoU` 等指标默认），两套值不得互相复用；背景像素值由数据集定义（DVX=0），不得与 255 混为一谈。**分割 spec 额外强制 `classes[0] == "__background__"`**（`SEGMENTATION_BACKGROUND_CLASS`），否则背景像素会被当作 0 号前景类。 |
-| 原因 | -100 是「不参与分类损失的样本标签」，255 是「不参与分割指标/损失的像素值」。混用会让背景被当成类别参与 mIoU，或让 ignore 永远不命中（`BUG-014`）；0 号非背景会让背景语义整体错位（`BUG-009`）。 |
-| 代码位置 | 实现：`dvisionix/data/sample.py:15`（mask dtype）、`data/base.py:119-133`（`load_mask`）、`models/losses/classification.py:19-33`（`-100`）、`models/losses/segmentation.py:21-30`（排除 255/越界）、`metrics/segmentation.py:24-55`（`ignore_index=255` 过滤）、`data/spec/schema.py:59,411-418`（分割 0 号背景强制）。消费：`metrics/presets.py:34-37`（分割预设默认 255）。 |
-| 检查方式 | `tests/test_data/test_mask_dtype.py`、`tests/test_data/test_mask_loading.py`、`tests/test_data/test_seg_background.py`、`tests/test_metrics`；跨语义的端到端用例待补。 |
-| 违反后果 | 背景类被计入 mIoU（指标偏乐观）或 ignore 空转；分割 loss 把 255 当类别报错/错算（`BUG-014` 仍 open）；0 号非背景导致背景像素被当 0 号前景类（`BUG-009` fixed@751da65）。 |
-| 关联 | `DR-BOX-07`、`DR-DATA-01`；`BUG-014`（open）、`BUG-009`（fixed）、`ADR-0012`。 |
+| 规则 | 分割 mask 在整条链路上必须是 `int64 (H,W)`；分类任务用 PyTorch 语义 `ignore_index=-100`（`CrossEntropyLoss` 默认），分割任务用像素语义 `ignore_index=255`（`MeanIoU` 等指标默认），两套值不得互相复用；背景像素值由数据集定义（DVX=0），不得与 255 混为一谈。**分割 spec 额外强制 `classes[0] == "__background__"`**（`SEGMENTATION_BACKGROUND_CLASS`）；`parse.labelme.void_labels` 命中的多边形必须以 `spec.ignore_index` 栅格化（void 覆盖类别、后写优先），并在损失/指标里被过滤。**背景类是否计入 mIoU 是报告口径**：默认计入（历史行为不变），`exclude_classes=(0,)` 或 `exclude_background=True` 时从指标聚合中剔除（与 Cityscapes 口径对齐，`BUG-014` fixed@971fa13）。 |
+| 原因 | -100 是「不参与分类损失的样本标签」，255 是「不参与分割指标/损失的像素值」。混用会让背景被当成类别参与 mIoU，或让 ignore 永远不命中（`BUG-014`）；0 号非背景会让背景语义整体错位（`BUG-009`）；background 计入与否决定与 Cityscapes 是否可比，必须显式可配而不是隐式。 |
+| 代码位置 | 实现：`dvisionix/data/sample.py:15`（mask dtype）、`data/base.py:119-133`（`load_mask`）、`models/losses/classification.py:19-33`（`-100`）、`models/losses/segmentation.py:21-30`（排除 255/越界）、`metrics/segmentation.py:60-275`（`ignore_index` 过滤 + `exclude_classes`/`exclude_background`）、`data/spec/schema.py:59,191-205,411-418`（分割 0 号背景强制 / void 配置）、`data/dvx_dataset.py:185-192,267-300`（`ignore_index` 属性 + void 栅格化）。消费：`metrics/presets.py:61-95`（分割预设默认含背景、`get_preset_metrics` 透传排除参数）、`training/tasks/segmentation.py:48,78`（有效像素掩码）。 |
+| 检查方式 | `tests/test_data/test_mask_dtype.py`、`tests/test_data/test_mask_loading.py`、`tests/test_data/test_seg_background.py`、`tests/test_data/test_seg_ignore_index.py`、`tests/test_metrics/test_seg_ignore_background.py`（排除背景/多类/per-class NaN 口径）。 |
+| 违反后果 | 背景类被计入 mIoU（指标偏乐观）或 ignore 空转；分割 loss 把 255 当类别报错/错算；0 号非背景导致背景像素被当 0 号前景类。修复后默认口径不变，显式开启排除会改变 mIoU（历史含背景 mIoU 偏乐观）。 |
+| 关联 | `DR-BOX-07`、`DR-DATA-01`；`BUG-014`（fixed）、`BUG-009`（fixed）、`ADR-0012`、`ADR-0013`。 |
 
-### DR-BOX-07 DVX 栅格化背景=0、int64、按需生成
+### DR-BOX-07 DVX 栅格化背景=0、int64、按需生成、void 覆盖
 
 | 字段 | 内容 |
 |---|---|
-| 规则 | DVX 分割样本的 mask 由 `SampleRef.segments/segment_labels` 在 `__getitem__` 时用 `polygons_to_mask(..., background=0)` 生成 `(H,W) int64`；尺寸取 `ref.image_size`（labelme 的 imageHeight/Width，缺失才读图并告警）；构造期不得预生成整个 split 的 mask。**分割 spec 必须声明 `classes[0] == "__background__"`**，保证背景 0 与类别表 0 号一致。 |
-| 原因 | 真实分割数据单张 1K 掩码约 8 MiB，常驻会让 split 级内存爆炸；背景=0 是 `ADR-0004` 的 DVX 数据标准，训练侧指标/损失必须按该语义配置；0 号非背景则「背景=0」与类别表冲突（`BUG-009`）。 |
-| 代码位置 | 实现：`dvisionix/data/parsers/rasterize.py:43-94`（背景默认 0、int32 画布转 int64、越界裁剪）、`data/dvx_dataset.py:247-255`（`_rasterize` 固定 `background=0`）、`257-276`（`_mask_size` 读取/兜底告警）、`14-23,29-33`（契约说明）、`data/spec/schema.py:59,411-418`（0 号背景强制）。消费：`metrics/segmentation.py:45-61`；`data/spec/schema.py:194`（spec 声明 `ignore_index=255`）。 |
-| 检查方式 | `tests/test_data/test_dvx_dataset.py`、`tests/test_data/test_dvx_parsers.py`（栅格化背景/顺序覆盖）、`tests/test_data/test_mask_dtype.py`、`tests/test_data/test_seg_background.py`。 |
-| 违反后果 | 内存爆炸；或 `spec.ignore_index` 以为生效实则空转，mIoU 口径错误（`BUG-014` 仍 open）；背景被当 0 号前景类（`BUG-009` fixed@751da65）。 |
-| 关联 | `DR-BOX-06`、`DR-DATA-01`；`BUG-014`（open）、`BUG-009`（fixed）、`ADR-0012`。 |
+| 规则 | DVX 分割样本的 mask 由 `SampleRef.segments/segment_labels` 在 `__getitem__` 时用 `polygons_to_mask(..., background=0)` 生成 `(H,W) int64`；尺寸取 `ref.image_size`（labelme 的 imageHeight/Width，缺失才读图并告警）；构造期不得预生成整个 split 的 mask。**分割 spec 必须声明 `classes[0] == "__background__"`**，保证背景 0 与类别表 0 号一致。`SampleRef.ignore_segments`（`parse.labelme.void_labels` 命中的多边形）必须在类别多边形之后以 `spec.ignore_index` 覆盖（哨兵画布 + 后写覆盖，避免依赖 ignore_index 是否等于某个类别 id；无 void 标注时不写任何 ignore 像素，历史行为不变）。 |
+| 原因 | 真实分割数据单张 1K 掩码约 8 MiB，常驻会让 split 级内存爆炸；背景=0 是 `ADR-0004` 的 DVX 数据标准，训练侧指标/损失必须按该语义配置；0 号非背景则「背景=0」与类别表冲突（`BUG-009`）；void 不落地则 Cityscapes 边界/忽略区域被当背景参与训练和 mIoU（`BUG-014`）。 |
+| 代码位置 | 实现：`dvisionix/data/parsers/rasterize.py:43-94`（背景默认 0、int32 画布转 int64、越界裁剪）、`data/dvx_dataset.py:267-300`（`_rasterize`：类别多边形 → void 覆盖 `spec.ignore_index`）、`:185-192`（`ignore_index` 属性）、`data/spec/schema.py:191-205`（`void_labels` 默认/校验）、`:411-418`（0 号背景强制）。消费：`metrics/segmentation.py:60-275`、`training/tasks/segmentation.py:78`。 |
+| 检查方式 | `tests/test_data/test_dvx_dataset.py`（按需栅格化）、`tests/test_data/test_seg_ignore_index.py`（`void_labels` 默认/覆盖、scan `ignore_segments`、无 void 时与旧行为一致）、`tests/test_data/test_seg_background.py`。 |
+| 违反后果 | 内存爆炸；或 `spec.ignore_index` 以为生效实则空转，mIoU 口径错误；背景被当 0 号前景类；边界/忽略区域被当有效像素参与训练。 |
+| 关联 | `DR-BOX-06`、`DR-DATA-01`、`DR-DATA-07`；`BUG-014`（fixed）、`BUG-009`（fixed）、`ADR-0012`、`ADR-0013`。 |
 
 ### DR-BOX-08 内存图像 RGB、单管线单归一化
 
@@ -153,6 +153,6 @@
 
 - **上游（数据层）**：`DR-DATA-01`（classes→label id）、`DR-DATA-02`（data_type 决定样本字段）、`DR-DATA-09`（空标注=负样本）。坐标/掩码规则以它们产出的字段为前提。
 - **下游（模型/训练）**：`DR-MODEL-03`（decode 统一契约）、`DR-MODEL-05`（`needs_batch`）、`DR-BOX-05`。改动头输出格式时必须同时改 decode/loss 与 `DR-BOX-04` 的守护测试。
-- **产物/推理**：`DR-ART-07`（导出 sidecar 的预处理元数据必须与训练一致）、`DR-BOX-08`。
+- **产物/推理**：`DR-ART-07`（导出 sidecar 的预处理元数据必须与训练一致）、`DR-BOX-08`；推理反变换的 padding 语义见 `07-inference.md` 的 `C-INF-02`/`C-INF-10`。
 - **冲突处理**：若代码与上述规则冲突，以本页 + `tests/` 为准开 `BUG-xxx`，修代码或经 ADR 改规则；不得让旧文档（如 `docs/data.md`、`docs/detection.md`）与本页并存两种口径。
-- **历史说明**：v1.1 的坐标类缺陷（裁剪增强失效、展平索引互换、归一化缺失）已修复，见 `ADR-0009`；v2.0.2 正确性批次修复了 DINO 去噪目标（`BUG-005` fixed@52a621b）、分割背景类（`BUG-009` fixed@751da65）与预设 collate 遮蔽（`BUG-008` fixed@b0dd1ee），见 `ADR-0012`；`DR-BOX-06/07` 的 `ignore_index` 空转 / `__background__` 计入 mIoU 仍未修（`BUG-014`）。
+- **历史说明**：v1.1 的坐标类缺陷（裁剪增强失效、展平索引互换、归一化缺失）已修复，见 `ADR-0009`；v2.0.2 正确性批次修复了 DINO 去噪目标（`BUG-005` fixed@52a621b）、分割背景类（`BUG-009` fixed@751da65）与预设 collate 遮蔽（`BUG-008` fixed@b0dd1ee），见 `ADR-0012`；v2.1 P1 批次修复了 collate 之外的本页相关部分——`DR-BOX-06/07` 的 void `ignore_index` 空转与背景类报告口径（`BUG-014` fixed@971fa13）、padding/letterbox 反变换元信息（`BUG-043` fixed@b73e63f），见 `ADR-0013`。修复后**默认口径不变**（分割指标默认含背景、无 void 标注时行为不变），显式开启排除/void 会改变指标口径。

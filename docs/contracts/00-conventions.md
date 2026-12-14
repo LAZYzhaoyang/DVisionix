@@ -52,10 +52,10 @@
 
 - 领域错误必须继承 `dvisionix.errors.DVisionixError`（`errors.py`）；消息格式「发生了什么 + 提示：应该怎么办」（`hint`），`__str__` 输出 `message` 换行后接 `提示：<hint>`。
 - 异常族清单（`errors.__all__`，层级即继承关系）：`DVisionixError` → `ConfigError` / `RegistryError` / `DatasetError`（→ `DatasetSpecError` / `AnnotationError` / `SplitError`）/ `TaskModelMismatchError` / `TaskDataMismatchError` / `ModelOutputMismatchError` / `CheckpointError` / `InferenceError` / `ExportError`。
-- 实际使用：data/spec 与 parsers 主要抛 `DatasetSpecError` / `AnnotationError` / `SplitError`；inference 抛 `InferenceError`；入口与配置错误抛 `ConfigError`；训练契约抛 `TaskModelMismatchError` / `TaskDataMismatchError`；checkpoint 抛 `CheckpointError`。
+- 实际使用：data/spec 与 parsers 主要抛 `DatasetSpecError` / `AnnotationError` / `SplitError`；inference 抛 `InferenceError`；入口与配置错误抛 `ConfigError`（含 schema 的 `model`/`data`/`loss`/`metrics` 子键校验，`BUG-049` fixed@34dd785）；训练契约抛 `TaskModelMismatchError` / `TaskDataMismatchError`；checkpoint 抛 `CheckpointError`。
 - **零使用**：`RegistryError`、`ModelOutputMismatchError`、`ExportError` 定义后从未 raise；`DVisionixError` 只作基类、未被直接 raise——登记 `BUG-053`（[bugs.md](../todo/bugs.md)）。
 - 允许 `ValueError` / `TypeError` 的场景：纯参数类型/取值错误、内部断言；**对外契约错误（配置/数据/契约/检查点/导出）必须用领域异常**。
-- 已知裸异常热点（`BUG-053`）：`registry.py`（未注册/重名/缺选择器抛裸 `KeyError`）、`config/schema.py`（大量 `ValueError`）、`training/trainer.py`、`export/onnx_exporter.py`、`data/transforms/geometric.py`、`models/layers/builder.py`；`tools/check_layering.py` 的 `ManifestError` 继承 `ValueError` 而非 `DVisionixError`。
+- 已知裸异常热点（`BUG-053`）：`registry.py`（未注册/重名/缺选择器抛裸 `KeyError`）、`config/schema.py`（类型/取值仍抛 `ValueError`；`model`/`data`/`loss`/`metrics` 子键校验已用 `ConfigError`）、`training/trainer.py`、`export/onnx_exporter.py`、`data/transforms/geometric.py`、`models/layers/builder.py`；`tools/check_layering.py` 的 `ManifestError` 继承 `ValueError` 而非 `DVisionixError`。
 
 ## 5. 返回与副作用（`C-CONV-05`）
 

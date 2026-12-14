@@ -3,7 +3,7 @@
 > 状态: 草稿
 > 受众: agent / 维护者
 > 更新触发: 修改 `dvisionix/export/` 的公开类 / 注册名 / `ExportResult` / `VerifyReport` / sidecar 格式 / `tools/export.py` 行为时**必须**同步
-> 相关: `docs/contracts/00-conventions.md`、`04-models.md`、`07-inference.md`、`docs/todo/status.md`
+> 相关: `docs/contracts/00-conventions.md`、`04-models.md`、`07-inference.md`、`BUG-010`、`BUG-042`、`BUG-045`、`BUG-046`、`docs/todo/status.md`
 
 本文件规定 ONNX 导出体系（接口、结果对象、校验报告、metadata、sidecar 与 CLI）。导出只导出
 模型 `forward` 的**原始输出**，检测 decode/NMS 等后处理不在导出图内（`DR-MODEL-07`）。
@@ -92,7 +92,7 @@
 | 动态轴限制 | `dynamo` 不支持 `dynamic_axes`：任何动态轴请求 → `ValueError`（提示改用 trace 或显式关掉） |
 | 命名 | `input_names` 缺省：单输入 `["input"]`、多输入 `input_0..`；`output_names` 缺省取展平默认名；显式 `output_names` 数量与展平输出数不一致 → `ValueError` |
 | 返回 | `ExportResult`（`preprocess` 按 C-EXP-08 解析，`extra` 含 `backend`/`simplify`/`output_path_map`） |
-| 失败恢复 | trace 分支包在 `_temporary_eval()` 内（eval + 原设备/状态恢复）；**dynamo 分支未包 eval** → 训练态 BN/Dropout 会写进 ONNX（`BUG-042`） |
+| 失败恢复 | **trace 与 dynamo 两个分支都包在 `_temporary_eval()` 内**（导出前临时 eval + 记录原设备/训练状态，`finally` 恢复，异常路径同样恢复）；dynamo 后端因此不再把训练态 BN running stats / Dropout 写进 ONNX（`BUG-042` fixed@6abb074） |
 | 产物 | 导出文件 + `<output>` 的 ONNX metadata（见 C-EXP-07）；`simplify=True` 在 metadata 写入后执行，失败/缺 `onnxsim` 只告警保留原图 |
 
 #### C-EXP-07 输出展平、`output_path_map` 与 metadata
@@ -187,10 +187,13 @@
   缺失 `ImportError`）、`torch.onnx`（PyTorch 自带）。
 - 降级：`simplify` 失败保留原图；metadata 写入失败不影响导出文件；导出失败可能已产生
   半成品文件（无原子写/清理承诺）。
-- 已知偏差：`BUG-042`（dynamo 未切 eval）、`BUG-045`（preprocess 来源）、`BUG-046`
-  （verify 假通过 / `output_path_map` 错位）。`BUG-010`（`export_best_onnx` 多 rank
-  竞争写 ONNX 与 sidecar）已修复（fixed@5c3b316）：训练结束自动导出改为 rank0-only，
-  单进程行为不变，DDP 产物唯一且可加载。
+- 已修复（v2.1 P1 批次 `ADR-0013`）：`BUG-042`（dynamo 导出切 eval，训练态 BN/Dropout
+  不再写入 ONNX）不再列为待修；`BUG-010`（`export_best_onnx` 多 rank 竞争写 ONNX 与
+  sidecar）已修复（fixed@5c3b316）：训练结束自动导出改为 rank0-only，单进程行为不变，
+  DDP 产物唯一且可加载。
+- 已知偏差（仍 open）：`BUG-045`（sidecar `preprocess` 来源：`data.mean/std` 与训练实际
+  消费的归一化可能不一致）、`BUG-046`（`verify(num_samples=0)` 假通过 / 自定义
+  `output_names` 时 `output_path_map` 错位）。
 
 ## 5. 兼容性
 
@@ -204,6 +207,10 @@
 - DDP 自动导出（`tools/train.py` 的 `export_best_onnx`，见 `09-tools-cli.md`）：v2.0.2 起
   仅 rank0 写 `best.onnx`/sidecar（`BUG-010` fixed@5c3b316）；修复前多 rank 并发写的产物
   可能已截断/损坏，升级后建议重新导出。单进程行为不变。
+- v2.1 P1 批次（`ADR-0013`，未发版）：`--backend dynamo` / `ONNXExporter.export(backend="dynamo")`
+  在临时 eval 内执行（异常路径也恢复调用方模型状态），ONNX 中 BN/Dropout 为推理态
+  （`BUG-042` fixed@6abb074）。修复前用 dynamo 导出的模型若含 BN/Dropout，其数值不可信，
+  升级后应重新导出；trace 后端行为不变。
 
 ## 6. 与 inventory 的一致性
 

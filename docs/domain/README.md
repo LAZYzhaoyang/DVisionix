@@ -3,7 +3,7 @@
 > 状态: 生效
 > 受众: agent / 维护者
 > 更新触发: 新增领域规则或改变语义时；每季度评审一次；对应文件/代码位置变化时必须同步
-> 相关: `docs/contracts/00-conventions.md`、`docs/architecture/layers.yaml`、`docs/decisions/`、`docs/todo/bugs.md`（P2 交付）、`docs/archive/p2-ids-and-findings.md`（已归档）
+> 相关: `docs/contracts/00-conventions.md`、`docs/architecture/layers.yaml`、`docs/decisions/`、`docs/todo/bugs.md`、`docs/archive/p2-ids-and-findings.md`（已归档）、`ADR-0012`、`ADR-0013`
 
 ## 1. 本目录是什么
 
@@ -56,7 +56,7 @@
 ```
 
 - 只引用稳定 ID + 文件名，**不引用章节号/行号**（文档重排不破坏引用）。
-- 标题锚点由 Markdown 标题自动生成（形如 `#dr-train-03-<标题 slug>`）；代码/配置里不必写锚点，`check_docs.py`（P6）校验的是「被引用的 `DR-xxx` 存在且 ID 唯一」。
+- 标题锚点由 Markdown 标题自动生成（形如 `#dr-train-03-<标题 slug>`）；代码/配置里不必写锚点，`tools/check_docs.py` 校验的是「被引用的 `DR-xxx` 存在且 ID 唯一」。
 - 引用其它文件时用相对路径 markdown 链接；引用尚不存在或 P2 并行交付的文件用行内代码路径。
 
 ## 5. 新增/修改流程
@@ -76,18 +76,18 @@
 | 为什么当初这样设计、有哪些取舍 | `docs/decisions/` |
 | 现在哪里没做到/何时修 | `docs/todo/bugs.md` / `tech-debt.md` |
 
-## 7. 实际规则清单（P2 交付，70 条）
+## 7. 实际规则清单（70 条）
 
 | 文件 | 规则数 | ID 范围 | 主要主题 | 待修条目 |
 |---|---|---|---|---|
-| `coordinates-and-masks.md` | 9 | `DR-BOX-01`–`DR-BOX-09` | 三层坐标语义、几何同步、decode 像素 xyxy、头格式分层、mask/ignore、DVX 栅格化、RGB、collate | `DR-BOX-06/07`→`BUG-014`（open）；`DR-BOX-09` 已生效（`BUG-008` fixed） |
-| `data-semantics.md` | 11 | `DR-DATA-01`–`DR-DATA-11` | classes=label id、data_type↔layout、切分三不变量/ratio 确定性、stratify、labelme、负样本、train/val 不共享、DVXDataset | 无（`DR-DATA-01/10` 已生效：`BUG-007/008/009` fixed；关联 `BUG-012/013/048/051`） |
-| `training-semantics.md` | 14 | `DR-TRAIN-01`–`DR-TRAIN-14` | rank0 职责、`train_`/`val_` 前缀、monitor、早停、EMA、累积、DDP、seed、workdir、checkpoint schema、resume、前缀剥离、DDP 标量、契约时机 | 无 BUG 待修（`DR-TRAIN-05/13` 已生效：`BUG-002/003/004` fixed；`train_*` 分片遗留 → `TD-034`） |
-| `config-semantics.md` | 7 | `DR-CFG-01`–`DR-CFG-07` | 加载优先级、深合并/`_delete_`、未知键/schema 范围、别名、配置哈希、workdir、必填键/resolved | 无（关联 `BUG-049/050/054`） |
-| `model-dev-rules.md` | 13 | `DR-MODEL-01`–`DR-MODEL-13` | R1-R7、decode 策略、input_style、needs_batch、out_channels、forward 契约、Registry、toy 隔离、注册命名、能力声明、惰性导入、展平索引 | `DR-MODEL-04`→`BUG-023`（open）；`DR-MODEL-03/05` 已生效（`BUG-001/005` fixed） |
-| `artifact-contract.md` | 8 | `DR-ART-01`–`DR-ART-08` | work_dir 布局、history.csv、best_metrics.csv、events.jsonl、TB tag、ema_last.pt、best.onnx/sidecar、checkpoint/`--trusted` | `DR-ART-06`→`BUG-055`（open）；`DR-ART-07`→`BUG-045`（open；rank0 导出 `BUG-010` fixed） |
+| `coordinates-and-masks.md` | 9 | `DR-BOX-01`–`DR-BOX-09` | 三层坐标语义、几何同步、decode 像素 xyxy、头格式分层、mask/ignore/void、DVX 栅格化、RGB、collate、padding 反变换 | 无待修（`DR-BOX-06/07` 已生效：`BUG-014` fixed@971fa13；`DR-BOX-09` `BUG-008` fixed@b0dd1ee；`BUG-043` fixed@b73e63f 见 `07-inference.md`） |
+| `data-semantics.md` | 11 | `DR-DATA-01`–`DR-DATA-11` | classes=label id（含预设重映射）、data_type↔layout、切分三不变量/ratio 确定性/group、stratify、labelme 伪标签与 void、负样本、train/val 不共享、DVXDataset | 无待修（`BUG-007/008/009/012/013/014/048` 均 fixed；仍 open 的关联风险 `BUG-051/052` 属 P2 边界，不改变规则状态） |
+| `training-semantics.md` | 14 | `DR-TRAIN-01`–`DR-TRAIN-14` | rank0 职责、`train_`/`val_` 前缀、monitor、早停恢复/广播、EMA、累积、DDP、seed、workdir、checkpoint schema v2/history、resume、前缀剥离、DDP 标量、契约时机 | 无 BUG 待修（`DR-TRAIN-04/05/10/13` 均生效：`BUG-002/003/004/028/029` fixed；`train_*` 分片遗留 → `TD-034`） |
+| `config-semantics.md` | 7 | `DR-CFG-01`–`DR-CFG-07` | 加载优先级、深合并/`_delete_`、未知键/schema 分层校验、别名/裁剪键、配置哈希、workdir、必填键/resolved | 无（`BUG-049/054` fixed；`BUG-050` open 属接线性问题，不改变规则状态） |
+| `model-dev-rules.md` | 13 | `DR-MODEL-01`–`DR-MODEL-13` | R1-R7、decode 策略、input_style/strides、needs_batch、out_channels/out_strides、forward 契约、Registry、toy 隔离、注册命名、能力声明、惰性导入、展平索引 | 无待修（`DR-MODEL-03/04/05` 已生效：`BUG-001/005/023` fixed；其余规则无关联 open BUG） |
+| `artifact-contract.md` | 8 | `DR-ART-01`–`DR-ART-08` | work_dir 布局、history.csv 合并、best_metrics.csv 绝对 epoch、events.jsonl、TB tag、ema_last.pt、best.onnx/sidecar、checkpoint v2/`--trusted` | `DR-ART-06`→`BUG-055`（open）；`DR-ART-07`→`BUG-045`（open；rank0 导出 `BUG-010` fixed；history/绝对 best_epoch 已随 `BUG-028` fixed@b4a046f 生效） |
 | `testing-rules.md` | 8 | `DR-TEST-01`–`DR-TEST-08` | markers/strict、CUDA 双标记、CPU gloo DDP、禁网络/真实数据 skip、E2E 自动发现+strict xfail、确定性/断言、PR 门禁/CI 矩阵/覆盖率、测试纪律 | 无 |
-| **合计** | **70** | — | — | 5 条待修（映射 4 个 BUG：`BUG-014/023/045/055`；另 `TD-034`） |
+| **合计** | **70** | — | — | 2 条待修（映射 2 个 BUG：`BUG-045/055`；另 `TD-034` 为 `DR-TRAIN-13` 的 `train_*` 分片遗留）。P1 修复批次使 `DR-BOX-06/07`、`DR-MODEL-04` 等 3 条规则由「待修」转「生效」 |
 
 ### 7.1 文档体系规则（`DR-DOC`，定义在本文件）
 
@@ -108,16 +108,16 @@
 
 | # | 旧文档断言 | 代码事实 | 权威规则 | 处置 |
 |---|---|---|---|---|
-| 1 | `docs/logging.md:44-47`：「rank≠0 的 `val_*` 恒为 0」 | 只有**任务指标**（accuracy/mAP 等，仅 rank0 更新）为 0；`val_loss` 等验证标量自 v2.0.2 起是**全局按样本加权值**（`BUG-002` fixed@37bc823），既不是 0 也不是分片 | `DR-TRAIN-13` | 旧文档表述过宽，新文档写「仅 task 指标成立」，并注明验证标量为全局口径（`BUG-054` 的文档口径仍待逐条修正） |
-| 2 | `docs/quick_start.md:64`：EMA 用 `training.callbacks: {type: ema, ...}` 配置 | 实际配置键是 `training.ema`（`training/builder.py:46-60`）；`training.callbacks` 不在 `TRAINING_KEYS` 白名单，写了只会告警且不生效 | `DR-TRAIN-05`、`DR-CFG-03` | 旧写法失效，指南必须改写为 `training.ema` |
-| 3 | `docs/training_contracts.md:476`：「DDP：须由 torchrun 启动，且需要 2+ 张 CUDA 卡」 | `ddp` 用例含 CPU gloo 双进程（`tests/test_training/test_ddp_cpu.py`），无需 GPU/torchrun；GPU 冒烟另有 torchrun 前置条件 | `DR-TEST-03`、`DR-TRAIN-07` | 旧断言把「一种验证方式」写成「唯一前提」，需修正 |
-| 4 | `docs/logging.md:44-47` 暗示分布式产物全部只由 rank0 写 | `ema_last.pt`（`callbacks/ema.py:152-160`）**仍没有** rank0 守卫（`BUG-055` open）；`best.onnx` 已有 rank0 守卫（`BUG-010` fixed@5c3b316，`tools/train.py:299-330`） | `DR-ART-06/07` | 旧文档遗漏 `ema_last.pt`；新文档写「`best.onnx` 已 rank0，`ema_last.pt` 待修」 |
-| 5 | `docs/detection.md:277-282`：DINO 去噪框坐标「现已复用主分支转换」 | v2.0.2 已修复：去噪回归目标=干净 GT、负样本分类目标=背景类、主/DN 自注意力隔离（`models/layers/detr_denoising.py:89-149`、`heads/detection/dino.py:88-120,188-235`） | `DR-MODEL-05` | 旧文档「已修」断言现在成立（`BUG-005` fixed@52a621b）；新文档需补 train 态新输出 `dn_ref_boxes` 与推理不变的说明 |
-| 6 | `docs/dataset_spec.md:520-521`：检测/分割必须显式 `DataLoader(..., collate_fn=ds.collate_fn)` | 对 DVXDataset 成立（`data/dvx_dataset.py:126-131`）；公开预设的类级 `collate_fn` 自 v2.0.2 起不再被 `BaseDataset.__init__` 的实例属性遮蔽（`data/base.py:77-87`，`BUG-008` fixed@b0dd1ee），`ds.collate_fn` 能取到 `staticmethod` 函数；`tools/train.py:222-235` 透传该值 | `DR-BOX-09`、`DR-DATA-10` | 旧文档「用户必须显式传」仍成立（DataLoader 不会自动读属性），但预设遮蔽缺陷已修，不再需要用户绕过 |
-| 7 | `docs/data.md:397-398`：合成数据 train/val 使用「独立随机种子」 | 实际是 `split` 名派生确定性 `split_seed`（`tools/train.py:97-98`），不读取 `training.seed`；可复现性来自派生种子而非配置 seed | `DR-TEST-06`、`DR-DATA-10` | 表述不准确，新文档写「split 名派生确定性种子」 |
-| 8 | `docs/training_contracts.md`/旧 `training` 文档：`training.gradient_clip_value`、`training.callbacks` 等键有效 | schema 白名单无 `gradient_clip_value`/`callbacks`，写了只告警不生效；Trainer 实际读 `gradient_clip_val` | `DR-CFG-03/04`、`DR-TRAIN-06` | 旧键名失效，随 P5 链接迁移修正（`BUG-050/054`） |
+| 1 | `docs/logging.md:44-47`：「rank≠0 的 `val_*` 恒为 0」 | 只有**任务指标**（accuracy/mAP 等，仅 rank0 更新）为 0；`val_loss` 等验证标量自 v2.0.2 起是**全局按样本加权值**（`BUG-002` fixed@37bc823），既不是 0 也不是分片 | `DR-TRAIN-13` | **已修复**（`BUG-054` fixed@5580b72）：新文档统一写「仅 task 指标成立」，并注明验证标量为全局口径 |
+| 2 | `docs/quick_start.md:64`：EMA 用 `training.callbacks: {type: ema, ...}` 配置 | 实际配置键是 `training.ema`（`training/builder.py:46-60`）；`training.callbacks` 不在 `TRAINING_KEYS` 白名单，写了只会告警且不生效 | `DR-TRAIN-05`、`DR-CFG-03` | **已修复**（`BUG-054` fixed@5580b72）：指南已改写为 `training.ema`（旧路径迁移为 `docs/guides/02-quickstart.md`） |
+| 3 | `docs/training_contracts.md:476`：「DDP：须由 torchrun 启动，且需要 2+ 张 CUDA 卡」 | `ddp` 用例含 CPU gloo 双进程（`tests/test_training/test_ddp_cpu.py`），无需 GPU/torchrun；GPU 冒烟另有 torchrun 前置条件 | `DR-TEST-03`、`DR-TRAIN-07` | **已修复**（`BUG-054` fixed@5580b72）：旧断言把「一种验证方式」写成「唯一前提」，新文档已改 |
+| 4 | `docs/logging.md:44-47` 暗示分布式产物全部只由 rank0 写 | `ema_last.pt`（`callbacks/ema.py:152-160`）**仍没有** rank0 守卫（`BUG-055` open）；`best.onnx` 已有 rank0 守卫（`BUG-010` fixed@5c3b316，`tools/train.py:299-330`） | `DR-ART-06/07` | **保留待修**（`BUG-055` open）：新文档写「`best.onnx` 已 rank0，`ema_last.pt` 待修」 |
+| 5 | `docs/detection.md:277-282`：DINO 去噪框坐标「现已复用主分支转换」 | v2.0.2 已修复：去噪回归目标=干净 GT、负样本分类目标=背景类、主/DN 自注意力隔离（`models/layers/detr_denoising.py:89-149`、`heads/detection/dino.py:88-120,188-235`） | `DR-MODEL-05` | **已修复**（`BUG-005` fixed@52a621b）：旧文档「已修」断言现在成立；新文档已补 train 态新输出 `dn_ref_boxes` 与推理不变的说明 |
+| 6 | `docs/dataset_spec.md:520-521`：检测/分割必须显式 `DataLoader(..., collate_fn=ds.collate_fn)` | 对 DVXDataset 成立（`data/dvx_dataset.py:126-131`）；公开预设的类级 `collate_fn` 自 v2.0.2 起不再被 `BaseDataset.__init__` 的实例属性遮蔽（`data/base.py:77-87`，`BUG-008` fixed@b0dd1ee），`ds.collate_fn` 能取到 `staticmethod` 函数；`tools/train.py:222-235` 透传该值 | `DR-BOX-09`、`DR-DATA-10` | **已修复**（`BUG-008` fixed@b0dd1ee）：旧文档「用户必须显式传」仍成立（DataLoader 不会自动读属性），但预设遮蔽缺陷已修，不再需要用户绕过 |
+| 7 | `docs/data.md:397-398`：合成数据 train/val 使用「独立随机种子」 | 实际是 `split` 名派生确定性 `split_seed`（`tools/train.py:97-98`），不读取 `training.seed`；可复现性来自派生种子而非配置 seed | `DR-TEST-06`、`DR-DATA-10` | **已修复**：旧路径为历史快照，新文档（`docs/guides/04-datasets.md`）写「split 名派生确定性种子」 |
+| 8 | `docs/training_contracts.md`/旧 `training` 文档：`training.gradient_clip_value`、`training.callbacks` 等键有效 | schema 白名单无 `training.gradient_clip_value`/`training.callbacks`，写了只告警不生效；Trainer 实际读 `training.gradient_clip_val`（*编程参数* `Trainer(gradient_clip_value=...)` 则可用，属值裁剪） | `DR-CFG-03/04`、`DR-TRAIN-06` | **已修复**（`BUG-054` fixed@5580b72）：旧键名失效；新文档区分「配置键 `training.gradient_clip_val`」与「编程参数 `gradient_clip_value`」 |
 
-> 状态说明：v2.0.2 正确性批次（`ADR-0012`）修复 `BUG-001`…`BUG-010` 后，本表中第 1、4、5、6 行的「代码事实」已更新为**修复后现状**（旧文档断言原文不删，只更新事实与处置列）；仍 open 的条目（如 `BUG-054`、`BUG-055`）保留待修标记。P0 修复不改变本表「以代码为事实」的裁决原则。
+> 状态说明：v2.0.2 正确性批次（`ADR-0012`）修复 `BUG-001`…`BUG-010`，v2.1 P1 批次（`ADR-0013`）修复 `BUG-011`…`BUG-054` 中的 P1 子集（含本文档口径 `BUG-054`）后，本表中第 1、2、3、5、6、7、8 行标记**已修复（fixed@commit）**；第 4 行 `ema_last.pt` 的 rank0 守卫仍 open（`BUG-055`）。旧文档断言原文不删，只更新事实与处置列。P0/P1 修复不改变本表「以代码为事实」的裁决原则。
 
 ## 9. 优先级与维护
 

@@ -3,9 +3,9 @@
 > 状态: 生效
 > 受众: agent
 > 更新触发: 修改 `models/` 分层、组合器装配、decode/input_style/needs_batch/out_channels 协议、注册表或组件文件组织时必须同步本页
-> 相关: `DR-MODEL-01`–`DR-MODEL-13`、`ADR-0002`、`ADR-0003`、`ADR-0012`、`BUG-023`、`TD-034`、[docs/architecture.md](../architecture/01-module-map.md)、[docs/architecture/layers.yaml](../architecture/layers.yaml)
+> 相关: `DR-MODEL-01`–`DR-MODEL-13`、`ADR-0002`、`ADR-0003`、`ADR-0012`、`ADR-0013`、`BUG-011`、`BUG-016`~`BUG-026`、`TD-034`、[docs/architecture.md](../architecture/01-module-map.md)、[docs/architecture/layers.yaml](../architecture/layers.yaml)
 
-`models/` 是分层规则最集中、历史缺陷最多的地方。本页把旧 CodePlan 第四章的 R1-R7（历史快照见 `docs/archive/legacy-codeplan.md`）与 P1 收割出的 13 条规则对齐，并明确「哪些由机器检查、哪些只能靠人工/测试」；`DR-MODEL-03/05` 已在 v2.0.2 正确性批次转为生效（`ADR-0012`），`DR-MODEL-04` 仍待修（`BUG-023`）。
+`models/` 是分层规则最集中、历史缺陷最多的地方。本页把旧 CodePlan 第四章的 R1-R7（历史快照见 `docs/archive/legacy-codeplan.md`）与 P1 收割出的 13 条规则对齐，并明确「哪些由机器检查、哪些只能靠人工/测试」；`DR-MODEL-03/05` 已在 v2.0.2 正确性批次转为生效（`ADR-0012`），`DR-MODEL-04` 也在 v2.1 P1 批次转为生效（`BUG-023` fixed@acdf076，`ADR-0013`），当前 13 条规则全部「生效」，剩余风险是 `DR-MODEL-09` 等无机器门禁项。
 
 ## 1. 规则总表
 
@@ -30,9 +30,9 @@ R1-R7 的定义来自旧 CodePlan 第四章（历史来源，原文见 `docs/arc
 | `DR-MODEL-01` | 必须满足 R1-R3；新增例外先登记 `layers.yaml` 再改代码 | 分层是「注册表即插即用」的前提；反向依赖会造成循环导入 | `tools/check_layering.py:15-18,38-41,349-377`；`docs/architecture/layers.yaml:30-51` | `tests/test_architecture/test_layering.py`、`python tools/check_layering.py` | 生效 |
 | `DR-MODEL-02` | 新组件必须成套交付：注册 + 可运行配置 + 测试 + 契约 + todo 状态 | 只有注册没有配置/测试 = 死组件；CI 无法发现 | `AGENTS.md:72`；`tests/test_e2e_configs.py:62-110`；`tests/test_model_contracts.py` | E2E 门禁 + PR 清单 | 生效 |
 | `DR-MODEL-03` | decode 统一契约：位置参数 (preds, image_hw)、接受 3 个阈值关键字、返回三元组；DDP/compile 下消费端先剥包装再调用 | 验证/推理/导出共用；包装层不转发自定义方法 | `models/detectors/base.py:96-140`；`training/tasks/base.py:24-47`；`tests/test_model_contracts.py:35,77-94` | `test_model_contracts.py` 参数化 + `tests/test_training/test_ddp_validation_decode.py` | 生效（`BUG-001` fixed@6668fe4） |
-| `DR-MODEL-04` | `input_style="multi_scale"` 的 head 由装配器注入 `in_channels_list`，否则注入 `in_channels`；多尺度 head 必须声明 | 否则头拿到 int 而消费 list（或反之），多尺度层数/stride 无校验 | `models/detectors/base.py:61-71`；`models/segmenters/base.py:62-73,104-110` | 人工评审 + `tests/test_models/test_detectors.py` | 待修（BUG-023，见 docs/todo/bugs.md） |
+| `DR-MODEL-04` | `input_style="multi_scale"` 的 head 由装配器注入 `in_channels_list`，否则注入 `in_channels`；多尺度 head 必须声明；头声明的 `strides` 层数必须与真实特征层数一致（构建期 `ConfigError`，禁止静默丢层） | 否则头拿到 int 而消费 list（或反之）；strides 多/少会索引越界或静默丢层 | `models/detectors/base.py:36-56,108,132-142`；`models/segmenters/base.py:62-73,104-110`；`models/heads/detection/{fcos,yolo,retinanet,dino,rtdetr,rtdetr_full,deformable_detr}.py` | `tests/test_models/test_head_input_style.py`、E2E 门禁 | 生效（`BUG-023` fixed@acdf076；`ADR-0013`） |
 | `DR-MODEL-05` | `needs_batch=True` 的模型训练时必须收到 `batch=`（判断从**未包装**模型读）；DINO 训练态去噪目标=干净 GT、负样本=背景类、主/DN 隔离 mask；推理契约不变 | 去噪类模型需要 GT 生成 query，缺 batch 会静默走推理分支；错目标会污染主分支 | `models/detectors/dino.py:17,41-50`；`models/layers/detr_denoising.py:89-149`；`models/heads/detection/dino.py:88-120,188-235`；`training/tasks/detection.py:69`；`inference/predictors.py:277-278` | `tests/test_models/test_dino_denoising_targets.py`、`tests/test_training/test_ddp_validation_decode.py` | 生效（`BUG-001` fixed@6668fe4、`BUG-005` fixed@52a621b） |
-| `DR-MODEL-06` | backbone 必须暴露 `out_channels`（多尺度）与 `num_features`（单向量）；neck 暴露 `out_channels`/`num_outs` | 组合器靠这两个协议注入头通道数 | `models/backbones/feature.py:36-63`；`models/detectors/base.py:45-59,81-90` | `tests/test_models`、E2E 门禁 | 生效 |
+| `DR-MODEL-06` | backbone 必须暴露 `out_channels`（多尺度）与 `num_features`（单向量），`features_only=True` 时还暴露 `out_strides`（各输出层真实 stride，供辅助头/损失对齐）；neck 暴露 `out_channels`/`num_outs` | 组合器靠这两个协议注入头通道数；辅助头按真实 stride 监督，猜 stride 会错位 | `models/backbones/feature.py:36-107`；`models/backbones/sequential.py:80-105`；`models/detectors/base.py:45-59,81-90`；`models/detectors/yolov9.py:97-140` | `tests/test_models`、`tests/test_models/test_yolov9_aux_stride.py`、E2E 门禁 | 生效（`out_strides` 随 `BUG-011` fixed@f1b3675 生效） |
 | `DR-MODEL-07` | `forward` 只返回**原始预测**（logits/raw dict），不得内含 NMS/decode/后处理 | 后处理属于 decode/推理层，混入模型会破坏训练/导出一致性 | `models/base.py:22-25,53-56`；`models/detectors/base.py:92-94` | 人工评审 | 生效 |
 | `DR-MODEL-08` | 组合器经 Registry 构建下层；每类一文件（R5+R7） | 直接 import 具体类会让「注册即用」失效、产生横向依赖 | `models/detectors/base.py:41-71`；`models/classifiers/linear.py:13-50`；`models/segmenters/base.py:40-110` | 人工评审 | 生效 |
 | `DR-MODEL-09` | 文件组织固定；toy 模型只放 `models/toy/`，生产组件不依赖 toy | 教学模型与生产组件混放会让门禁/文档口径混乱 | `models/toy/__init__.py:1-29`；`docs/architecture.md:320` | 人工评审（**无机器门禁**，规则待补测试） | 生效 |
@@ -76,16 +76,16 @@ R1-R7 的定义来自旧 CodePlan 第四章（历史来源，原文见 `docs/arc
 | 违反后果 | 新增检测器在验证阶段 `TypeError`（已被门禁挡住）；DDP 训练在第一个验证 epoch 崩溃（`BUG-001` fixed@6668fe4，勿回退「直接用包装模型调 decode」）。 |
 | 关联 | `DR-BOX-04`、`DR-TRAIN-02/13`、`DR-MODEL-13`；`BUG-001`（fixed）、`ADR-0012`。 |
 
-### DR-MODEL-04 input_style 注入规则
+### DR-MODEL-04 input_style 注入规则与 strides 层数校验
 
 | 字段 | 内容 |
 |---|---|
-| 规则 | head 类属性 `input_style` 只能取 `"single_scale"`（默认）或 `"multi_scale"`；组合器必须按该值决定注入 `in_channels_list`（多尺度）还是 `in_channels`（单尺度）；消费多尺度特征列表的 head **必须**声明 `input_style="multi_scale"`，且声明的 strides 层数必须与 neck/backbone 输出层数一致。 |
-| 原因 | 注入参数与 head 构造签名不匹配会直接 `TypeError`；Stride 层数不校验会导致「多崩/少静默丢层」，这类错误在合成数据上很难暴露。 |
-| 代码位置 | 实现：`dvisionix/models/detectors/base.py:61-71`（检测器注入）、`models/segmenters/base.py:62-73,104-110`（分割器注入与 forward 分支）；声明示例 `heads/detection/deformable_detr.py:27`、`heads/detection/dino.py:32`、`heads/detection/rtdetr.py:21`、`heads/detection/rtdetr_full.py:32`。**缺陷**：`heads/detection/fcos.py`、`heads/detection/yolo.py`、`heads/detection/retinanet.py`、`heads/detection/centernet.py` 消费多尺度特征却未声明 `input_style`；`detectors/fcos.py:88`、`detectors/yolo.py:75` 的 strides 与层数无校验。 |
-| 检查方式 | 人工评审 + `tests/test_models/test_detectors.py` 的构建用例（只覆盖能构建，不校验声明一致性）。 |
-| 违反后果 | 头拿不到正确通道数直接崩；或 stride 与层数不一致导致部分层被静默丢弃/监督错位（`BUG-023`、`BUG-011` YOLOv9 PGI 同源）。 |
-| 关联 | `DR-MODEL-05/06`；`BUG-023`。 |
+| 规则 | head 类属性 `input_style` 只能取 `"single_scale"`（默认）或 `"multi_scale"`；组合器必须按该值决定注入 `in_channels_list`（多尺度）还是 `in_channels`（单尺度）；消费多尺度特征列表的 head **必须**声明 `input_style="multi_scale"`。检测器构建期必须校验头声明的 `strides` 层数 = 真实特征层数（`validate_head_strides`，不一致抛 `ConfigError`）；RetinaNet 的 `AnchorGenerator` 另做一次校验。 |
+| 原因 | 注入参数与 head 构造签名不匹配会直接 `TypeError`；strides 层数不校验会导致「多崩/少静默丢层」，这类错误在合成数据上很难暴露（`BUG-023`）；YOLOv9 PGI 辅助头按配置猜 stride 会让监督位置错位（`BUG-011` 同源）。 |
+| 代码位置 | 实现：`dvisionix/models/detectors/base.py:36-56`（`validate_head_strides`）、`:108`（按 `input_style` 注入）、`:132-142`（`_validate_head_strides`）；`models/segmenters/base.py:62-73,104-110`（分割器注入与 forward 分支）；显式声明 `heads/detection/{fcos,retinanet,yolo,rtdetr,rtdetr_full,dino,deformable_detr}.py`；YOLOv9 辅助头 `detectors/yolov9.py:97-140`；装配期一致性 `tools/train.py:435-475,606-607`。 |
+| 检查方式 | `tests/test_models/test_head_input_style.py`（多尺度头声明、单尺度头保持、装配器注入 `in_channels_list`、各检测器 strides 数量不匹配抛 `ConfigError`）；`tests/test_models/test_yolov9_aux_stride.py`；E2E 门禁覆盖官方配置。 |
+| 违反后果 | 头拿不到正确通道数直接崩；strides 与层数不一致导致部分层被静默丢弃/监督错位；自定义多尺度头不声明 `input_style` 会按单尺度构建并报错。 |
+| 关联 | `DR-MODEL-05/06`、`DR-MODEL-03`；`BUG-023`（fixed）、`BUG-011`（fixed）、`ADR-0013`。 |
 
 ### DR-MODEL-05 needs_batch 契约与 DINO 去噪监督语义（训练/推理分支）
 
@@ -98,16 +98,16 @@ R1-R7 的定义来自旧 CodePlan 第四章（历史来源，原文见 `docs/arc
 | 违反后果 | DINO 去噪训练无效或污染主分支（`BUG-005` fixed@52a621b）；DINO+DDP 静默不传 batch（`BUG-001` fixed@6668fe4）。 |
 | 关联 | `DR-MODEL-03`、`DR-BOX-05`、`DR-TRAIN-13`；`BUG-005`（fixed）、`BUG-001`（fixed）、`ADR-0012`。 |
 
-### DR-MODEL-06 backbone out_channels/num_features
+### DR-MODEL-06 backbone out_channels/num_features/out_strides
 
 | 字段 | 内容 |
 |---|---|
-| 规则 | 骨干必须暴露 `out_channels`（`features_only=True` 时的多尺度通道列表，与 `out_indices` 对齐）与 `num_features`（全局池化向量维度）；neck 必须暴露 `out_channels`（int 或 list）与可选 `num_outs`；组合器只能通过这些协议推导头输入通道，不得硬编码。 |
-| 原因 | 检测/分割/分类三条组合链都靠这两个属性把「骨干输出」接到「头输入」；硬编码会让换骨干立即崩。 |
-| 代码位置 | 实现：`models/backbones/feature.py:36-63`（自动推导 `out_channels`/`num_features`）、`FeatureBackboneBase.__init__`；消费：`models/detectors/base.py:41-59`（backbone/neck 通道推导）、`:81-90`（多尺度头通道列表）、`classifiers/linear.py:27-50`（`num_features` 注入）、`segmenters/base.py:40-60`。 |
-| 检查方式 | `tests/test_models/test_components.py` 等骨干/neck 构建用例；E2E 门禁覆盖 5 类骨干配置。 |
-| 违反后果 | 换骨干/换 neck 直接 `TypeError` 或通道不匹配；多尺度头拿到错误层数。 |
-| 关联 | `DR-MODEL-04/08`。 |
+| 规则 | 骨干必须暴露 `out_channels`（`features_only=True` 时的多尺度通道列表，与 `out_indices` 对齐）与 `num_features`（全局池化向量维度）；`features_only=True` 时还必须暴露 `out_strides`（与 `out_channels` 同序的**真实下采样 stride**，由 dry-run 空间尺寸推导；无可信元数据时允许为 `None`）；neck 必须暴露 `out_channels`（int 或 list）与可选 `num_outs`；组合器只能通过这些协议推导头输入通道，不得硬编码。 |
+| 原因 | 检测/分割/分类三条组合链都靠这些属性把「骨干输出」接到「头输入」；硬编码会让换骨干立即崩。辅助头（YOLOv9 PGI）与损失端必须按真实 stride 对齐，猜 stride 会让辅助监督位置错位（`BUG-011`）。 |
+| 代码位置 | 实现：`models/backbones/feature.py:15-107`（自动推导 `out_channels`/`out_strides`/`num_features`，`FeatureBackboneBase.__init__`）、`models/backbones/sequential.py:80-105`（stage 下采样比例累乘）；消费：`models/detectors/base.py:41-59`（backbone/neck 通道推导）、`:81-90`（多尺度头通道列表）、`models/detectors/yolov9.py:97-140`（`out_strides` → `aux_strides` 注入/校验）、`classifiers/linear.py:27-50`（`num_features` 注入）、`segmenters/base.py:40-60`。 |
+| 检查方式 | `tests/test_models/test_components.py` 等骨干/neck 构建用例；`tests/test_models/test_yolov9_aux_stride.py`（`out_strides` 元数据与 aux 注入）；E2E 门禁覆盖多类骨干配置。 |
+| 违反后果 | 换骨干/换 neck 直接 `TypeError` 或通道不匹配；多尺度头拿到错误层数；辅助损失按错误 stride 监督。 |
+| 关联 | `DR-MODEL-04/08`；`BUG-011`（fixed）、`ADR-0013`。 |
 
 ### DR-MODEL-07 forward 只返回原始预测
 

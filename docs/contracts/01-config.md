@@ -3,7 +3,7 @@
 > 状态: 生效
 > 受众: agent
 > 更新触发: 修改 `Config` / `parse_cli_options` / schema 白名单 / 默认配置 / `_base_` 合并 / CLI 覆盖 / 配置哈希 / `config.resolved.yaml` 时**必须**同步
-> 相关: [README.md](README.md)、[00-conventions.md](00-conventions.md)、`DR-CFG-01`~`DR-CFG-07`、`BUG-049`、`BUG-050`、[status.md](../todo/status.md)
+> 相关: [README.md](README.md)、[00-conventions.md](00-conventions.md)、`DR-CFG-01`~`DR-CFG-07`、`BUG-030`、`BUG-049`、`BUG-050`、`BUG-053`、`BUG-054`、[status.md](../todo/status.md)
 
 本契约覆盖配置对象的**公开 API + 加载/合并/校验规则 + 错误语义**。训练侧如何使用这些键（如 optimizer/scheduler 的消费方式）见 `05-training.md`；使用教程见 `guides/`。
 
@@ -13,7 +13,7 @@
 |---|---|---|
 | `Config`（经 `dvisionix.config` 导出） | `dvisionix/config/config.py:17-237` | `stable` |
 | `parse_cli_options`（同包导出） | `dvisionix/config/config.py:268-280` | `stable` |
-| `schema.validate_schema` 与白名单常量 `KNOWN_TOP_LEVEL` / `TRAINING_KEYS` / `CHECKPOINT_KEYS` / `EARLY_STOPPING_KEYS` / `TASK_TYPES` | `dvisionix/config/schema.py:17-99` | `stable`（常量不在 `__all__`，但入口/测试依赖） |
+| `schema.validate_schema` 与白名单常量 `KNOWN_TOP_LEVEL` / `TRAINING_KEYS` / `CHECKPOINT_KEYS` / `EARLY_STOPPING_KEYS` / `TASK_TYPES` / `MODEL_KEYS` / `DATA_KEYS` | `dvisionix/config/schema.py:31-180` | `stable`（常量不在 `__all__`，但入口/测试依赖） |
 | `hash_config` / `dump_config` / `resolve_work_dir`（经 `dvisionix.training` 导出） | `dvisionix/training/workdir.py:44-91,152-157` | `stable` |
 | 默认配置 `base/classification/detection/segmentation.yaml` | `dvisionix/config/defaults/` | `stable`（内容随版本演进，键增删见本契约的模块级规则与 `C-CFG-06`） |
 
@@ -94,10 +94,10 @@
 |---|---|
 | 签名 | `cfg.validate_schema(task_type: Optional[str] = None) -> List[str]`；底层 `schema.validate_schema(config: Dict, task_type: Optional[str] = None) -> List[str]` |
 | 输入 | `task_type` 为空时跳过任务类型校验；给出时必须 ∈ `TASK_TYPES`（`classification` / `detection` / `segmentation` / `multi_task_classification` / `simclr`） |
-| 输出 | 告警字符串列表（未知键、别名提示）；告警类问题**不抛异常**；入口逐条 `logger.warning` |
-| 异常 | `ValueError`（config 非 dict、未知 task_type、`training`/`checkpoint`/`early_stopping`/`ema` 非 dict、整型键类型错、`learning_rate` / `weight_decay` / `gradient_clip_val` 类型错、`accumulate_grad_batches < 1`、`devices` 非整数列表、`checkpoint.mode` / `early_stopping.mode` 非 min/max、`ema.decay` 不在 (0,1)、`model.num_classes` / `data.image_size` 非整数） |
-| 约束 | **只覆盖一层**：校验顶层键名、`training`/`checkpoint`/`early_stopping` 键名及上列少量字段；`model`/`data`/`loss`/`optimizer`/`scheduler`/`metrics`/`ema` 的其它子键**完全不校验**（`BUG-049`）；未知顶层/training/checkpoint/early_stopping 键只告警「将被忽略」；`training.pretrained_backbone` 被入口读取但不在白名单 → 误导性未知键告警（`BUG-050`） |
-| 实现位置 | `dvisionix/config/config.py:188-199`；`dvisionix/config/schema.py:99-190`；调用点 `tools/train.py:349,368-369` |
+| 输出 | 告警字符串列表（未知顶层/`training`/`checkpoint`/`early_stopping`/`ema` 键、别名提示、`**kwargs` 组件的扩展参数提示）；告警类问题**不抛异常**，入口逐条 `logger.warning` |
+| 异常 | `ValueError`（config 非 dict、未知 task_type、`training`/`checkpoint`/`early_stopping`/`ema` 非 dict、整型键类型错、`learning_rate` / `weight_decay` / `gradient_clip_val` 类型错、`accumulate_grad_batches < 1`、`devices` 非整数列表、`checkpoint.mode` / `early_stopping.mode` 非 min/max、`ema.decay` 不在 (0,1)、`model.num_classes` / `data.image_size` 非整数）；**`ConfigError`**（`model` / `data` / `loss` / `metrics` 段的结构或子键非法、引用了未注册的组件名） |
+| 约束 | **分层校验**（`BUG-049` fixed@34dd785）：① 顶层 / `training` / `checkpoint` / `early_stopping` / `ema` 未知键只告警「将被忽略」；② `model` 段 = 静态结构键 `MODEL_KEYS`（`type`/`_name_`/`task_type`/`input_style`/`backbone`/`neck`/`head`/`heads`/`aux_head`/`pretrained_backbone`）+ 目标模型构造签名的**动态白名单**，模型段不接受 `**kwargs` 兜底，未知键一律 `ConfigError`；`backbone`/`neck`/`head`/`aux_head`/`heads` 递归按对应注册表构造签名校验（骨干 `stages` 内 layer 递归 `LAYERS`）；③ `data` 段为**封闭白名单** `DATA_KEYS`，未知键 `ConfigError`；④ `loss` / `metrics` 先做形态校验（见模块级规则「metrics / loss 配置形态」），再按目标类构造签名做动态白名单，目标类声明 `**kwargs` 时未知键只给扩展参数告警。⑤ `optimizer` / `scheduler` 子键仍**不校验**（拼错静默使用组件默认值，属 `BUG-050` 范围）；`training.pretrained_backbone` 被入口读取但不在 `TRAINING_KEYS` 白名单，仍会产生误导性「未知键」告警（`BUG-050` open）。所有子键错误消息含点号路径与 hint（合法键列表 + 拼写建议） |
+| 实现位置 | `dvisionix/config/config.py:188-199`；`dvisionix/config/schema.py:31-180`（键集合）、`:389-545`（`model`/`data`/`loss`/`metrics` 段校验）、`:547-649`（`validate_schema`）；调用点 `tools/train.py:349,368-369` |
 
 ### 2.7 配置哈希
 
@@ -132,18 +132,20 @@
 | 加载优先级 | `_base_` 链（深合并，本文件覆盖父文件）→ 本文件字段 → CLI `--cfg-options`；**默认配置不会自动生效**，必须 `from_default` 或显式 `_base_` 引用；`Config.from_default` 的三套配置均以 `base.yaml` 为 `_base_` | `DR-CFG-01` |
 | 默认配置三套 | `classification` / `detection` / `segmentation`；`base.yaml` 提供 `training`（num_epochs/batch_size/optimizer/scheduler/device/num_workers/seed/strategy/devices/amp/accumulate_grad_batches/gradient_clip_val/compile/channels_last/export_best_onnx/log_interval/early_stopping）、`checkpoint` 五键、`work_dir`、`resume`、`data.root`/`data.image_size` | `DR-CFG-01` |
 | schema 认但默认配置缺的键 | 顶层：`experiment_name`、`metrics`、`task`；`training`：`ema`、`find_unused_parameters`、`learning_rate`、`weight_decay`、`resume_from`、`non_blocking`、`pin_memory`、`persistent_workers`、`prefetch_factor`；`training.early_stopping.restore_best_weights`。写了不会报未知键；是否生效取决于消费方（EMA 由 `build_callbacks` 消费，`find_unused_parameters` 传给 DDP 等） | `DR-CFG-03` |
-| schema 只覆盖一层 | 见 `C-CFG-06`；拼错 `model.*` / `data.*` / `loss.*` 子键不会告警（静默失效风险） | `BUG-049` |
+| schema 子键校验 | 见 `C-CFG-06`：`model`/`data`/`loss`/`metrics` 子键已校验（`data` 封闭白名单、`loss`/`metrics` 按目标类签名动态白名单），拼错键抛 `ConfigError`；`optimizer`/`scheduler` 子键仍未校验（`BUG-050` open） | `BUG-049`（fixed）、`BUG-050` |
+| metrics / loss 配置形态 | `metrics` 支持：YAML list（多项逐项构建）、含 `type`/`_name_` 的单条 dict、`{指标名: 参数}` 映射 dict、注册名字符串；空 list 表示显式不启用指标；非法类型抛 `ConfigError`。`loss` 支持：单条 dict、注册名字符串、list[dict\|str]（多损失按 `weight` 加权组合，单元素等价单损失），空 list 抛 `ConfigError`。显式配置**覆盖**任务默认值（不是叠加）；detection 的单条 loss dict 自动补 `num_classes`，list 形式只注入构造签名接受 `num_classes` 的子损失。`optimizer`/`scheduler` 子键仍不校验（`BUG-050` open） | `BUG-030`、`C-TRAIN-01` |
+| `training` 白名单键（`TRAINING_KEYS`） | 26 键：`num_epochs`/`batch_size`/`optimizer`/`scheduler`/`device`/`num_workers`/`seed`/`strategy`/`devices`/`amp`/`accumulate_grad_batches`/`log_interval`/`early_stopping`/`ema`/`resume_from`/`find_unused_parameters`/`compile`/`channels_last`/`export_best_onnx`/`non_blocking`/`pin_memory`/`persistent_workers`/`prefetch_factor`/`learning_rate`/`weight_decay`/`gradient_clip_val`。**真实键名**：梯度范数裁剪是 `gradient_clip_val`（不是 `gradient_clip_value`）；EMA 配置段是 `ema`（不是 `callbacks`）；`training.pretrained_backbone` 不在白名单（仍会误告警，`BUG-050` open） | `DR-CFG-03/04`、`BUG-050`、`BUG-054` |
 | 别名 learning_rate / weight_decay | 配置层别名：`training.learning_rate` / `training.weight_decay` 是 `training.optimizer.lr` / `.weight_decay` 的便捷别名；同时出现时 `optimizer` 内键生效并返回一条告警；`training.*` 别名只由入口消费（`tools/train.py:250-253`）。编程式兼容：内置 Task 构造器另接 `learning_rate` / `weight_decay` 形参并**覆盖** `optimizer_cfg` 同名键（`training/tasks/base.py:24-35`），因此 `task:` 段里的这两个键优先级更高 | `DR-CFG-04` |
 | 入口必填键 | `tools/train.py` 校验 `task_type`、`model.num_classes`（`multi_task_classification` 除外）、`training.num_epochs`；`data.dataset: dvx` 时还要求 `data.spec`（抛 `ConfigError`） | `DR-CFG-07` |
 | 预设数据入口键 | `data.split` / `data.image_set` **不得**与公开数据集预设同时使用：训练入口为 train/val 分别以 `train=True/False` 构造预设并自动推导 split，配置里显式写这两键会抛 `ConfigError`（`BUG-007` fixed@6b45ae8，`DR-DATA-10`）；需要自定义子集/非 train-val 划分时改用 DVX 数据源 | `DR-DATA-10`、`ADR-0012` |
-| 未知键策略 | schema 未知键只告警（不中断）；入口把告警逐条打印；真正的类型/取值错误才抛 `ValueError` | `DR-CFG-03` |
+| 未知键策略 | 顶层 / `training` / `checkpoint` / `early_stopping` / `ema` 未知键只告警（不中断）；`model`/`data`/`loss`/`metrics` 未知子键抛 `ConfigError`（`data` 为封闭白名单，`model` 段不接受 `**kwargs` 兜底）；真正的类型/取值错误抛 `ValueError`（`BUG-049` fixed@34dd785） | `DR-CFG-03`、`BUG-049` |
 | 环境变量 | `DVISIONIX_WORK_DIR` 只覆盖默认工作根（`~/dvisionix_runs`）；优先级 `--work-dir` > 配置 `work_dir` > 环境变量 > 默认；产物不得写代码库 | `DR-CFG-06` |
 | 配置哈希与 resume | 见 `C-CFG-07`；哈希在 `build_trainer` 时写入 checkpoint，resume 时与当前配置比对 | `DR-CFG-05` |
 
 ## 4. 错误、降级与可选依赖
 
-- 本模块**当前不使用领域异常**：`FileNotFoundError` / `yaml.YAMLError` / `ValueError` / `AttributeError` / `KeyError` 均为裸异常（契约目标为 `ConfigError`，登记 `BUG-053`）。调用方在迁移完成前按上述具体类型捕获。
-- 例外：训练入口的**预设数据键冲突**已使用领域异常 `ConfigError`（`data.split`/`data.image_set` 与公开数据集预设同时出现，`BUG-007` fixed@6b45ae8；见 `09-tools-cli.md` 的 `C-TOOL-02`）。
+- 异常族：`Config` 的加载/类型/取值/哈希错误仍是裸异常（`FileNotFoundError` / `yaml.YAMLError` / `ValueError` / `AttributeError` / `KeyError`；契约目标为全量领域异常，登记 `BUG-053`）。调用方在统一迁移完成前按上述具体类型捕获。
+- 例外（已使用领域异常 `ConfigError`）：① 训练入口的**预设数据键冲突**（`data.split`/`data.image_set` 与公开数据集预设同时出现，`BUG-007` fixed@6b45ae8）；② schema 的 **`model`/`data`/`loss`/`metrics` 子键校验**（未知子键、嵌套组件非法、未注册组件名，`BUG-049` fixed@34dd785）。
 - 告警语义：未知键、别名冲突、`parse.image_ext` 类补全提示等只在**运行期 warning**，不改变返回值；`validate_schema` 返回的列表由调用方决定是否打印。
 - 降级：`training.compile` / `channels_last` 失败降级见 `05-training.md`；本模块无网络/IO 降级（除 `from_yaml` 读文件外无 IO）。
 - 可选依赖：`Config` 仅依赖 `pyyaml`；`import dvisionix.config` 不加载 torch/cv2（v1.1 起的惰性导入契约，见 `00-conventions.md` 的 `C-CONV-07`）。
@@ -153,8 +155,9 @@
 - v1.1：`_base_` 深合并与 `_delete_`；顶层导入惰性化（注册表需显式导入子模块）。
 - v1.1.1：`resume: true` 统一归一为 `auto`（此前被当路径 → `AttributeError`）；`training.devices` 从「只赋值不读取」变为真正生效。
 - v2.0.1：`early_stopping.restore_best_weights` 真正传给 `EarlyStopping`；`export_best_onnx` 复用导出体系。
-- **破坏性变更定义**：修改默认值、删除 schema 键、改变深合并/`_delete_` 语义、改变哈希算法或格式 → 破坏配置格式，必须 ADR + 主版本。新增白名单键是向后兼容的（旧配置只是不写该键）。
-- 已知文档冲突：`training.callbacks`（旧文档的 EMA 写法）与 `training.gradient_clip_value` 均**未被接线**（`BUG-054`）；EMA 配置键是 `training.ema`。
+- v2.0.2/v2.1 修复批次（未发版）：`model`/`data`/`loss`/`metrics` 子键从「静默不校验」改为「未知子键 `ConfigError`」（`BUG-049` fixed@34dd785；`data` 段为封闭白名单）——外部配置若依赖未消费键透传，会从「静默忽略」变为报错；`metrics`/`loss` 的 YAML list / 单 dict / `{指标名: 参数}` 映射写法现在等价可用，非法类型抛 `ConfigError`（`BUG-030` fixed@94fd235）。
+- **破坏性变更定义**：修改默认值、删除 schema 键、改变深合并/`_delete_` 语义、改变哈希算法或格式 → 破坏配置格式，必须 ADR + 主版本。新增白名单键是向后兼容的（旧配置只是不写该键）；新增子键校验会拒绝历史「多写未消费键」的配置，属行为收紧，迁移见 `CHANGELOG`。
+- 已知文档冲突：`training.callbacks`（旧文档的 EMA 写法）与 `training.gradient_clip_value` 均**不是有效配置键**、写了不生效（`BUG-054`）；EMA 的配置键是 `training.ema`，梯度范数裁剪是 `training.gradient_clip_val`。`gradient_clip_value` 只是 `Trainer` 的**编程参数**（值裁剪，`Trainer(gradient_clip_value=...)` 可用），配置文件无法触达。
 
 ## 6. 与 inventory 的一致性
 

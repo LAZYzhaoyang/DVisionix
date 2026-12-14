@@ -145,6 +145,6 @@
 - **与模型规则**：`DR-TEST-05` 的 E2E 自动发现是 `DR-MODEL-02`（新组件成套交付）的「可运行」门禁；`test_model_contracts.py` 是 `DR-MODEL-03` 的签名门禁。
 - **与产物**：`DR-TEST-08` 的「产物在库外」是 `DR-ART-01` 在测试侧的要求；E2E 断言产物存在（`history.csv`/`config.resolved.yaml`）是产物契约的弱门禁。
 - **数字口径**：本页不复制测试数/覆盖率/跳过数，统一引用 [docs/todo/status.md](../todo/status.md)（全项目唯一现状数字来源）。
-- **已知文档冲突**：`docs/training_contracts.md:476` 声称 DDP「须由 torchrun 启动，且需要 2+ 张 CUDA 卡」，与本页 `DR-TEST-03`（CPU gloo 用例无需 GPU/torchrun）冲突；`docs/data.md:397` 声称合成数据用「独立随机种子」，实际是 `split` 名派生的确定性种子（`tools/train.py:97-98`），测试可复现性依赖后者而非 seed 配置。
-- **维护要求**：新增/调整 marker、门禁命令、跳过策略时必须同步本页与 `docs/architecture/04-quality-gates.md`（P2 交付）；改动 CI 后以 `docs/todo/status.md` 的基线为准更新数字，不在其它文档复制。
+- **已知文档冲突（旧文档路径仅历史，均已修正）**：`docs/training_contracts.md:476`（旧版）声称 DDP「须由 torchrun 启动，且需要 2+ 张 CUDA 卡」，与本页 `DR-TEST-03`（CPU gloo 用例无需 GPU/torchrun）冲突——`BUG-054` fixed@5580b72 已修正该表述；`docs/data.md:397`（旧版）声称合成数据用「独立随机种子」，实际是 `split` 名派生的确定性种子（`tools/train.py:97-98`），测试可复现性依赖后者而非 seed 配置，新文档已按此表述（`BUG-054`）。
+- **维护要求**：新增/调整 marker、门禁命令、跳过策略时必须同步本页与 `docs/architecture/04-quality-gates.md`；改动 CI 后以 `docs/todo/status.md` 的基线为准更新数字，不在其它文档复制。
 - **判断标准**：当你需要「先让 CI 变绿」时，先确认不是规则本身在报警；把 fail 改成 skip/xfail 前必须在本页或 `docs/todo` 留下可审计的理由（`DR-TEST-08`）。

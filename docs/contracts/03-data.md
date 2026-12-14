@@ -3,7 +3,7 @@
 > 状态: 生效
 > 受众: agent
 > 更新触发: 修改 `Sample` 字段 / `BaseDataset`、`CustomDataset`、`DVXDataset` 行为 / transforms / `dvx_dataset.yaml` schema / parsers / 切分不变量 / collate / presets 时**必须**同步
-> 相关: [README.md](README.md)、[00-conventions.md](00-conventions.md)、`DR-BOX-*`、`DR-DATA-*`、`ADR-0004`、`ADR-0012`、`BUG-013`/`014`/`048`/`051`/`052`、[status.md](../todo/status.md)
+> 相关: [README.md](README.md)、[00-conventions.md](00-conventions.md)、`DR-BOX-*`、`DR-DATA-*`、`ADR-0004`、`ADR-0012`、`BUG-012`/`013`/`014`/`043`/`048`/`051`/`052`、[status.md](../todo/status.md)
 
 本契约覆盖数据层的**公开 API + 样本/规格/切分语义 + 错误与告警**。`tools/init_dataset.py`、`tools/check_dataset.py` 的 CLI 参数与退出码见 `09-tools-cli.md`；训练循环如何消费样本字段见 `05-training.md`；用户教程见 `guides/`。
 
@@ -20,7 +20,7 @@
 | `SampleRef` / `scan_samples` | `dvisionix/data/spec/scan.py:49-162` | `stable` |
 | `SplitResult` / `build_splits` | `dvisionix/data/spec/split.py:65-257` | `stable` |
 | `scan_folder_per_class` / `scan_labelme` / `parse_labelme_file` / `polygons_to_mask` | `dvisionix/data/parsers/{folder,labelme,rasterize}.py` | `stable` |
-| `DVXDataset` | `dvisionix/data/dvx_dataset.py:65-396` | `stable` |
+| `DVXDataset` | `dvisionix/data/dvx_dataset.py:65-438` | `stable` |
 | `detection_collate` / `segmentation_collate` / `build_dataset` | `dvisionix/data/{collate,__init__}.py` | `stable` |
 | 公开数据集预设类（清单见 `C-DATA-13`） | `dvisionix/data/presets.py` | `stable`（数据加载行为；已知缺陷见 `C-DATA-13` 说明与文末已知边界） |
 
@@ -99,7 +99,7 @@
 | `BoxSyncResize`（`box_sync_resize`） | `size=None`, `max_size=None`（**至少给一个**） | 同步缩放 image / boxes（clamp + 丢弃退化框）/ mask（最近邻）；写 `meta.scale` / `meta.original_size`；两者皆 None → `ValueError`；boxes/labels 长度不一致 → `ValueError` |
 | `BoxSyncRandomHorizontalFlip`（`box_sync_random_hflip`） | `p=0.5` | 同步翻转 image / boxes（`x' = W - x`）/ mask，不写 meta |
 | `BoxSyncRandomCrop`（`box_sync_random_crop`） | `size`, `on_small="error"` | 同步裁剪 image / boxes（平移 + clamp + 丢弃退化框）/ mask；`on_small` 只支持 `error`/`pad`，`"resize"` → `ValueError`；过小 → `ValueError` |
-| `BoxSyncPad`（`box_sync_pad`） | `size`, `pad_value=0`, `mask_value=0` | 右下 pad，boxes 坐标不变；已足够大时原样返回 |
+| `BoxSyncPad`（`box_sync_pad`） | `size`, `pad_value=0`, `mask_value=0`, `pad_left=0`, `pad_top=0` | 右下 pad（可把部分 padding 放到左/顶实现非对称 letterbox），boxes 坐标不变、mask 用 `mask_value` 填充；**把实际 padding 偏移写回 `sample["meta"]` 的 `pad_left`/`pad_top`**，前面没有 resize 时同时补 `scale=(1,1)` 与 `original_size`（`BUG-043` fixed@b73e63f）；`pad_left`/`pad_top` 为负或超过该轴实际所需 padding → `ValueError`；已足够大时原样返回 |
 | `LabelToTensor`（`label_to_tensor`） | — | `label` → `torch.long`；缺失或已是 Tensor 时跳过 |
 | `BoxesToTensor`（`boxes_to_tensor`） | — | `boxes` → float32 Tensor、`labels` → long Tensor；缺失跳过 |
 | `MaskToTensor`（`mask_to_tensor`） | — | `mask` 强制 `long`；浮点非整值 / `ndim` 非 2/3 / 负值 → `ValueError` |
@@ -128,7 +128,7 @@
 | `splits` | mapping | 不配置切分 | 见下表；不写时 `DVXDataset` 无法自动切分（除非传 `split_result`） |
 | `parse` | mapping | 见下表 | 扫描/解析行为 |
 | `seg_mode` | str | `semantic` | `semantic` / `query`；仅 segmentation 可设非默认值；**`query` 未实现** |
-| `ignore_index` | int | `255` | 分割忽略像素值；当前**只校验与展示，`DVXDataset` 未消费**（`BUG-014`） |
+| `ignore_index` | int | `255` | 分割 **void 像素值**：`parse.labelme.void_labels` 命中的多边形状在 `DVXDataset` 取样本时以该值覆盖栅格化结果（`BUG-014` fixed@971fa13）；没有 void 标注时掩码不出现该值（背景仍为 0），非分割数据集仅校验/展示。默认 255 |
 
 `splits` 字段：
 
@@ -137,9 +137,11 @@
 | `mode` | str | `ratio` | `ratio` / `list` / `dir` |
 | `ratio` | mapping | `{train: 0.8, val: 0.2}` | 键 ⊆ `{train,val,test}`；必须含 `train`；非负；总和 = 1（容差 `1e-6`） |
 | `seed` | int | `42` | ratio 模式的确定性来源 |
-| `stratify` | str / null | `class`（分类/多任务）/ `none`（检测、分割） | 可选 `class` / `none`；只对 ratio 生效 |
+| `stratify` | str / null | `class`（分类/多任务）/ `none`（检测、分割） | 可选 `class` / `none`；只对 ratio 生效；检测/分割写 `class` 会退化为随机（`BUG-051` open） |
 | `list_file` | str | 无 | mode=list 必填；JSON/YAML 清单，相对 spec 文件所在目录（或绝对路径） |
 | `dir_map` | mapping | 无 | mode=dir 必填；`{split: 相对目录}`，必须含 `train`；相对 `root`（多任务相对每个 `task.path`），不能绝对路径 |
+| `group_by` | str / null | `None` | `BUG-013` fixed@7498318：group/session 感知切分的分组依据，可选 `dir` / `filename` / `meta`；`None` 表示不分组（旧行为，近重复仍可能跨 split）。ratio 模式按 group 整组分配；dir/list 模式只做跨 split 审计并产生 warning（不改变归属） |
+| `group_regex` | str / null | `None` | 仅与 `group_by` 同时出现：`filename`/`dir` 模式是正则（取首个捕获组，无捕获组取整段匹配），`meta` 模式是 `SampleRef.meta` 字段名；不带 `group_by` 单独写 → `DatasetSpecError` |
 
 `parse` 字段：
 
@@ -147,11 +149,14 @@
 |---|---|---|---|
 | `recursive` | bool | `true` | `false` 时 folder 只看 `<base>/<class>/*`，labelme 只看 `root` 本层 |
 | `image_ext` | list[str] | `(.jpg,.jpeg,.png,.bmp)` | 非空；小写比较；缺前导点自动补全并告警 |
-| `labelme.ignore_labels` | list[str] | `[__ignore__, __background__]` | 在未知标签检查**之前**丢弃 |
+| `labelme.ignore_labels` | list[str] | `[__ignore__, __background__]` | 在未知标签检查**之前**丢弃（不计 skip）；这些标签**不**产生 void 像素（像素保持背景 0） |
+| `labelme.void_labels` | list[str] | `[__ignore__]` | `BUG-014` fixed@971fa13：命中这些标签的多边形不再丢弃，而是记录到 `SampleRef.ignore_segments`，取样本时以 `spec.ignore_index` 覆盖类别掩码（void 优先、后写覆盖先写）；该标签不做类别映射、不参与未知类别检查。**优先于** `ignore_labels`：同时出现在两者中的标签按 void 处理 |
 | `labelme.image_data` | str | `ignore` | `ignore`（容忍并计数/告警）/ `error`（直接报错） |
 | `labelme.shape_types` | mapping | `{rectangle: detection, polygon: segmentation}` | 值 ∈ `detection`/`segmentation`；至少一种形状匹配当前 `data_type`，否则扫描时 `DatasetSpecError` |
+| `labelme.pred_score_field` | str | `pred_score` | `BUG-012` fixed@41fed1d：自动标注置信度字段名（非空字符串）；取形状的该字段做阈值过滤，值必须为 `[0,1]` 内有限数值否则 `AnnotationError` |
+| `labelme.pred_score_min` | float / null | `None` | `BUG-012` fixed@41fed1d：伪标签置信度阈值；`None`（默认）=不过滤（历史行为不变）；低于阈值的形状**整条丢弃**（矩形/多边形一致），单独记入 `meta.pseudo_dropped`（不算 skip） |
 
-未知字段只发 `UserWarning`（不中断解析）。`version` 非 1、非法枚举、类型错、ratio 不合法等一律 `DatasetSpecError` 且必须带 `hint`。实现位置：`dvisionix/data/spec/schema.py:55-98`（枚举/白名单/默认值）、`:199-265`（`from_yaml` 解析）、`:269-598`（校验）。
+未知字段只发 `UserWarning`（不中断解析）。`version` 非 1、非法枚举、类型错、ratio 不合法等一律 `DatasetSpecError` 且必须带 `hint`。实现位置：`dvisionix/data/spec/schema.py:55-240`（枚举/白名单/数据类默认值）、`:241-309`（`from_yaml` 解析）、`:310-733`（校验，含 group/pred_score/void 规则）。
 
 ### 2.7 `DVXDatasetSpec` 与 `load_spec`
 
@@ -172,7 +177,7 @@
 
 | 项 | 内容 |
 |---|---|
-| 签名 | `SampleRef`（dataclass：`image_path`（绝对）/ `rel_path`（相对 root 的 posix）/ `task` / `label` / `boxes` / `labels` / `segments`（`list[(P,2) float32]`）/ `segment_labels` / `ann_path` / `image_size=(H,W)` / `meta`）；`scan_samples(spec, subdir: Optional[str] = None) -> list[SampleRef]`；`ClassTable(names: Sequence[str])` 及 `index` / `name` / `to_list` / `has` / `__len__` / `__contains__` |
+| 签名 | `SampleRef`（dataclass：`image_path`（绝对）/ `rel_path`（相对 root 的 posix）/ `task` / `label` / `boxes` / `labels` / `segments`（`list[(P,2) float32]`）/ `segment_labels` / `ignore_segments`（void 多边形，`BUG-014`）/ `ann_path` / `image_size=(H,W)` / `meta`）；`scan_samples(spec, subdir: Optional[str] = None) -> list[SampleRef]`；`ClassTable(names: Sequence[str])` 及 `index` / `name` / `to_list` / `has` / `__len__` / `__contains__` |
 | 输入 | `spec` 必须是 `DVXDatasetSpec`；`subdir` 仅 `folder_per_class` 生效（labelme 传入 → `DatasetSpecError`）；`ClassTable(names)` 顺序即 label id |
 | 输出 | `scan_samples` 返回按 `rel_path` **升序**、`rel_path` 全局唯一的样本引用列表（与 split 无关）；`ClassTable.index(name)` → label id，`name(index)` → 类别名 |
 | 异常 | `DatasetSpecError`（spec 不合法 / layout 不支持 / ClassTable 构造非法：传了字符串、空名、重名等）；`AnnotationError`（目录缺失、同 stem 多格式冲突、扫描到 root 之外、重复 `rel_path`、未知类别查询、类别下标越界） |
@@ -185,12 +190,12 @@
 
 | 项 | 内容 |
 |---|---|
-| 签名 | `SplitConfig(mode="ratio", ratio={"train":0.8,"val":0.2}, seed=42, stratify=None, list_file=None, dir_map=None)`；`SplitResult(splits: dict[str,list[int]], stats: dict, mode: str, seed: Optional[int])` + `save(path)` / `load(path)` / `summary()`；`build_splits(refs, config: SplitConfig|Mapping|None, spec) -> SplitResult` |
+| 签名 | `SplitConfig(mode="ratio", ratio={"train":0.8,"val":0.2}, seed=42, stratify=None, list_file=None, dir_map=None, group_by=None, group_regex=None)`；`SplitResult(splits: dict[str,list[int]], stats: dict, mode: str, seed: Optional[int])` + `save(path)` / `load(path)` / `summary()`；`build_splits(refs, config: SplitConfig\|Mapping\|None, spec) -> SplitResult` |
 | 输入 | `refs` 为 `scan_samples` 输出（下标指向该列表）；`config=None` 回退 `spec.splits`；Mapping 会被 `SplitConfig(**mapping)` 转换；`mode` ∈ ratio/dir/list |
-| 输出 | `SplitResult.splits`：split 名 → **升序**下标列表；`stats = {total, splits: {name: {count, per_class}}, warnings}`（`per_class` 仅分类类数据集，键为类别名或 `task:class`）；`summary()` 人类可读摘要 |
-| 异常 | `SplitError`（空 refs / 缺切分配置 / 非法 mode/ratio/seed/stratify / 样本数少于切分数 / dir_map 未覆盖 / 清单缺失或重复或多出 / 最终重叠或未覆盖 / save/load IO 或结构错误） |
-| 约束 | **三不变量**：各 split 下标互不重叠、完整覆盖 `[0, len(refs))`、`train` 非空（ratio 为空时从样本最多的其它 split 移动 1 个并记 warning，无可移动则报错）。ratio 确定性：先按 `rel_path` 排序、再用 `random.Random(seed)` 打乱，输入顺序不影响结果；配额用最大余数法。`stratify=class` 按 label / `(task,label)` 分层，无 label 的样本归 `__unlabeled__` 组（检测/分割设 `stratify: class` 会退化为随机，`BUG-051`）。`SplitResult.load` 只校验结构与非负/整数，**不校验下标与当前数据是否对应**（陈旧下标风险，`BUG-051`） |
-| 实现位置 | `dvisionix/data/spec/split.py:65-257,265-518,608-620,741-888` |
+| 输出 | `SplitResult.splits`：split 名 → **升序**下标列表；`stats = {total, splits: {name: {count, per_class}}, warnings, groups?}`（`per_class` 仅分类类数据集，键为类别名或 `task:class`；配置 `group_by` 或做 group 审计时额外有 `groups`：group 总数、各 split 的 group 数、`cross_split` 组数与样本数、示例）；`summary()` 人类可读摘要 |
+| 异常 | `SplitError`（空 refs / 缺切分配置 / 非法 mode/ratio/seed/stratify / 样本数少于切分数 / dir_map 未覆盖 / 清单缺失或重复或多出 / 最终重叠或未覆盖 / ratio+group_by 同 group 跨 split / save/load IO 或结构错误） |
+| 约束 | **三不变量**：各 split 下标互不重叠、完整覆盖 `[0, len(refs))`、`train` 非空（ratio 为空时从样本最多的其它 split 移动 1 个并记 warning，无可移动则报错）。ratio 确定性：先按 `rel_path` 排序、再用 `random.Random(seed)` 打乱，输入顺序不影响结果；配额用最大余数法。`stratify=class` 按 label / `(task,label)` 分层，无 label 的样本归 `__unlabeled__` 组（检测/分割设 `stratify: class` 会退化为随机，`BUG-051`）。**group 语义（`BUG-013` fixed@7498318）**：`group_by` 非空时 ratio 模式按 group 整组贪心分配（同 group 不跨 split），提取不到 group 键报 `SplitError`；dir/list 模式**不改变**用户归属，只把跨 split group 计入 `stats["groups"]["cross_split"]` 并产生 warning。`SplitResult.load` 只校验结构与非负/整数，**不校验下标与当前数据是否对应**（陈旧下标风险，`BUG-051`） |
+| 实现位置 | `dvisionix/data/spec/split.py:73-230`（`SplitResult`）、`:230-518`（`build_splits` 与 dir/list/ratio）、`:369-445`（ratio+group 分配）、`:916-1020`（`_finalize` 三不变量 + group 统计）；`dvisionix/data/spec/grouping.py:213-320`（group 键解析/审计） |
 
 ### 2.10 labelme 解析与栅格化
 
@@ -198,12 +203,12 @@
 
 | 项 | 内容 |
 |---|---|
-| 签名 | `scan_labelme(root: str, spec: DVXDatasetSpec, class_table: ClassTable) -> list[SampleRef]`；`parse_labelme_file(json_path, class_table, ignore_labels, allowed_shape_types) -> tuple[list[np.ndarray], list[int], list[int], int]`；`polygons_to_mask(polygons, labels, height, width, background=0) -> np.ndarray` |
-| 输入 | 图片与 `<stem>.json` 同目录同名；`shape_types` 决定保留类型；`parse_labelme_file` 的 `allowed_shape_types` 由调用方给出 |
-| 输出 | `scan_labelme`：按 rel_path 升序的 `SampleRef`（detection 填 `boxes`/`labels`，segmentation 填 `segments`/`segment_labels`；meta 含 `skipped_shapes` / `shape_count` / `image_data_present`）。`parse_labelme_file` 返回四元组 `(多边形列表, 多边形类别 id 列表, 矩形框类别 id 列表, 跳过形状数)`——**不返回框坐标**（框坐标只在 `scan_labelme` 中填入 `SampleRef.boxes`）。`polygons_to_mask`：`(H,W)` **int64** 掩码，背景填 `background`（默认 0），后写多边形覆盖先写，坐标先 clip 再四舍五入 |
-| 异常 | `AnnotationError`（JSON 缺失/损坏/顶层非 mapping/shapes 非法/points 非法/NaN/未知 label/内嵌 `imageData` 且 `image_data=error`/矩形顶点不足/多边形形状非法/轮廓与 labels 数量不一致/尺寸或类别 id 超出 int32 等）；`DatasetSpecError`（data_type 非检测/分割、shape_types 无匹配形状、labelme 布局传 `subdir`） |
-| 约束 | 缺失同名 JSON 的**图片跳过**，扫描结束只发一次聚合 `UserWarning`（数量 + 最多 10 个示例）；`"shapes": []` 是合法负样本；`ignore_labels` 在未知标签检查前丢弃；其它形状计入跳过数；隐藏目录/文件跳过；`recursive=false` 只看 root 本层；`imageWidth`/`imageHeight` 缺失时读图兜底并告警；**标注尺寸与图片实际尺寸不做一致性校验**（`BUG-052`）；`parse_labelme_file` 对文件缺失直接报错（与目录扫描不同） |
-| 实现位置 | `dvisionix/data/parsers/labelme.py:107-246,261-462`；`dvisionix/data/parsers/rasterize.py:43-139` |
+| 签名 | `scan_labelme(root: str, spec: DVXDatasetSpec, class_table: ClassTable) -> list[SampleRef]`；`parse_labelme_file(json_path, class_table, ignore_labels, allowed_shape_types, pred_score_field="pred_score", pred_score_min=None) -> tuple[list[np.ndarray], list[int], list[int], int]`；`polygons_to_mask(polygons, labels, height, width, background=0) -> np.ndarray` |
+| 输入 | 图片与 `<stem>.json` 同目录同名；`shape_types` 决定保留类型；`parse_labelme_file` 的 `allowed_shape_types` 由调用方给出；`pred_score_*` 来自 `spec.parse.labelme` |
+| 输出 | `scan_labelme`：按 rel_path 升序的 `SampleRef`（detection 填 `boxes`/`labels`，segmentation 填 `segments`/`segment_labels` + `ignore_segments`；meta 含 `skipped_shapes` / `shape_count` / `image_data_present` / `ignore_segment_count` / `pseudo_total` / `pseudo_dropped`）。`parse_labelme_file` 返回四元组 `(多边形列表, 多边形类别 id 列表, 矩形框类别 id 列表, 跳过形状数)`——**不返回框坐标**（框坐标只在 `scan_labelme` 中填入 `SampleRef.boxes`），void 多边形与低分伪标签都不出现在返回值中、只单独计数。`polygons_to_mask`：`(H,W)` **int64** 掩码，背景填 `background`（默认 0），后写多边形覆盖先写，坐标先 clip 再四舍五入 |
+| 异常 | `AnnotationError`（JSON 缺失/损坏/顶层非 mapping/shapes 非法/points 非法/NaN/未知 label/内嵌 `imageData` 且 `image_data=error`/矩形顶点不足/多边形形状非法/轮廓与 labels 数量不一致/尺寸或类别 id 超出 int32/置信度字段值非 [0,1] 内有限数值等）；`DatasetSpecError`（data_type 非检测/分割、shape_types 无匹配形状、labelme 布局传 `subdir`） |
+| 约束 | 缺失同名 JSON 的**图片跳过**，扫描结束只发一次聚合 `UserWarning`（数量 + 最多 10 个示例）；`"shapes": []` 是合法负样本（伪标签全部低于阈值后同样退化为负样本）；`ignore_labels` 在未知标签检查前丢弃；`void_labels`（默认 `__ignore__`）命中的形状保留为 `SampleRef.ignore_segments`（`BUG-014` fixed@971fa13），优先于 `ignore_labels`；其它形状计入跳过数；低于 `pred_score_min` 的形状整条丢弃、单独记 `pseudo_dropped`、不计入 skip（`BUG-012` fixed@41fed1d）；隐藏目录/文件跳过；`recursive=false` 只看 root 本层；`imageWidth`/`imageHeight` 缺失时读图兜底并告警；**标注尺寸与图片实际尺寸不做一致性校验**（`BUG-052` open）；`parse_labelme_file` 对文件缺失直接报错（与目录扫描不同） |
+| 实现位置 | `dvisionix/data/parsers/labelme.py:127-176`（`parse_labelme_file`）、`:178-323`（`scan_labelme`/聚合告警）、`:330-613`（形状/尺寸/置信度辅助）；`dvisionix/data/parsers/rasterize.py:43-139` |
 
 ### 2.11 `DVXDataset`
 
@@ -213,10 +218,10 @@
 |---|---|
 | 签名 | `DVXDataset(spec: str|os.PathLike|DVXDatasetSpec, split: str = "train", transforms=None, task: Optional[str] = None, split_result: Optional[SplitResult] = None)`；`__getitem__(index) -> dict` |
 | 输入 | `spec` 路径或已加载对象；`split` 必须在切分结果中；`task` 仅多任务分类可用且必须是已声明任务名；`split_result` 给定时**不重算**切分（下标指向本次扫描的 refs） |
-| 输出 | 只读属性：`spec` / `split` / `data_type` / `classes`（多任务为 None）/ `task_names`（非多任务为 None）/ `num_classes`（多任务为 None）/ `task_num_classes`（非多任务为 None）/ `refs`（副本）/ `split_result`；样本字段见 `C-DATA-06` 的 data_type 表：`image` 必为已加载的 numpy/Tensor，分类 `label: int`，多任务 `label: int` + `task: str`，检测 `boxes: float32 (N,4)` xyxy + `labels: int64 (N,)`（空标注 `(0,4)`/`(0,)`），分割 `mask: int64 (H,W)` |
+| 输出 | 只读属性：`spec` / `split` / `data_type` / `classes`（多任务为 None）/ `task_names`（非多任务为 None）/ `num_classes`（多任务为 None）/ `task_num_classes`（非多任务为 None）/ `ignore_index`（来自 `spec.ignore_index`，分割 void 像素值）/ `refs`（副本）/ `split_result`；样本字段见 `C-DATA-06` 的 data_type 表：`image` 必为已加载的 numpy/Tensor，分类 `label: int`，多任务 `label: int` + `task: str`，检测 `boxes: float32 (N,4)` xyxy + `labels: int64 (N,)`（空标注 `(0,4)`/`(0,)`），分割 `mask: int64 (H,W)` |
 | 异常 | `DatasetSpecError`（spec 类型非法/spec 校验失败/task 参数用错或未知）；`AnnotationError`（扫描期数据问题）；`SplitError`（split 名非法/切分缺失或下标非法/`split_result` 类型错）；`DatasetError`（样本缺 label、boxes 与 labels 数量不一致、不支持 data_type、掩码尺寸无法确定） |
-| 约束 | 构造期执行 `validate → scan_samples → build_splits`；分割掩码**取样本时按需栅格化**（背景固定 0，不缓存）；默认 `collate_fn`：detection→`detection_collate`、segmentation→`segmentation_collate`、其它 None（仍需显式传给 `DataLoader`）；**未注册进 `DATASETS`**（`DR-DATA-11`）；`task` 过滤后为空只告警不报错 |
-| 实现位置 | `dvisionix/data/dvx_dataset.py:65-396` |
+| 约束 | 构造期执行 `validate → scan_samples → build_splits`；分割掩码**取样本时按需栅格化**（背景 0，`ignore_segments` 以 `spec.ignore_index` 覆盖，void 优先；`BUG-014` fixed@971fa13），不缓存；默认 `collate_fn`：detection→`detection_collate`、segmentation→`segmentation_collate`、其它 None（仍需显式传给 `DataLoader`）；**未注册进 `DATASETS`**（`DR-DATA-11`）；`task` 过滤后为空只告警不报错 |
+| 实现位置 | `dvisionix/data/dvx_dataset.py:65-438` |
 
 ### 2.12 collate 与 `build_dataset`
 
@@ -241,11 +246,11 @@
 | `CIFAR10Dataset` / `cifar10` | `(root="./data", train=True, download=True, transforms=None, **kwargs)` | 分类 / None | torchvision 懒加载 + 自动下载；`train` 直接决定 train/val；把样本转存为 `<root>/cifar10_cache/{train,val}/*.png`（**构造期写盘**） |
 | `CIFAR100Dataset` / `cifar100` | 同上（`cifar100_cache`） | 分类 / None | 同上，写 `cifar100_cache` |
 | `ImageNetDataset` / `imagenet` | `(root, train=True, transforms=None, **kwargs)` | 分类 / None | `root/{train,val}/<wnid>/*`；`train` 决定 split（内部复用 ImageFolder 布局，安全） |
-| `CocoDetectionDataset` / `coco_detection` / `coco` | `(root, year="2017", split=None, transforms=None, train=None, **kwargs)` | 检测 / 类属性 `staticmethod(detection_collate)` | 需 pycocotools；读 `annotations/instances_{split}{year}.json`；`split` 缺省由 `train` 推导；`labels` 为 **COCO 原始 category_id（1..90）**，未重映射（`BUG-048`） |
-| `VOCDetectionDataset` / `voc_detection` | `(root, year="2012", image_set=None, transforms=None, train=None, **kwargs)` | 检测 / 类属性 | torchvision VOCDetection；`image_set` 缺省由 `train` 推导；跳过 difficult；20 类映射到 0..19，坐标 -1 |
-| `CityscapesDataset` / `cityscapes` | `(root, split=None, transforms=None, train=None, **kwargs)` | 分割 / 类属性 | `leftImg8bit/{split}` + `gtFine/{split}`；`split` 缺省由 `train` 推导；mask 直接用 labelIds（0..33/255），未重映射（`BUG-048`） |
-| `ADE20KDataset` / `ade20k` | `(root, split=None, transforms=None, train=None, **kwargs)` | 分割 / 类属性 | `images/{split}` + `annotations/{split}`；`split` 缺省由 `train` 推导；原生 id 未重映射（`BUG-048`） |
-| `VOCSegmentationDataset` / `voc_segmentation` | `(root, year="2012", image_set=None, transforms=None, train=None, **kwargs)` | 分割 / 类属性 | torchvision VOCSegmentation 包装；`image_set` 缺省由 `train` 推导 |
+| `CocoDetectionDataset` / `coco_detection` / `coco` | `(root, year="2017", split=None, transforms=None, train=None, **kwargs)` | 检测 / 类属性 `staticmethod(detection_collate)` | 需 pycocotools；读 `annotations/instances_{split}{year}.json`；`split` 缺省由 `train` 推导；`BUG-048` fixed@76215ed：`labels` 由原生 category_id（1..90 稀疏）按标注文件 `categories` 升序**重映射为连续 0-based**，暴露 `classes`/`num_classes`/`id2label`/`label2id`/`raw_id_to_label`；未知原生 id 抛 `AnnotationError` |
+| `VOCDetectionDataset` / `voc_detection` | `(root, year="2012", image_set=None, transforms=None, train=None, **kwargs)` | 检测 / 类属性 | torchvision VOCDetection；`image_set` 缺省由 `train` 推导；跳过 difficult；20 类名称顺序即 label id（0..19），暴露 `raw_id_to_label`（VOC 原始 1..20 → 0..19），坐标 -1 |
+| `CityscapesDataset` / `cityscapes` | `(root, split=None, transforms=None, train=None, **kwargs)` | 分割 / 类属性 | `leftImg8bit/{split}` + `gtFine/{split}`；`split` 缺省由 `train` 推导；`BUG-048` fixed@76215ed：19 个 trainId 连续 0-based，labelIds 19..33/255 → `ignore_index=255`（查表重映射，未登记 id 抛 `AnnotationError`）；暴露 `raw_id_to_label` |
+| `ADE20KDataset` / `ade20k` | `(root, split=None, transforms=None, train=None, **kwargs)` | 分割 / 类属性 | `images/{split}` + `annotations/{split}`；`split` 缺省由 `train` 推导；`BUG-048` fixed@76215ed：原生 0（未标注）与 255 → `ignore_index=255`，1..150 → 0..149 连续；暴露 `raw_id_to_label` |
+| `VOCSegmentationDataset` / `voc_segmentation` | `(root, year="2012", image_set=None, transforms=None, train=None, **kwargs)` | 分割 / 类属性 | torchvision VOCSegmentation 包装；`image_set` 缺省由 `train` 推导；21 类（0 号背景）已是连续 0-based，255 保持 `ignore_index`；暴露 `raw_id_to_label` |
 
 `split`/`image_set` 推导规则（`presets._resolve_split`）：显式 `split`（VOC 为 `image_set`）
 优先 → 否则由新增的 `train: Optional[bool]` 推导（`True→"train"`、`False→"val"`）→ 两者都
@@ -253,7 +258,13 @@
 以 `train=True/False` 构造 train/val，并**拒绝**配置里的 `data.split`/`data.image_set`
 （抛 `ConfigError`，见 `01-config.md` 与 `09-tools-cli.md`）。
 
-`build_dataset({"type": "<注册键>", ...})` 按 `DATASETS` 构建（不校验 key 以外的内容）；预设类**不在 `dvisionix.data` 顶层导出**，需 `from dvisionix.data.presets import ...`。实现位置：`dvisionix/data/presets.py`。
+类别表元数据契约（`BUG-048` fixed@76215ed）：所有预设统一暴露 `classes`（下标即 label id）、
+`num_classes`、`id2label`、`label2id`；检测/分割预设额外暴露 `raw_id_to_label`（原生 id →
+连续 label id，含 ignore 映射）与 `ignore_index`（分割预设）。分割预设以 `raw_id_to_label`
+编译 256 项查表做掩码重映射，未登记原生 id 抛 `AnnotationError`（不静默保留/丢弃）；
+`tools/check_dataset.py --preset*` 复用同一套 label 越界/映射校验。实现位置：`dvisionix/data/presets.py`（`_set_class_metadata` `:276-295`、`_MaskRemapMixin` `:296-330`、`_resolve_split` `:331-360`、各预设类 `:366-818`）。
+
+`build_dataset({"type": "<注册键>", ...})` 按 `DATASETS` 构建（不校验 key 以外的内容）；预设类**不在 `dvisionix.data` 顶层导出**，需 `from dvisionix.data.presets import ...`。
 
 ## 3. 模块级规则
 
@@ -264,20 +275,21 @@
 | 切分三不变量 | 不重叠 / 完整覆盖 / `train` 非空；任何模式的最终校验都执行，失败抛 `SplitError` | `DR-DATA-03` |
 | ratio 确定性 | `rel_path` 排序 + `random.Random(seed)`；最大余数法守恒；`stratify` 只对 ratio 生效且不保证每类进 val | `DR-DATA-04`、`DR-DATA-05` |
 | dir / list 严格性 | dir：每样本必须命中至少一个目录、多命中按最长目录 + warning；list：每样本恰好出现一次、路径必须存在；两者都必须含 `train` | `DR-DATA-06` |
-| labelme 语义 | `ignore_labels` 先丢；其它形状计入跳过；缺 JSON 跳过并聚合告警；空 `shapes` 是负样本；`imageData` 默认忽略并计数 | `DR-DATA-07` |
-| 空标注是合法负样本 | 检测允许 `boxes=(0,4)` / `labels=(0,)`；不得因为「没有目标」丢弃样本 | `DR-DATA-09` |
-| 训练/验证不得共享样本 | 训练入口分别以 `train=True/False` 构造预设 train/val，`data.split`/`data.image_set` 会被拒绝（`BUG-007` fixed@6b45ae8）；切分只保证**下标层面**不重叠，近重复/同帧多相机等语义泄漏不在切分能力内（`BUG-013`） | `DR-DATA-10` |
+| labelme 语义 | `ignore_labels` 先丢；`void_labels` 命中保留为 void 多边形（取样本时写 `spec.ignore_index`，优先于 ignore）；低于 `pred_score_min` 的伪标签整条丢弃并单独记账；其它形状计入跳过；缺 JSON 跳过并聚合告警；空 `shapes` 是负样本；`imageData` 默认忽略并计数 | `DR-DATA-07`、`BUG-012`、`BUG-014` |
+| 空标注是合法负样本 | 检测允许 `boxes=(0,4)` / `labels=(0,)`；不得因为「没有目标」丢弃样本；伪标签全被阈值过滤后该图自然退化为负样本，仍保留 | `DR-DATA-09` |
+| 训练/验证不得共享样本 | 训练入口分别以 `train=True/False` 构造预设 train/val，`data.split`/`data.image_set` 会被拒绝（`BUG-007` fixed@6b45ae8）；切分只保证**下标层面**不重叠；语义近重复由 `splits.group_by` 整组分配解决（`BUG-013` fixed@7498318），未配置时仍可能跨 split | `DR-DATA-10` |
+| group / session 切分 | `splits.group_by` + `group_regex`：ratio 模式同 group 整组分配、不跨 split（提取不到 group 键报 `SplitError`）；dir/list 模式不改变归属、只审计告警；`SplitResult.stats["groups"]` 记录 `cross_split`（`BUG-013` fixed@7498318） | `DR-DATA-03`、`DR-DATA-05` |
 | 非破坏性 | 扫描、切分、加载都**不移动/改名/删除**原始文件；掩码只在取样本时内存生成 | `DR-DATA-03` |
 | 坐标与 dtype 分层 | 数据层 boxes=float32 xyxy 像素、labels/mask=int64；头内部坐标另立契约；掩码背景=0 与训练 `ignore_index` 是两套语义 | `DR-BOX-01`、`DR-BOX-07` |
 | collate 约定 | 检测 boxes/labels 保持 list、分割 mask 可 stack；检测/分割的 DataLoader 必须显式传 `collate_fn`；缺省参数时 `BaseDataset` 回退子类类级属性（`BUG-008` fixed@b0dd1ee） | `DR-BOX-09` |
-| 预设语义（P0 批次已修） | 预设 `split`/`image_set` 由 `train` 推导、显式操作参数在训练入口被拒绝；剩余问题：预设类别 id 未重映射（`BUG-048`）；分割 spec 0 号必须是 `__background__`（`BUG-009` fixed@751da65） | `DR-DATA-10`、`BUG-048` |
+| 预设语义（P0/P1 批次已修） | 预设 `split`/`image_set` 由 `train` 推导、显式操作参数在训练入口被拒绝（`BUG-007` fixed@6b45ae8）；预设类别 id 全部重映射为连续 0-based 并暴露 `id2label`/`label2id`/`raw_id_to_label`（`BUG-048` fixed@76215ed）；分割 spec 0 号必须是 `__background__`（`BUG-009` fixed@751da65）。**默认值仍是安全边界**：`pred_score_min` 默认 `None`（不过滤伪标签）、`group_by` 默认 `None`（不分 group）、分割指标默认仍含背景类——真实数据训练/评估需显式配置对应开关 | `DR-DATA-10`、`BUG-012`、`BUG-013`、`BUG-014`、`BUG-048` |
 
 ## 4. 错误、降级与可选依赖
 
 - 领域异常：`DatasetSpecError`（spec 加载/校验/参数用错）、`AnnotationError`（扫描/标注/类别查询/栅格化）、`SplitError`（切分配置/结果/下标）——三者均继承 `DatasetError`；`DatasetError` 本身是数据集通用错误的基类，`DVXDataset` 组样本失败时也会直接抛它。消息必须带 `hint`（「发生了什么 + 应该怎么办」）。
 - 裸异常（`BUG-053` 类问题的数据侧）：`CustomDataset` 空样本 `ValueError`；`BaseDataset` 读图/读掩码失败 `FileNotFoundError`、类型不支持 `TypeError`；几何/裁剪变换 `ValueError`；`AlbumentationsWrapper` 缺依赖 `ImportError`；预设 root 不存在 `FileNotFoundError`。
-- 告警语义（`UserWarning`，不中断）：缺同名 labelme JSON（聚合一次）、内嵌 `imageData` 计数、JSON 缺尺寸用图片兜底、`image_ext` 自动补点、spec 未知字段、`DVXDataset` 单任务过滤后为空；`Sample` 未知字段则经 `logging`（`BaseDataset._check_sample_keys`）每个字段名只告警一次。
-- 非 `warnings.warn` 的统计性提示：空 split、类别缺失、ratio 浮点余数、train 兜底移动、多目录命中——写入 `SplitResult.stats["warnings"]`，由 `summary()`/工具展示。
+- 告警语义（`UserWarning`，不中断）：缺同名 labelme JSON（聚合一次）、内嵌 `imageData` 计数、JSON 缺尺寸用图片兜底、`image_ext` 自动补点、spec 未知字段、`DVXDataset` 单任务过滤后为空；`Sample` 未知字段则经 `logging`（`BaseDataset._check_sample_keys`）每个字段名只告警一次。预设的未映射原生 id **不是**告警而是 `AnnotationError`（防止标签空间被污染）。
+- 非 `warnings.warn` 的统计性提示：空 split、类别缺失、ratio 浮点余数、train 兜底移动、多目录命中、group 跨 split——写入 `SplitResult.stats["warnings"]`，由 `summary()`/工具展示。伪标签过滤结果（`pseudo_total`/`pseudo_dropped`）与 void 覆盖数量（`ignore_segment_count`）写在 `SampleRef.meta`，供 `tools/check_dataset.py` 审计。
 - 可选依赖：albumentations（构造期惰性导入）、pycocotools（COCO 预设构造期）、torchvision（CIFAR/VOC 预设构造期）；缺失抛 `ImportError`，**无静默降级**。数据层核心（spec/split/parsers）只依赖 pyyaml/cv2/numpy。
 
 ## 5. 兼容性
@@ -286,6 +298,7 @@
 - v1.1.1：合成数据 train/val 使用不同 split 前缀（数据泄漏修复，属入口行为）。
 - v2：新增 DVX 数据层（`DVXDataset` + `dvx_dataset.yaml` v1）与 `data_type` 四类；预设 pipeline 类保留「兼容旧 API」类名，仍是内置任务现用实现（`stable`）。
 - v2.0.2 正确性批次（`ADR-0012`）：公开数据集预设 `split`/`image_set` 默认改为 `None` 并由 `train` 推导；训练入口对 `data.split`/`data.image_set` 抛 `ConfigError`；扁平 ImageFolder 的验证侧报 `FileNotFoundError`；分割 spec 强制 `classes[0]=="__background__"`（新增公开常量 `SEGMENTATION_BACKGROUND_CLASS`）且 `init_dataset` 草稿自动补背景。**破坏性变更**：以上入口/规格行为对旧配置不再兼容，迁移方式见 `ADR-0012` 与 `CHANGELOG`。
+- v2.0.2/v2.1 修复批次（未发版，P1）：公开数据集预设类别 id 全部重映射为连续 0-based 并暴露 `id2label`/`label2id`/`raw_id_to_label`（`BUG-048` fixed@76215ed，历史预设标签映射/预训练结果不可比）；新增 `splits.group_by`/`group_regex`（ratio 整组分配、dir/list 只审计告警，`BUG-013` fixed@7498318）；分割 void 像素按 `parse.labelme.void_labels` + `spec.ignore_index` 栅格化（`BUG-014` fixed@971fa13，无 void 标注时行为不变）；labelme 新增 `pred_score_field`/`pred_score_min` 伪标签过滤（默认不过滤，历史行为不变，`BUG-012` fixed@41fed1d）；`BoxSyncPad` 新增 `pad_left`/`pad_top` 并把实际 padding 写回 `sample["meta"]`（`BUG-043` fixed@b73e63f）。以上新增字段均为可选，默认值保持旧行为；显式启用会改变数据/指标口径，见 `CHANGELOG`。
 - **破坏性变更定义**：修改 `Sample` 字段名/语义、DVX schema 字段语义或 version、切分不变量、`DVXDataset` 只读属性、collate 输出结构 → 必须 ADR + 主版本；新增 `data_type`/字段是向后兼容的（旧 spec 不写即不受影响）。
 
 ## 6. 已知边界汇总与 inventory 一致性
@@ -293,15 +306,17 @@
 | 边界 | 影响 | ID |
 |---|---|---|
 | `DVXDataset` 未注册 `DATASETS` | `build_dataset({"type": "dvx"})` 不可用，只能经入口 `data.dataset: dvx` + `data.spec` 构建 | `DR-DATA-11` / `LIM`（未实现清单） |
-| `ignore_index` 未消费 | spec 的 255 只校验/展示；栅格化背景固定 0，训练侧需自行让 `loss.ignore_index` 与 spec 一致 | `BUG-014` |
 | `split_result` 陈旧下标 | `SplitResult.load` 与 `DVXDataset` 只校验越界/重复，数据增删后可能指向别的样本 | `BUG-051` |
 | 尺寸不一致无校验 | labelme 的 `imageWidth/Height` 与图片实际尺寸不比对；`check_dataset` 只统计不判定 | `BUG-052` |
-| 近重复/语义泄漏 | 切分无 group/session 能力，同帧多相机、连续帧可能跨 split | `BUG-013` |
-| 预设类别 id 未映射 | COCO/Cityscapes/ADE20K 使用原生 id，与 spec `classes` 顺序不一致 | `BUG-048` |
+| 伪标签默认不过滤 | `pred_score_min` 默认 `None`；真实 det 数据未显式配置时仍会用自动标注训练/评估 | `BUG-012`（已修能力，默认未开启） |
+| 近重复默认不分 group | `splits.group_by` 默认 `None`；未显式配置时 ratio 切分仍可能把同帧/连续帧分到 train 与 val | `BUG-013`（已修能力，默认未开启） |
+| 分割指标默认含背景 | `exclude_background`/`exclude_classes` 默认关闭；Cityscapes 口径需显式开启 | `BUG-014`（已修能力，默认未开启） |
 | `seg_mode: query` | schema 接受但数据层未实现（`experimental`） | `LIM`（未实现清单） |
 
-> v2.0.2 P0 批次已修复的入口/预设缺陷（`BUG-007` 预设 val==train、`BUG-008` collate 遮蔽、
-> `BUG-009` 分割草稿缺背景）不再列为「已知边界」；新语义与迁移见 `ADR-0012` 与本文件
-> `C-DATA-13`。分割 `ignore_index` 空转与 `__background__` 计入 mIoU（`BUG-014`）仍是边界。
+> v2.0.2/v2.1 修复批次已关闭的边界（`BUG-007` 预设 val==train、`BUG-008` collate 遮蔽、
+> `BUG-009` 分割草稿缺背景、`BUG-012` 伪标签过滤缺失、`BUG-013` 无 group 切分、`BUG-014`
+> `ignore_index` 空转/背景可排除、`BUG-043` pad/meta、`BUG-048` 预设类别映射）不再列为
+> 「已知边界」；上述四条「已修能力、默认未开启」是**默认值口径**而非缺陷，真实数据批次需显式
+> 配置。新语义与迁移见 `ADR-0012`、`ADR-0013` 与本文件对应条目。
 
 inventory 一致性：本契约覆盖 `dvisionix/data/*` 的公开导出（`dvisionix.data.__all__`）、`dvisionix.data.spec.__all__`、`dvisionix.data.parsers.__all__`、`DATASETS` 的全部注册键（含预设别名，运行时 `Registry.keys()` 为准，数量见 [status.md](../todo/status.md)）与 `TRANSFORMS` 中属于 data 层的注册键。`_inventory.md`（自动生成）必须逐项能在本文件找到；`DVXDataset` 不在 `DATASETS` 键中，属预期缺口而非漏写。

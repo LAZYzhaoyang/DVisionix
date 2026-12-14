@@ -3,7 +3,7 @@
 > 状态: 草稿
 > 受众: agent / 维护者
 > 更新触发: 修改 `dvisionix/inference/` 的公开类 / `PreprocessSpec` / `Results` JSON 结构 / 预测器后处理 / `tools/infer.py` 行为时**必须**同步
-> 相关: `docs/contracts/00-conventions.md`、`04-models.md`、`08-export.md`、`docs/todo/status.md`
+> 相关: `docs/contracts/00-conventions.md`、`04-models.md`、`08-export.md`、`DR-BOX-04`、`BUG-043`、`BUG-044`、`BUG-047`、`docs/todo/status.md`
 
 本文件规定推理链路的预处理规格、统一结果对象、预测器与反变换语义。CLI 参数与退出码
 的完整矩阵见 `09-tools-cli.md`；检测 `decode` 契约见 `04-models.md`。
@@ -38,11 +38,11 @@
 
 | 项 | 内容 |
 |---|---|
-| 签名 | `@dataclass PreprocessMeta(original_size: tuple[int,int], processed_size: tuple[int,int], scale: tuple[float,float], image_path: str \| None = None)` |
-| 语义 | `original_size=(H,W)` 原图；`processed_size=(H,W)` 网络输入；`scale=(sh,sw) = 处理后 / 原图`（`sh=H'/H`、`sw=W'/W`）；`image_path` 仅路径输入时非空 |
-| 序列化 | 仅 `to_dict()`（无 `from_dict`）；推理链路的持久化入口是 `Results` |
-| 约束 | 不含 offset / padding 信息：letterbox/补边无法反变换 → `BUG-043` |
-| 来源优先级 | 流水线写回 `sample["meta"]` 的 `original_size`/`scale` 优先；缺失或非法时按尺寸比 `processed/original` 计算 |
+| 签名 | `@dataclass PreprocessMeta(original_size: tuple[int,int], processed_size: tuple[int,int], scale: tuple[float,float], image_path: str \| None = None, pad_left: int = 0, pad_top: int = 0)` |
+| 语义 | `original_size=(H,W)` 原图；`processed_size=(H,W)` 网络输入；`scale=(sh,sw) = 处理后 / 原图`（`sh=H'/H`、`sw=W'/W`）；`image_path` 仅路径输入时非空；`pad_left`/`pad_top` 为网络输入左/顶部 padding 像素数（letterbox offset，默认 0） |
+| 反变换 | 先减 offset 再除 scale：`x_orig=(x_processed-pad_left)/sw`、`y_orig=(y_processed-pad_top)/sh`；无 padding 时 `pad_left=pad_top=0`，退化为纯缩放（历史结果不变，`BUG-043` fixed@b73e63f） |
+| 序列化 | `to_dict()` 输出 6 个字段（`original_size`/`processed_size`/`scale`/`image_path`/`pad_left`/`pad_top`，JSON 友好）；无 `from_dict`；推理链路的持久化入口是 `Results` |
+| 约束 | `pad_left`/`pad_top` 在构造时规范化为非负整数；来源优先级：流水线/几何变换写回 `sample["meta"]` 的 `original_size`/`scale`/`pad_left`/`pad_top` 优先，缺失或非法时按尺寸比 `processed/original`、padding=0 兜底 |
 
 #### C-INF-03 `PreprocessPipeline`
 
@@ -51,7 +51,7 @@
 | 签名 | `__init__(spec: PreprocessSpec, pipeline=None)`；`spec` 非实例或 pipeline 不可调用 → `InferenceError` |
 | `from_task(task_type, image_size) -> PreprocessPipeline` | 按任务取预设变换（`Task.build_transforms(train=False, image_size)`），`spec` 从实际流水线提取（单一事实来源） |
 | `spec` property | 当前规格（只读） |
-| `__call__(image) -> (Tensor, PreprocessMeta)` | 张量 `(1,3,H,W)` `float32` CPU contiguous；meta 见 C-INF-02 |
+| `__call__(image) -> (Tensor, PreprocessMeta)` | 张量 `(1,3,H,W)` `float32` CPU contiguous；meta 见 C-INF-02（含 `pad_left`/`pad_top`，来自流水线写回的 padding 偏移） |
 | 输入 | `str`/`Path`（OpenCV 读取 BGR→RGB，`image_path` 写入 meta）；`np.ndarray` `uint8` HWC **按 RGB 解释**（`(H,W)`/单通道复制为 3 通道，4 通道丢 alpha）；`PIL.Image`（`convert("RGB")`）；其它 → `InferenceError` |
 | 确定性 | 每次调用新建 `Sample` 与 meta；对 ndarray 做防御性拷贝，不修改调用方输入 |
 | 任务别名 | `classification`/`multi_task_classification`/`multi_label`/`linear_eval` → 分类预设；`detection` → 检测；`segmentation`/`maskformer`/`mask_former`/`instance_segmentation`/`panoptic_segmentation` → 分割；`simclr` → SimCLR；未知 → `InferenceError` |
@@ -68,10 +68,18 @@
 | `image_path` | `str \| None` | 路径输入时的原图路径 |
 | `probs` | `np.ndarray (C,) float32 \| None` | 分类 softmax 概率，和为 1 |
 | `topk` | `list[tuple[int,float]] \| None` | 分类 top-k，按概率降序 |
-| `boxes` | `np.ndarray (N,4) float32 \| None` | 检测框 **原图坐标** xyxy，已裁剪 |
-| `scores` / `labels` | `(N,) float32` / `(N,) int64` | 检测置信度 / 类别 id |
-| `mask` | `np.ndarray (H,W) int64 \| None` | 分割类别图，**原图尺寸** |
+| `boxes` | `np.ndarray (N,4) float32 \| None` | 检测框 / full 模式实例框，**原图坐标** xyxy，已裁剪 |
+| `scores` / `labels` | `(N,) float32` / `(N,) int64` | 检测置信度 / 类别 id（full 模式为实例置信度/类别 id） |
+| `mask` | `np.ndarray (H,W) int64 \| None` | 分割**语义类别图**，**原图尺寸**（full 模式也由 `semantic_logits` argmax 得到） |
 | `meta` | `dict` | 附加信息：`class_names`（预测器给了才有）、分割 `return_probs` 的 `probs` |
+
+full 模式（MaskFormer / Mask2Former）结果语义（`BUG-044` fixed@b5427bf）：模型 forward 返回
+`dict`（`pred_logits`/`pred_masks`/`semantic_logits`）时，`SegmentationPredictor` **不把 dict
+当张量 argmax**，而是：① 优先调用模型自身 `decode()`（DDP/compile 包装先剥包装），无
+`decode` 的自定义模型回退共享 `maskformer_decode` 得到实例框/分数/标签；② 由
+`semantic_logits` 经 argmax 得到语义 `mask`。因此 `Results.mask` 是**语义类别图**，
+`boxes`/`scores`/`labels` 是**实例**，两者并存；`return_probs=True` 时 `meta["probs"]` 来自
+语义 softmax。
 
 方法：
 
@@ -121,10 +129,17 @@ preprocess=None, topk=5, **kwargs)`；`topk<1` → `ConfigError`。后处理：
 
 #### C-INF-08 `SegmentationPredictor`
 
-`(..., return_probs=False)`。后处理：`argmax(dim=1)` 后 `nearest` 插值回原图 `(H,W)` 得
-**先 argmax 再上采样**的 `int64` 类别图（`mask` 为权威结果）；`return_probs=True` 时另算
-`softmax` 并 **双线性** 插值到原图，写 `Results.meta["probs"]`（`(C,H,W) float32`），其
-`argmax(0)` 在边界附近可能与 `mask` 不一致，需要类别图时以 `mask` 为准。
+`(..., return_probs=False, score_threshold=0.3, mask_threshold=0.5, max_detections=100)`。
+后处理按模型输出类型分派（`BUG-044` fixed@b5427bf）：
+
+- **张量语义 logits**（常规分割模型）：裁 padding 后 `argmax(dim=1)`，再 `nearest` 插值回原图
+  `(H,W)` 得**先 argmax 再上采样**的 `int64` 类别图（`mask` 为权威结果）；`return_probs=True`
+  时另算 `softmax` 并 **双线性** 插值到原图，写 `Results.meta["probs"]`（`(C,H,W) float32`），
+  其 `argmax(0)` 在边界附近可能与 `mask` 不一致，需要类别图时以 `mask` 为准。
+- **dict（MaskFormer/Mask2Former `output_mode="full"`，含 `pred_logits`/`pred_masks`）**：
+  调用模型 `decode()`（优先剥包装后的模型方法，缺失回退共享 `maskformer_decode`）得到实例
+  框/分数/标签，`semantic_logits` 经 argmax 得到语义 `mask`；`Results` 同时携带实例字段与
+  语义 `mask`（语义见 C-INF-04）。无法识别的 dict 键集合 → `InferenceError`。
 
 #### C-INF-09 `build_predictor`
 
@@ -138,11 +153,12 @@ preprocess=None, topk=5, **kwargs)`；`topk<1` → `ConfigError`。后处理：
 
 | 任务 | 契约 |
 |---|---|
-| 检测 | `meta.scale=(sh,sw)` 为「处理后/原图」；映射公式 `x_orig = clamp(x_processed / sw, 0, W-1)`、`y_orig = clamp(y_processed / sh, 0, H-1)`（xyxy 分别按 `[sw,sh,sw,sh]` 除）；clip 是必要的：decode 允许取到处理后 `W/H`，除完可能等于原图 `W/H`，而像素最大值是 `W-1/H-1` |
-| 分割 | `argmax` 后 `nearest` 上采样到 `meta.original_size`，得到原图尺寸类别图（等价于按 `sh/sw` 逐像素最近邻回映射） |
+| 通用顺序 | 反变换 = **先减 padding offset，再除 scale，最后 clip**：`x_orig=(x_processed-pad_left)/sw`、`y_orig=(y_processed-pad_top)/sh`；无 padding 时 offset=0，退化为纯缩放（`BUG-043` fixed@b73e63f） |
+| 检测 | `meta.scale=(sh,sw)` 为「处理后/原图」；映射公式 `x_orig = clamp((x_processed-pad_left) / sw, 0, W-1)`、`y_orig = clamp((y_processed-pad_top) / sh, 0, H-1)`（xyxy 分别按 `[sw,sh,sw,sh]` 除、offset 为 `[pad_left,pad_top,pad_left,pad_top]`）；clip 是必要的：decode 允许取到处理后 `W/H`，反变换后可能等于原图 `W/H`，而像素最大值是 `W-1/H-1` |
+| 分割 | 先按 padding offset 裁掉补边区域（`region = tensor[..., pad_top:pad_top+content_h, pad_left:pad_left+content_w]`），再 `argmax` 后 `nearest` 上采样到 `meta.original_size`，得到原图尺寸类别图；`return_probs` 的 `meta["probs"]` 同样先裁 pad 再双线性上采样 |
 | 分类 | 无几何反变换 |
-| 缺失兜底 | `meta.scale` 缺失/非法时按 `processed_size / original_size` 计算，避免除 0 |
-| 已知缺口 | 预设检测/分割变换直接拉伸到正方形（无 letterbox/padding）；自定义 pipeline 若引入补边，`PreprocessMeta` 无 offset 字段、`BoxSyncPad` 不写 meta → 无法反变换（`BUG-043`） |
+| 缺失兜底 | `meta.scale` 缺失/非法时按 `processed_size / original_size` 计算；`pad_left`/`pad_top` 缺失/非法时为 0，避免除 0 |
+| 已知缺口 | 无（`BUG-043` fixed@b73e63f：`PreprocessMeta` 增加 `pad_left`/`pad_top`，`BoxSyncPad` 把实际 padding 偏移与 scale 写回 `sample["meta"]`；预设检测/分割变换仍是无 padding 的直接拉伸，offset=0） |
 
 ### 2.5 `tools/infer.py` 行为契约
 
@@ -155,7 +171,7 @@ preprocess=None, topk=5, **kwargs)`；`topk<1` → `ConfigError`。后处理：
 | 预处理 | `image_size` / `class_names` 取 `data.image_size`（缺省 224）/ `data.classes`；预测器与 `from_checkpoint` 复用推理库实现，CLI 不重复前后处理 |
 | 产物 | 每图 `<stem>.json`（默认 `--save-json`，可用 `--no-save-json` 关闭）；`--save-vis` 时额外 `<stem>_vis.jpg`；stdout 打印 `[i/N] path` 与汇总 |
 | 退出码 | 成功 `0`；任何未捕获异常 → traceback 且进程退出码 `1`；argparse 参数错误 `2`。完整矩阵见 `09-tools-cli.md` |
-| 已知偏差 | 递归目录下同名文件按 stem 平铺覆盖；未读取 `cfg.task` 的阈值（用预测器默认值）；输出 JSON 未做 schema 校验 → `BUG-047`；MaskFormer/Mask2Former full 模式（dict 输出）经本 CLI 崩溃 → `BUG-044` |
+| 已知偏差 | 递归目录下同名文件按 stem 平铺覆盖；未读取 `cfg.task` 的阈值（用预测器默认值）；输出 JSON 未做 schema 校验 → `BUG-047`（P2 open）。MaskFormer/Mask2Former full 模式（dict 输出）已经 `SegmentationPredictor` 按 dict 分派解码，不再崩溃（`BUG-044` fixed@b5427bf） |
 
 ## 3. 模块级规则
 
@@ -178,8 +194,12 @@ preprocess=None, topk=5, **kwargs)`；`topk<1` → `ConfigError`。后处理：
   （仅导出校验，见 `08-export.md`）。缺失 cv2/PIL 时导入即失败（未做降级）。
 - 降级：`meta.scale` 非法时按尺寸比兜底；`Results.visualize` 对未知任务类型返回原图副本；
   `class_names` 越界时显示 id。
-- 已知偏差：`BUG-043`（padding 反变换缺失）、`BUG-044`（MaskFormer full 经 CLI 崩溃）、
-  `BUG-047`（输出覆盖/阈值/schema）。（`BUG-001` 的 DDP 包装模型 `decode` 已在 v2.0.2 修复，见 `ADR-0012`；推理侧不涉及 DDP。）
+- 已修复（v2.1 P1 批次 `ADR-0013`）：`BUG-043`（letterbox/padding 反变换：`PreprocessMeta`
+  新增 `pad_left`/`pad_top`，`BoxSyncPad` 写回 meta）、`BUG-044`（MaskFormer/Mask2Former
+  full 模式 dict 输出走 decode，`Results` 语义明确）不再列为待修。
+- 已知偏差（仍 open）：`BUG-047`（infer CLI 输出按 stem 平铺覆盖 / 未读 `cfg.task` 阈值 /
+  JSON 无 schema 校验，P2）。（`BUG-001` 的 DDP 包装模型 `decode` 已在 v2.0.2 修复，见
+  `ADR-0012`；推理侧不涉及 DDP。）
 
 ## 5. 兼容性
 
@@ -191,6 +211,11 @@ preprocess=None, topk=5, **kwargs)`；`topk<1` → `ConfigError`。后处理：
 - `predict()` 的 eval/恢复语义、`from_checkpoint` 的 `strict=True` 属兼容承诺：
   放宽为 `strict=False` 会静默加载部分权重，属破坏性变更。
 - v2.0.0（P4）引入本协议；历史推理脚本若无 `Results` 概念，迁移到 `Results.save`/`visualize`。
+- v2.1 P1 批次（`ADR-0013`，未发版）：`PreprocessMeta` **追加** `pad_left`/`pad_top` 字段并
+  改变反变换顺序（先减 offset 再除 scale；无 padding 时数值不变）；`Results.mask` 在
+  MaskFormer/Mask2Former full 模式下明确为**语义类别图**、`boxes`/`scores`/`labels` 为实例，
+  可同时出现（`BUG-044` fixed@b5427bf）；full 模式推理不再崩溃。以上均为向后兼容的字段
+  追加/语义澄清，但 full 模式产物语义需下游按新契约消费。
 
 ## 6. 与 inventory 的一致性
 
