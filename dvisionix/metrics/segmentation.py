@@ -18,7 +18,7 @@
 """
 
 from collections.abc import Sequence
-from typing import Optional
+from typing import Dict, Optional
 
 import numpy as np
 import torch
@@ -265,10 +265,55 @@ __all__ = ["MeanIoU", "PixelAccuracy", "DiceScore"]
 
 
 def mask_iou(pred: "np.ndarray", target: "np.ndarray") -> float:
-    """二值 mask IoU。"""
+    """二值 mask IoU（旧实现的单对工具函数，保留以兼容外部调用）。
+
+    ``MaskAveragePrecision`` 已改为在 ``update`` 阶段按 (图, 类别) 用包围盒粗筛 +
+    交集区域局部逻辑与一次性计算 IoU 矩阵（``BUG-039``），不再逐阈值调用本函数；
+    数值口径（``inter / (union + 1e-8)``）保持不变。
+    """
     inter = float(np.logical_and(pred, target).sum())
     union = float(np.logical_or(pred, target).sum())
     return inter / (union + 1e-8)
+
+
+def _to_bool_mask_2d(mask: np.ndarray) -> np.ndarray:
+    """``mask > 0.5`` 并去掉前导单例维（兼容旧调用方传入的 ``(1, H, W)`` 掩码）。
+
+    旧 ``mask_iou`` 依赖 numpy 广播兼容 ``(H, W)`` 与 ``(1, H, W)`` 混用；这里显式
+    规整为二维布尔掩码，保证围盒推导与数值口径都与旧实现一致。
+    """
+    m = mask > 0.5
+    while m.ndim > 2 and m.shape[0] == 1:
+        m = m[0]
+    return m
+
+
+def _mask_bbox(mask: np.ndarray) -> Optional[tuple[int, int, int, int]]:
+    """布尔掩码的紧致包围盒 ``(y0, x0, y1, x1)``；空掩码返回 ``None``。"""
+    rows = np.flatnonzero(mask.any(axis=1))
+    cols = np.flatnonzero(mask.any(axis=0))
+    if rows.size == 0 or cols.size == 0:
+        return None
+    return int(rows[0]), int(cols[0]), int(rows[-1]) + 1, int(cols[-1]) + 1
+
+
+def _compact_mask(mask: np.ndarray):
+    """把单个掩码压成 ``(shape, area, bbox, crop)``；空掩码的 bbox/crop 为 ``None``。
+
+    ``crop`` 是裁剪到紧致包围盒的连续 bool 数组（仅 ``(h_bbox, w_bbox)``），
+    避免为整幅图常驻 bool 掩码（``BUG-039``）。
+    """
+    m = _to_bool_mask_2d(mask)
+    if m.ndim != 2:
+        raise ValueError(
+            f"MaskAveragePrecision: 掩码须为二维 (H, W)（或前导单例维），当前 shape={m.shape}"
+        )
+    bbox = _mask_bbox(m)
+    if bbox is None:
+        return m.shape, 0, None, None
+    y0, x0, y1, x1 = bbox
+    crop = np.ascontiguousarray(m[y0:y1, x0:x1])
+    return m.shape, int(crop.sum()), bbox, crop
 
 
 @METRICS.register()
@@ -279,6 +324,16 @@ class MaskAveragePrecision(BaseMetric):
     update(pred_masks, pred_scores, pred_labels, target_masks, target_labels)
     - pred_masks: List[Tensor(N_i, H, W) bool/0-1]（每张图）
     - target_masks: List[Tensor(M_i, H, W) bool/0-1]
+
+    性能/内存口径（``BUG-039``）：
+    - ``update`` 时就按 (图, 类别) 将 (P, G) 两两 IoU 计算**一次**并缓存为
+      ``_iou_matrices[(class, image_id)]``，只保留轻量记录（``image_id`` / ``score`` /
+      ``row`` 或 ``col``），**不常驻全分辨率 bool 掩码**；``compute`` 中全部 IoU 阈值
+      （含 ``mask_mAP_50`` / ``mask_mAP_75`` 的额外调用）复用同一矩阵；
+    - 逐对 IoU 先用紧致包围盒粗筛（不相交直接 0），再只在包围盒交集区域做逻辑与，
+      避免全图级中间张量；
+    - IoU 公式与原 ``mask_iou`` 完全一致（``inter / (union + 1e-8)``），匹配与 AP 聚合
+      顺序不变，因此数值结果与旧实现一致。
     """
 
     def __init__(self, num_classes, iou_thresholds=None, recall_thresholds=None, name="mask_ap"):
@@ -297,66 +352,161 @@ class MaskAveragePrecision(BaseMetric):
         """重置分割指标状态。"""
         self.detections = {c: [] for c in range(self.num_classes)}
         self.annotations = {c: [] for c in range(self.num_classes)}
+        #: (class_id, image_id) -> (P, G) float64 IoU 矩阵
+        self._iou_matrices = {}
         self.image_id = 0
+        #: 可观测计数：矩阵构建次数 / 全部候选对数 / 实际做交集运算的对数（粗筛跳过）
+        self._iou_matrix_calls = 0
+        self._iou_pairs_total = 0
+        self._iou_pairs_evaluated = 0
+
+    def _compute_iou_matrix(self, p_masks, g_masks) -> np.ndarray:
+        """计算 (P, G) mask IoU 矩阵：包围盒粗筛 + 仅裁剪包围盒的局部逻辑与。
+
+        Args:
+            p_masks: 预测掩码列表（bool 或 0-1，可带前导单例维），每项 ``(H, W)``。
+            g_masks: 真值掩码列表（同形状要求）。
+
+        先逐个掩码压缩为「紧致包围盒 + 裁剪 bool 小图」，不在内存里常驻全分辨率
+        bool 掩码；再对每对 (pred, gt)：包围盒不相交直接 0，否则只在包围盒交集区域
+        做逻辑与。数值与 ``mask_iou`` 完全一致：
+        ``union = area_p + area_g - inter``，``iou = inter / (union + 1e-8)``。
+        """
+        p_count, g_count = len(p_masks), len(g_masks)
+        iou = np.zeros((p_count, g_count), dtype=np.float64)
+        self._iou_matrix_calls += 1
+        self._iou_pairs_total += p_count * g_count
+        if p_count == 0 or g_count == 0:
+            return iou
+
+        p_records = [_compact_mask(m) for m in p_masks]
+        g_records = [_compact_mask(m) for m in g_masks]
+        expected_shape = p_records[0][0]
+        for shape, _, _, _ in p_records + g_records:
+            if shape != expected_shape:
+                raise ValueError(
+                    "MaskAveragePrecision: 预测掩码与目标掩码须为同尺寸二维掩码（当前 pred "
+                    f"{p_records[0][0]} / target {g_records[0][0]}）；"
+                    "请像 evaluate_mask_ap 那样先把 GT 对齐到预测分辨率"
+                )
+
+        for pi, (_, area_p, bp, crop_p) in enumerate(p_records):
+            if bp is None or area_p == 0:
+                continue
+            py0, px0, py1, px1 = bp
+            for gi, (_, area_g, bg, crop_g) in enumerate(g_records):
+                if bg is None or area_g == 0:
+                    continue
+                gy0, gx0, gy1, gx1 = bg
+                # 包围盒粗筛：不相交则 IoU 必为 0（跳过交集运算）
+                if py1 <= gy0 or gy1 <= py0 or px1 <= gx0 or gx1 <= px0:
+                    continue
+                self._iou_pairs_evaluated += 1
+                iy0, ix0 = max(py0, gy0), max(px0, gx0)
+                iy1, ix1 = min(py1, gy1), min(px1, gx1)
+                inter = int(
+                    np.logical_and(
+                        crop_p[iy0 - py0 : iy1 - py0, ix0 - px0 : ix1 - px0],
+                        crop_g[iy0 - gy0 : iy1 - gy0, ix0 - gx0 : ix1 - gx0],
+                    ).sum()
+                )
+                union = area_p + area_g - inter
+                if union > 0:
+                    iou[pi, gi] = inter / (union + 1e-8)
+        return iou
 
     def update(self, pred_masks, pred_scores, pred_labels, target_masks, target_labels):
-        """累积一批分割预测与目标。"""
+        """累积一批分割预测与目标（逐 (图, 类别) 一次性缓存 IoU 矩阵）。"""
         for i in range(len(pred_masks)):
             img_id = self.image_id
             self.image_id += 1
             pm = pred_masks[i].detach().cpu().numpy()
             ps = pred_scores[i].detach().cpu().numpy()
             pl = pred_labels[i].detach().cpu().numpy()
+            tm = target_masks[i].detach().cpu().numpy()
+            tl = target_labels[i].detach().cpu().numpy()
+
+            # 按类别分组（只保留合法标签；掩码在 _compute_iou_matrix 内按需压缩）
+            preds_by_class: Dict[int, list] = {}
             for m, s, lb in zip(pm, ps, pl):
                 c = int(lb)
                 if 0 <= c < self.num_classes:
-                    self.detections[c].append(
-                        {"image_id": img_id, "mask": m > 0.5, "score": float(s)}
-                    )
-            tm = target_masks[i].detach().cpu().numpy()
-            tl = target_labels[i].detach().cpu().numpy()
+                    preds_by_class.setdefault(c, []).append((float(s), m))
+            anns_by_class: Dict[int, list] = {}
             for m, lb in zip(tm, tl):
                 c = int(lb)
                 if 0 <= c < self.num_classes:
-                    self.annotations[c].append(
-                        {"image_id": img_id, "mask": m > 0.5, "matched": False}
-                    )
+                    anns_by_class.setdefault(c, []).append(m)
+
+            # 标注记录：col 即该图该类别内的标注序号（与 IoU 矩阵列对齐）
+            for c, ann_masks in anns_by_class.items():
+                self.annotations[c].extend(
+                    {"image_id": img_id, "col": j} for j in range(len(ann_masks))
+                )
+            # 预测记录 + 一次性 IoU 矩阵（仅当该图该类别同时有预测与标注）
+            for c, pred_items in preds_by_class.items():
+                ann_masks = anns_by_class.get(c, [])
+                if ann_masks:
+                    iou = self._compute_iou_matrix([m for _, m in pred_items], ann_masks)
+                    self._iou_matrices[(c, img_id)] = iou
+                for row, (score, _) in enumerate(pred_items):
+                    self.detections[c].append({"image_id": img_id, "score": score, "row": row})
 
     def compute(self):
-        """返回当前分割指标值。"""
-        aps = []
+        """返回当前分割指标值（所有 IoU 阈值复用缓存的 IoU 矩阵）。"""
+        # 去重收集本次 compute 需要的阈值：iou_thresholds + 固定报告的 0.5 / 0.75
+        needed = []
+        for t in list(self.iou_thresholds) + [0.5, 0.75]:
+            if t not in needed:
+                needed.append(t)
+        per_threshold_aps = {t: [] for t in needed}
         for c in range(self.num_classes):
             if len(self.annotations[c]) == 0:
                 continue
-            aps.append(np.mean([self._ap_at_iou(c, t) for t in self.iou_thresholds]))
+            for t in needed:
+                per_threshold_aps[t].append(self._ap_at_iou(c, t))
+        aps = [
+            np.mean([per_threshold_aps[t][idx] for t in self.iou_thresholds])
+            for idx in range(len(per_threshold_aps[needed[0]]))
+        ]
+        map_50 = per_threshold_aps[0.5]
+        map_75 = per_threshold_aps[0.75]
         return {
             "mask_mAP": float(np.mean(aps)) if aps else 0.0,
-            "mask_mAP_50": self._map_at(0.5),
-            "mask_mAP_75": self._map_at(0.75),
+            "mask_mAP_50": float(np.mean(map_50)) if map_50 else 0.0,
+            "mask_mAP_75": float(np.mean(map_75)) if map_75 else 0.0,
         }
 
     def _ap_at_iou(self, c, iou_thr):
         dets = sorted(self.detections[c], key=lambda x: x["score"], reverse=True)
         if not dets:
             return 0.0
-        anns_by_img = {}
+        # 每次 AP 评估重置匹配状态；标注顺序即 IoU 矩阵列顺序
+        anns_by_img: Dict[int, list] = {}
         for ann in self.annotations[c]:
-            anns_by_img.setdefault(ann["image_id"], []).append(
-                {"mask": ann["mask"], "matched": False}
-            )
+            anns_by_img.setdefault(ann["image_id"], []).append(False)
         tp, fp = np.zeros(len(dets)), np.zeros(len(dets))
         for i, det in enumerate(dets):
-            cands = anns_by_img.get(det["image_id"], [])
-            best, best_idx = -1, -1
-            for j, ann in enumerate(cands):
-                if ann["matched"]:
+            img_id = det["image_id"]
+            cands = anns_by_img.get(img_id)
+            if not cands:
+                fp[i] = 1
+                continue
+            ious = self._iou_matrices.get((c, img_id))
+            if ious is None:
+                fp[i] = 1
+                continue
+            row = ious[det["row"]]
+            best, best_idx = -1.0, -1
+            for j in range(len(cands)):
+                if cands[j]:
                     continue
-                iou = mask_iou(det["mask"], ann["mask"])
-                if iou > best:
-                    best, best_idx = iou, j
+                iou_val = float(row[j])
+                if iou_val > best:
+                    best, best_idx = iou_val, j
             if best >= iou_thr and best_idx >= 0:
                 tp[i] = 1
-                cands[best_idx]["matched"] = True
+                cands[best_idx] = True
             else:
                 fp[i] = 1
         n_anns = sum(len(v) for v in anns_by_img.values())
@@ -367,11 +517,3 @@ class MaskAveragePrecision(BaseMetric):
             m = recall >= r
             ap += float(np.max(precision[m])) if m.any() else 0.0
         return ap / len(self.recall_thresholds)
-
-    def _map_at(self, iou_thr):
-        aps = [
-            self._ap_at_iou(c, iou_thr)
-            for c in range(self.num_classes)
-            if len(self.annotations[c]) > 0
-        ]
-        return float(np.mean(aps)) if aps else 0.0
