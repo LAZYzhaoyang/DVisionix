@@ -106,7 +106,13 @@ class EMA(Callback):
     def on_batch_end(
         self, trainer: Any, batch_idx: int, logs: Dict[str, float], mode: str, batch=None
     ) -> None:
-        """每个训练 batch 后更新 EMA 影子权重。
+        """训练 batch 后更新 EMA 影子权重（仅在真正发生 optimizer step 时，`BUG-034`）。
+
+        梯度累积（``accumulate_grad_batches > 1``）时，一个优化步包含多个 micro-batch；
+        此前每个 micro-batch 都调用本钩子更新影子，等效 decay^accum，EMA 窗口随累积
+        配置漂移。修复后读取 ``trainer.optimizer_stepped``：只有窗口末真正执行
+        ``optimizer.step()`` 的 batch 才更新（``accumulate_grad_batches=1`` 时每 batch
+        一步，行为不变；无该属性的旧 Trainer/测试替身默认按每 train batch 更新）。
 
         使用**原地**运算（``mul_().add_()``）。v1.0.0 写成
         ``shadow[k] = decay * shadow[k] + (1 - decay) * v.float()``，
@@ -118,6 +124,9 @@ class EMA(Callback):
         重建引用对而不是让首个 batch 抛 device mismatch（`DR-TRAIN-05`）。
         """
         if mode != "train":
+            return
+        # BUG-034：EMA 每个优化步只更新一次；梯度累积窗口内的 micro-batch 跳过。
+        if not bool(getattr(trainer, "optimizer_stepped", True)):
             return
         if self._pairs and self._pairs[0][0].device != self._pairs[0][1].device:
             _log(

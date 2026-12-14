@@ -444,6 +444,11 @@ class Trainer:
         self.scheduler_monitor: Optional[str] = None
         self.current_epoch = 0
         self.global_step = 0
+        #: 最近一个训练 batch 是否真正执行了 ``optimizer.step()``（`BUG-034`）。
+        #: 梯度累积窗口内的 micro-batch 为 False，窗口末（含尾窗）step 后为 True；
+        #: 验证 batch 恒为 False。EMA 等按「优化步」更新的回调读取该标记，避免
+        #: 在累积窗口内按 micro-batch 重复更新（等效 decay^accum）。
+        self.optimizer_stepped = False
         self.stop_training = False
         #: 首个训练 batch 的字段校验只做一次（整个 fit 一次），避免每步开销。
         self._batch_fields_checked = False
@@ -907,6 +912,7 @@ class Trainer:
             self.optimizer.zero_grad()
 
         total_batches = len(loader)
+        self.optimizer_stepped = False
         for batch_idx, batch in enumerate(loader):
             if not self._batch_fields_checked:
                 # P2-3：首个训练 batch 校验一次必需字段，确保数据管线的
@@ -914,6 +920,10 @@ class Trainer:
                 # 第一次前向与反向之前。
                 check_batch_fields(self.task, batch)
                 self._batch_fields_checked = True
+            # BUG-034：本 batch 是否真正执行 optimizer.step()（梯度累积窗口内为 False）。
+            # 每个 batch 先复位，窗口末实际 step 后再置 True；on_batch_end 的回调
+            # （EMA 等按优化步更新的逻辑）据此判断是否更新。
+            self.optimizer_stepped = False
             self.callbacks.on_batch_begin(self, batch_idx, mode, batch)
 
             with torch.autocast(device_type=self.device.type, enabled=bool(self.scaler)):
@@ -927,6 +937,7 @@ class Trainer:
             ) == total_batches:
                 self._optimizer_step()
                 self.global_step += 1
+                self.optimizer_stepped = True
 
             step_logs = self._accumulate_step_logs(
                 step_result, _infer_batch_size(batch), metric_sums, metric_counts
@@ -965,6 +976,8 @@ class Trainer:
         """
         self.model.eval()
         self.task.reset_metrics()
+        # 验证 batch 不执行优化步；清掉上一个训练 batch 的标记，避免回调误读
+        self.optimizer_stepped = False
         metric_sums: Dict[str, float] = {}
         metric_counts: Dict[str, int] = {}
 
