@@ -135,6 +135,12 @@ class BaseTask(ABC):
             if scheduler_cfg
             else {"type": "reduce_on_plateau", "monitor": "val_loss"}
         )
+        #: 调度器构建上下文（由 ``Trainer.fit`` 在 ``configure_optimizers`` 之前写入）：
+        #: ``{"epochs": int, "steps_per_epoch": int}``。``one_cycle`` 等按 optimizer step
+        #: 调度的 scheduler 用它推导总步数（`BUG-035`）；直接调用
+        #: ``configure_optimizers`` 且未提供上下文时需在 ``scheduler_cfg`` 显式给
+        #: ``total_steps``（或 ``epochs`` + ``steps_per_epoch``）。
+        self.scheduler_context: Dict[str, Any] = {}
         self.loss = build_losses(loss)
         self.metrics: Optional[MetricCollection] = None
         if metrics is not None:
@@ -186,9 +192,15 @@ class BaseTask(ABC):
     # 优化器 / 调度器（可覆盖；默认按配置构建）
     # ------------------------------------------------------------------
     def configure_optimizers(self, model: nn.Module) -> Dict[str, Any]:
-        """按 ``optimizer_cfg`` / ``scheduler_cfg`` 构建优化器与调度器。"""
+        """按 ``optimizer_cfg`` / ``scheduler_cfg`` 构建优化器与调度器。
+
+        ``scheduler_context``（若由 Trainer 写入）会透传给 ``build_scheduler``，
+        供 ``one_cycle`` 推导总优化步数；自定义任务重写本方法时应保持同样透传
+        （`BUG-035`）。
+        """
         optimizer = build_optimizer(self.optimizer_cfg, model.parameters())
-        scheduler, monitor = build_scheduler(self.scheduler_cfg, optimizer)
+        context = dict(getattr(self, "scheduler_context", None) or {})
+        scheduler, monitor = build_scheduler(self.scheduler_cfg, optimizer, **context)
         return {"optimizer": optimizer, "lr_scheduler": scheduler, "monitor": monitor}
 
 

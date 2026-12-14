@@ -35,6 +35,7 @@ from .callbacks import Callback, CallbackList, ModelCheckpoint, ProgressBar
 from .checkpoint import normalise_state_dict as _normalise_state_dict
 from .checkpoint import unwrap_module as _unwrap_module
 from .contract import check_batch_fields, check_task_data, check_task_model
+from .optim.schedulers import is_step_level_scheduler
 from .tasks import BaseTask
 
 #: 完整 checkpoint 的结构版本。
@@ -119,6 +120,78 @@ def _worker_init_with_user(worker_id: int, user_init_fn: Any = None) -> None:
     _seed_dataloader_worker(worker_id)
     if user_init_fn is not None:
         user_init_fn(worker_id)
+
+
+class _CompiledFallbackModule(nn.Module):
+    """``torch.compile`` 包装 + 首步执行失败时自动回退 eager 的安全外壳（`BUG-035`）。
+
+    背景：``_wrap_model`` 此前只在 ``torch.compile(model)`` 的**构造期**捕获异常；
+    若包装成功但首次前向/反向执行失败（如 unsupported op、后端编译失败），训练直接
+    崩溃，降级承诺不成立。
+
+    设计要点：
+
+    - 保留 ``_orig_mod`` 指向原始 eager 模型（与 ``torch.compile`` 的
+      ``OptimizedModule`` 同名的包装前缀），``_unwrap_module`` / ``normalise_state_dict``
+      / EMA / EarlyStopping 的键约定完全不变；回退只切换前向调用路径，**不**重建模型、
+      优化器或 DDP 包装，因此参数对象、优化器动量、DDP reducer 全部保持有效；
+    - 编译产物用 ``object.__setattr__`` 存为普通属性，不注册为子模块，避免参数/状态
+      在模块树里重复出现（否则 state_dict 会同时出现两份键）；
+    - 前向抛异常时记录告警并立刻用 eager 重试同一前向；若 eager 也失败，抛带双方原因
+      的 ``RuntimeError`` 提示关闭 ``training.compile``；
+    - :meth:`fallback_to_eager` 供 Trainer 在 backward 等前向之外的失败路径显式切换。
+    """
+
+    def __init__(self, eager: nn.Module, compiled: Any, logger: Optional[Any] = None):
+        super().__init__()
+        self._orig_mod = eager
+        # 编译产物内部持有 eager 引用；作为普通属性保存，不注册为子模块（避免重复参数）
+        object.__setattr__(self, "_compiled_callable", compiled)
+        object.__setattr__(self, "_fallback_logger", logger)
+        self._compile_fallback_active = True
+        self._compile_fallback_reason: Optional[str] = None
+
+    @property
+    def compile_fallback_active(self) -> bool:
+        """是否仍在走编译路径（False 表示已回退 eager）。"""
+        return self._compile_fallback_active
+
+    def _warn(self, msg: str) -> None:
+        logger = getattr(self, "_fallback_logger", None)
+        if logger is not None:
+            logger.warning(msg)
+        else:  # pragma: no cover - 无 logger 的极端情况
+            warnings.warn(msg, RuntimeWarning, stacklevel=3)
+
+    def fallback_to_eager(self, reason: Optional[BaseException] = None) -> None:
+        """切换到 eager 前向（幂等）；不改变参数/优化器/DDP 包装，只记录告警。"""
+        if not self._compile_fallback_active:
+            return
+        self._compile_fallback_active = False
+        detail = f"{type(reason).__name__}: {reason}" if reason is not None else "unknown"
+        self._compile_fallback_reason = detail
+        self._warn(
+            "torch.compile 首步执行失败，已回退 eager 模式继续训练"
+            f"（不重建模型/优化器/DDP 包装，参数与优化器状态保持不变）：{detail}。"
+            "若继续失败请关闭 training.compile 或检查模型算子是否受 inductor 支持。"
+        )
+
+    def forward(self, *args: Any, **kwargs: Any) -> Any:
+        if not self._compile_fallback_active:
+            return self._orig_mod(*args, **kwargs)
+        try:
+            return self._compiled_callable(*args, **kwargs)
+        except Exception as exc:
+            self.fallback_to_eager(exc)
+            try:
+                return self._orig_mod(*args, **kwargs)
+            except Exception as eager_exc:
+                raise RuntimeError(
+                    "torch.compile 首步执行失败并回退 eager 后仍失败："
+                    f"compile 错误={type(exc).__name__}: {exc}；"
+                    f"eager 错误={type(eager_exc).__name__}: {eager_exc}。"
+                    "请关闭 training.compile，或检查模型/数据/算子实现。"
+                ) from eager_exc
 
 
 def _infer_batch_size(batch: Dict[str, Any]) -> int:
@@ -458,6 +531,9 @@ class Trainer:
         self._per_rank_rng_snapshot: Optional[Dict[int, Dict[str, Any]]] = None
         #: 已注入确定性 worker 种子配置的 loader id（避免重复注入/重复告警）。
         self._worker_seeded_loader_ids: set = set()
+        #: BUG-035：``compile=True`` 时包装模型的安全外壳（可回退 eager）；
+        #: 构造期 compile 失败或未开启 compile 时为 None。
+        self._compile_wrapper: Optional[_CompiledFallbackModule] = None
         self.history: List[Dict[str, float]] = []
         #: ``history`` 每行对应的**绝对 epoch**（下标与 history 对齐）。
         #: resume 后 history 前缀来自 checkpoint，行序不再等于「0-based 行号」，
@@ -720,6 +796,31 @@ class Trainer:
                 "如需保留 persistent_workers，请接受 worker 增广在 resume 后不保证逐位一致。"
             )
 
+    def _scheduler_context(self) -> Dict[str, int]:
+        """构造 ``task.scheduler_context``：总 epoch 数 + 每 epoch 的 optimizer step 数。
+
+        ``steps_per_epoch = ceil(len(train_loader) / accumulate_grad_batches)``，与
+        ``_run_epoch`` 触发 optimizer step 的条件严格一致（尾窗不足也 step 一次）。
+        必须在 DDP loader 重建**之后**计算，才能拿到每 rank 的实际批数（`BUG-035`）。
+        """
+        total_batches = len(self.train_loader)
+        accum = max(1, int(self.accumulate_grad_batches))
+        steps_per_epoch = max(1, (total_batches + accum - 1) // accum)
+        return {"epochs": max(1, int(self.max_epochs)), "steps_per_epoch": steps_per_epoch}
+
+    def _compile_fallback_active(self) -> bool:
+        """当前是否仍在走 ``torch.compile`` 路径（已回退或未开启 compile → False）。"""
+        wrapper = getattr(self, "_compile_wrapper", None)
+        return bool(wrapper is not None and wrapper.compile_fallback_active)
+
+    def _fallback_compile_to_eager(self, exc: BaseException) -> bool:
+        """把 compile 包装切回 eager（幂等）；返回是否确实发生了回退。"""
+        wrapper = getattr(self, "_compile_wrapper", None)
+        if wrapper is None or not wrapper.compile_fallback_active:
+            return False
+        wrapper.fallback_to_eager(exc)
+        return True
+
     def _wrap_model(self, model: nn.Module) -> nn.Module:
         model = model.to(self.device)
         if self.channels_last:
@@ -727,11 +828,21 @@ class Trainer:
                 model = model.to(memory_format=torch.channels_last)
             except Exception as exc:  # pragma: no cover
                 self.logger.warning(f"channels_last 转换失败，已忽略：{exc}")
+        self._compile_wrapper = None
         if self.compile:
             try:
-                model = torch.compile(model)
+                compiled = torch.compile(model)
             except Exception as exc:
                 self.logger.warning(f"torch.compile 不可用，已降级为普通模型：{exc}")
+            else:
+                if compiled is None:
+                    self.logger.warning("torch.compile 返回 None，已降级为普通模型")
+                elif compiled is not model:
+                    # BUG-035：保留原始 eager 模型引用，包一层「编译失败自动回退 eager」
+                    # 的安全外壳；回退不重建模型/优化器/DDP 包装，参数引用与状态不变。
+                    wrapper = _CompiledFallbackModule(model, compiled, self.logger)
+                    self._compile_wrapper = wrapper
+                    model = wrapper
         if self.is_distributed:
             ddp_kwargs: Dict[str, Any] = {
                 "find_unused_parameters": self.find_unused_parameters,
@@ -764,7 +875,25 @@ class Trainer:
 
         self.model = self._wrap_model(model)
 
-        # 配置优化器和学习率调度器
+        # DDP 数据加载器（DistributedSampler）。放在调度器构建之前：one_cycle 等按
+        # optimizer step 调度的总步数由 len(train_loader) 推导，必须拿到每 rank 的实际
+        # 批数（`BUG-035`）；val 空检查也提前到消耗优化器/调度器之前。
+        self.train_loader = self._make_distributed_loader(self.train_loader, shuffle=True)
+        if self.val_loader is not None:
+            self.val_loader = self._make_distributed_loader(self.val_loader, shuffle=False)
+            if self.is_distributed and len(self.val_loader) == 0:
+                raise RuntimeError(
+                    "DDP 下验证集在每个 rank 上的批数为 0：DistributedSampler + drop_last=True "
+                    "要求 len(val_dataset) >= world_size * batch_size。"
+                    "此时验证循环一次都不会执行，val_loss 不存在、best.pt 永不产出、"
+                    "所有指标恒为 0（且不会报错）。请增大验证集、减小 batch_size，"
+                    "或降低 world_size。"
+                )
+
+        # 配置优化器和学习率调度器；调度器上下文（epochs / steps_per_epoch）交给任务，
+        # 供 one_cycle 推导 total_steps（`BUG-035`）。
+        self.scheduler_monitor = None
+        self.task.scheduler_context = self._scheduler_context()
         opt_config = self.task.configure_optimizers(self.model)
         if isinstance(opt_config, dict):
             self.optimizer = opt_config["optimizer"]
@@ -779,19 +908,6 @@ class Trainer:
         # 自动 resume（在优化器/调度器就绪后再加载状态）
         if self.resume_from is not None:
             self.load_checkpoint(self.resume_from, self.model)
-
-        # DDP 数据加载器（DistributedSampler）
-        self.train_loader = self._make_distributed_loader(self.train_loader, shuffle=True)
-        if self.val_loader is not None:
-            self.val_loader = self._make_distributed_loader(self.val_loader, shuffle=False)
-            if self.is_distributed and len(self.val_loader) == 0:
-                raise RuntimeError(
-                    "DDP 下验证集在每个 rank 上的批数为 0：DistributedSampler + drop_last=True "
-                    "要求 len(val_dataset) >= world_size * batch_size。"
-                    "此时验证循环一次都不会执行，val_loss 不存在、best.pt 永不产出、"
-                    "所有指标恒为 0（且不会报错）。请增大验证集、减小 batch_size，"
-                    "或降低 world_size。"
-                )
 
         self.callbacks.on_train_begin(self)
         self.logger.info(f"Start training for {self.max_epochs} epochs")
@@ -828,16 +944,28 @@ class Trainer:
             # 这里**不能**再调用一次：它在已重置的累加器上会算出全 0
             # 并覆盖上面的正确值（v1.0.0 的 history.csv 里那列裸 accuracy 正是这么来的）。
 
-            # 学习率调度（epoch 级）：DDP 下只允许 rank0 step，再把 LR（以及可序列化
-            # 的 scheduler 状态）广播给其它 rank。scheduler 若带 monitor（如
-            # ReduceLROnPlateau），其输入依赖验证指标，而任务级指标只在 rank0 上完整；
-            # 各 rank 独立 step 会让 LR / 优化器状态静默分叉（`DR-TRAIN-13`，`BUG-003`）。
-            # 单进程路径与 monitor 语义（键缺失则不 step）保持不变。
-            if self.scheduler is not None:
+            # 学习率调度：按 optimizer step 调度的（one_cycle）已在 _run_epoch 的每个
+            # 优化步后由 rank0 step + 广播；这里只处理 epoch 级调度器：DDP 下只允许
+            # rank0 step，再把 LR（以及可序列化的 scheduler 状态）广播给其它 rank。
+            # scheduler 若带 monitor（如 ReduceLROnPlateau），其输入依赖验证指标，而
+            # 任务级指标只在 rank0 上完整；各 rank 独立 step 会让 LR / 优化器状态静默
+            # 分叉（`DR-TRAIN-13`，`BUG-003`）。
+            if self.scheduler is not None and not is_step_level_scheduler(self.scheduler):
                 if self._is_rank0():
                     if self.scheduler_monitor is not None:
                         metric = epoch_logs.get(self.scheduler_monitor)
-                        if metric is not None:
+                        if metric is None:
+                            # DR-TRAIN-03：monitor 键缺失不得静默；明确告警并说明本 epoch
+                            # 不 step（`BUG-035`）。
+                            available = sorted(k for k in epoch_logs if k.startswith("val_"))
+                            self.logger.warning(
+                                f"调度器 monitor={self.scheduler_monitor!r} 不在本 epoch 的"
+                                f"日志键中，本 epoch 跳过 scheduler.step()（DR-TRAIN-03）；"
+                                f"可用 val_* 键: {available}。请检查 "
+                                "training.scheduler.monitor 是否与任务产出的指标名一致"
+                                "（如 val_loss / val_accuracy）。"
+                            )
+                        else:
                             self.scheduler.step(metric)
                     else:
                         self.scheduler.step()
@@ -913,6 +1041,9 @@ class Trainer:
 
         total_batches = len(loader)
         self.optimizer_stepped = False
+        # 当前梯度累积窗口内是否已有成功 backward 的梯度：决定 compile 失败时能否
+        # zero_grad 后安全重试（窗口已含前序 micro-batch 梯度时不能丢弃）。
+        window_has_grads = False
         for batch_idx, batch in enumerate(loader):
             if not self._batch_fields_checked:
                 # P2-3：首个训练 batch 校验一次必需字段，确保数据管线的
@@ -926,18 +1057,24 @@ class Trainer:
             self.optimizer_stepped = False
             self.callbacks.on_batch_begin(self, batch_idx, mode, batch)
 
-            with torch.autocast(device_type=self.device.type, enabled=bool(self.scaler)):
-                step_result = self.task.training_step(self.model, batch, self.device)
-            loss = step_result["loss"] / self._accumulation_divisor(batch_idx, total_batches)
-            if self.scaler is not None:
-                loss = self.scaler.scale(loss)
-            loss.backward()
+            step_result = self._run_training_micro_batch(
+                batch, batch_idx, total_batches, window_has_grads
+            )
+            window_has_grads = True
             if (batch_idx + 1) % self.accumulate_grad_batches == 0 or (
                 batch_idx + 1
             ) == total_batches:
                 self._optimizer_step()
                 self.global_step += 1
                 self.optimizer_stepped = True
+                window_has_grads = False
+                # BUG-035：按 optimizer step 调度的 scheduler（one_cycle）在每个优化步
+                # 后 step；DDP 下仍由 rank0 step 后广播 LR/状态（DR-TRAIN-13 / BUG-003）。
+                if self.scheduler is not None and is_step_level_scheduler(self.scheduler):
+                    if self._is_rank0():
+                        self.scheduler.step()
+                    if self.is_distributed:
+                        self._broadcast_scheduler_state()
 
             step_logs = self._accumulate_step_logs(
                 step_result, _infer_batch_size(batch), metric_sums, metric_counts
@@ -945,6 +1082,67 @@ class Trainer:
             self.callbacks.on_batch_end(self, batch_idx, step_logs, mode, batch)
 
         return {k: metric_sums[k] / metric_counts[k] for k in metric_sums}
+
+    def _forward_backward(
+        self, batch: Dict[str, Any], batch_idx: int, total_batches: int
+    ) -> Dict[str, Any]:
+        """单个训练 micro-batch 的前向 + 损失 + 反向（含梯度累积分母与 AMP 缩放）。"""
+        with torch.autocast(device_type=self.device.type, enabled=bool(self.scaler)):
+            step_result = self.task.training_step(self.model, batch, self.device)
+        loss = step_result["loss"] / self._accumulation_divisor(batch_idx, total_batches)
+        if self.scaler is not None:
+            loss = self.scaler.scale(loss)
+        loss.backward()
+        return step_result
+
+    def _run_training_micro_batch(
+        self,
+        batch: Dict[str, Any],
+        batch_idx: int,
+        total_batches: int,
+        window_has_grads: bool,
+    ) -> Dict[str, Any]:
+        """执行一个训练 micro-batch；compile 执行期失败时安全回退 eager 并重试（`BUG-035`）。
+
+        - **前向阶段**的 compile 失败由 ``_CompiledFallbackModule.forward`` 原地捕获并
+          用 eager 重试（不重建模型/优化器/DDP 包装），不会到达这里；
+        - **反向/其它阶段**的失败在这里处理：仅当当前梯度累积窗口**尚无已累积梯度**
+          （``window_has_grads=False``，即窗口第一个 micro-batch）且非 DDP 时，才能
+          zero_grad 后重试——否则会丢掉窗口内前几个 micro-batch 的梯度，或让 DDP
+          reducer 在未完成的 backward 之后进入不确定状态。无法安全重试时切回 eager 并
+          抛带 hint 的 ``RuntimeError``；
+        - 未启用 compile / 已回退 / 非 compile 相关错误：原样抛出。
+        """
+        try:
+            return self._forward_backward(batch, batch_idx, total_batches)
+        except Exception as exc:
+            if not self._compile_fallback_active():
+                raise
+            if window_has_grads or self.is_distributed:
+                self._fallback_compile_to_eager(exc)
+                where = "梯度累积窗口中途" if window_has_grads else "DDP 包装下（backward 阶段）"
+                raise RuntimeError(
+                    f"torch.compile 在{where}执行失败：{type(exc).__name__}: {exc}。"
+                    "此时无法安全 zero_grad 后重试（会丢失已累积梯度或破坏 DDP reducer "
+                    "状态）；已切换为 eager 模式，但本次训练需中止。"
+                    "请关闭 training.compile，或使用 accumulate_grad_batches=1 后从最近 "
+                    "checkpoint 重新开始。"
+                ) from exc
+            # 非 DDP 且窗口尚无已累积梯度：回退 eager、清掉失败尝试可能留下的部分梯度后重试
+            self._fallback_compile_to_eager(exc)
+            self.model.train()
+            if self.optimizer is not None:
+                self.optimizer.zero_grad()
+            try:
+                return self._forward_backward(batch, batch_idx, total_batches)
+            except Exception as retry_exc:
+                raise RuntimeError(
+                    "训练首步执行失败：torch.compile 路径报错"
+                    f"（{type(exc).__name__}: {exc}），回退 eager 重试仍失败"
+                    f"（{type(retry_exc).__name__}: {retry_exc}）。"
+                    "已自动关闭 compile；请检查模型/数据/任务实现，"
+                    "或关闭 training.compile 后重试。"
+                ) from retry_exc
 
     def _accumulation_divisor(self, batch_idx: int, total_batches: int) -> int:
         """当前 micro-batch 所在累积窗口的**实际长度**，作为梯度累积分母。

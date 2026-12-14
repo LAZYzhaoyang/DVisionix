@@ -97,7 +97,9 @@ class LinearEvalTask(BaseTask):
             self.linear.load_state_dict(self._pending_linear_state)
             self._pending_linear_state = None
         optimizer = build_optimizer(self.optimizer_cfg, self.linear.parameters())
-        scheduler, monitor = build_scheduler(self.scheduler_cfg, optimizer)
+        # BUG-035：透传 Trainer 写入的调度器上下文（one_cycle 总步数推导）
+        context = dict(getattr(self, "scheduler_context", None) or {})
+        scheduler, monitor = build_scheduler(self.scheduler_cfg, optimizer, **context)
         return {"optimizer": optimizer, "lr_scheduler": scheduler, "monitor": monitor}
 
     def _features(self, model: nn.Module, image: torch.Tensor) -> torch.Tensor:
