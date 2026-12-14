@@ -4,10 +4,14 @@
 """全景分割质量（Panoptic Quality，PQ / SQ / RQ）指标。
 
 遵循 Panoptic Segmentation (Kirillov et al.) 定义：按类别逐类匹配预测/真值片段
-（IoU >= 0.5 贪心一一匹配），聚合 TP/FP/FN 后计算：
-    PQ = sum(TP IoU) / (TP + 0.5 FP + 0.5 FN)
-    SQ = sum(TP IoU) / TP
-    RQ = TP / (TP + 0.5 FP + 0.5 FN)
+（**严格 IoU > 0.5** 一一匹配，边界 IoU=0.5 不计 TP、计入 FP/FN），聚合 TP/FP/FN 后
+逐类计算，再对「有 GT 或预测的类别」取宏平均（与 COCO panopticapi ``pq_average`` 对齐）：
+    PQ_c = sum(TP IoU) / (TP + 0.5 FP + 0.5 FN)
+    SQ_c = sum(TP IoU) / TP（TP=0 时记 0，该类别仍计入分母）
+    RQ_c = TP / (TP + 0.5 FP + 0.5 FN)
+    PQ = mean_c PQ_c；SQ = mean_c SQ_c；RQ = mean_c RQ_c
+其中 c 遍历 ``TP + FP + FN > 0`` 的类别。注意 SQ 的宏平均分母是**全部**参与类别
+（含 TP=0 的 FP/FN 类，贡献 0），不是只对 TP>0 的类别平均（``BUG-038``）。
 支持 id 编码约定：segment_id = category_id * id_scale + instance_id。
 """
 
@@ -128,8 +132,9 @@ class PanopticQuality(BaseMetric):
             matched_gt = set()
             tp_iou = 0.0
             for pi in range(len(p_masks)):
+                # 严格 > 0.5：边界 IoU=0.5 按定义不计 TP（`BUG-038`）
                 candidates = [
-                    gi for gi in range(len(g_masks)) if gi not in matched_gt and iou[pi, gi] >= 0.5
+                    gi for gi in range(len(g_masks)) if gi not in matched_gt and iou[pi, gi] > 0.5
                 ]
                 if not candidates:
                     continue
@@ -153,22 +158,24 @@ class PanopticQuality(BaseMetric):
             return {"PQ": 0.0, "SQ": 0.0, "RQ": 0.0}
         pq_sum = 0.0
         rq_sum = 0.0
-        sq_num = 0.0
-        sq_den = 0.0
+        sq_sum = 0.0
         for c in cats:
             tp = self._tp.get(c, 0)
             fp = self._fp.get(c, 0)
             fn = self._fn.get(c, 0)
+            iou_sum = self._tp_iou.get(c, 0.0)
             denom = tp + 0.5 * fp + 0.5 * fn
-            pq_sum += self._tp_iou.get(c, 0.0) / denom if denom > 0 else 0.0
-            rq_sum += tp / denom if denom > 0 else 0.0
-            if tp > 0:
-                sq_num += self._tp_iou.get(c, 0.0) / tp
-                sq_den += 1.0
+            if denom <= 0:  # pragma: no cover - cats 已过滤 tp+fp+fn>0
+                continue
+            pq_sum += iou_sum / denom
+            rq_sum += tp / denom
+            # COCO 口径：TP=0 的类 SQ_c 记 0，但仍进入宏平均分母
+            sq_sum += (iou_sum / tp) if tp > 0 else 0.0
+        count = float(len(cats))
         return {
-            "PQ": float(pq_sum / len(cats)),
-            "SQ": float(sq_num / sq_den) if sq_den > 0 else 0.0,
-            "RQ": float(rq_sum / len(cats)),
+            "PQ": float(pq_sum / count),
+            "SQ": float(sq_sum / count),
+            "RQ": float(rq_sum / count),
         }
 
 

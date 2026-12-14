@@ -8,6 +8,8 @@ v1.0.0 的 ``update`` 用 ``(p_flat[:, None, :] & g_flat[None, :, :])`` 计算�
 就是约 4 亿个布尔值（~400MB）。修复后用「包围盒粗筛 + 交集区域局部逻辑与」。
 
 优化必须**不改变任何数值**，因此这里把 v1.0.0 的公式原样保留为参考实现逐项对拍。
+``BUG-038`` 之后参考实现同步为官方口径：匹配用严格 ``IoU > 0.5``，SQ 对「有 GT 或预测
+的类别」取宏平均（TP=0 的类记 0 并计入分母，与 COCO panopticapi ``pq_average`` 一致）。
 """
 
 import numpy as np
@@ -48,7 +50,7 @@ def _reference_pq(pred: np.ndarray, gt: np.ndarray, num_categories: int = NUM_CA
         matched = set()
         total = 0.0
         for pi in range(len(p_masks)):
-            cands = [gi for gi in range(len(g_masks)) if gi not in matched and iou[pi, gi] >= 0.5]
+            cands = [gi for gi in range(len(g_masks)) if gi not in matched and iou[pi, gi] > 0.5]
             if not cands:
                 continue
             gi = max(cands, key=lambda g: iou[pi, g])
@@ -64,18 +66,17 @@ def _reference_pq(pred: np.ndarray, gt: np.ndarray, num_categories: int = NUM_CA
     ]
     if not cats:
         return {"PQ": 0.0, "SQ": 0.0, "RQ": 0.0}
-    pq_sum = rq_sum = sq_num = sq_den = 0.0
+    pq_sum = rq_sum = sq_sum = 0.0
     for c in cats:
         t, f, n = tp.get(c, 0), fp.get(c, 0), fn.get(c, 0)
         denom = t + 0.5 * f + 0.5 * n
         pq_sum += tp_iou.get(c, 0.0) / denom if denom > 0 else 0.0
         rq_sum += t / denom if denom > 0 else 0.0
-        if t > 0:
-            sq_num += tp_iou.get(c, 0.0) / t
-            sq_den += 1.0
+        # COCO 口径：TP=0 的类 SQ 记 0，但仍计入宏平均分母
+        sq_sum += tp_iou.get(c, 0.0) / t if t > 0 else 0.0
     return {
         "PQ": float(pq_sum / len(cats)),
-        "SQ": float(sq_num / sq_den) if sq_den > 0 else 0.0,
+        "SQ": float(sq_sum / len(cats)),
         "RQ": float(rq_sum / len(cats)),
     }
 
