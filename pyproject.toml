@@ -71,6 +71,12 @@ dev = [
     "ruff>=0.1.0",
     "mypy>=1.0.0",
     "pip-audit>=2.6.0",
+    # 打包契约测试（tests/test_packaging.py）需要自己构建 wheel/sdist：
+    # `build` 是前端，`setuptools>=77`/`wheel` 供 `--no-isolation` 离线构建使用，
+    # 版本与 [build-system].requires 对齐（ADR-0014）。
+    "build>=1.0.0",
+    "setuptools>=77",
+    "wheel",
 ]
 # 一次性装齐（显式列举而非自引用，避免解析器差异）
 full = [

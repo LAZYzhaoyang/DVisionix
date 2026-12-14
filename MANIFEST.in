@@ -1,0 +1,20 @@
+# sdist 内容契约（ADR-0014）。
+#
+# 背景：setuptools 的 sdist 默认会带入顶层 tests/test*.py；v2.0.2 之前只断言 wheel
+# 载荷，sdist 没有被校验（TD-028）。这里显式定义 sdist 应包含/不应包含什么：
+# - tests/docs/.github/tools 不属于发行物；
+# - 源码包使用者需要元数据、许可证、变更日志与官方 configs（examples/templates 有价值）。
+#
+# wheel 载荷仍由 pyproject.toml 的 [tool.setuptools.packages.find] 与
+# [tool.setuptools.package-data] 控制，MANIFEST.in 只影响 sdist。
+
+prune tests
+prune docs
+prune .github
+prune tools
+
+include LICENSE
+include README.md
+include CHANGELOG.md
+
+recursive-include configs *.yaml *.md

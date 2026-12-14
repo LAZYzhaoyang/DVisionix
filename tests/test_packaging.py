@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 # 作者: Zhaoyang Li
-# 用途: 打包契约测试：wheel 内容与「干净安装后可用性」。
-"""打包契约测试（ADR-0009 / 7.1.2 D14 + D15）。
+# 用途: 打包契约测试：wheel/sdist 内容、版本一致性、干净安装后可用性。
+"""打包契约测试（ADR-0009 / 7.1.2 D14 + D15 / ADR-0014）。
 
 v1.0.0 的 `setup.py` 用 `find_packages()` 且没有任何 `package_data` /
 `include_package_data` / `MANIFEST.in`，结果是：
@@ -11,12 +11,18 @@ v1.0.0 的 `setup.py` 用 `find_packages()` 且没有任何 `package_data` /
 - `tests*` 反而会被打进 wheel。
 
 这两个问题都不会被 CI 发现，因为 CI 用的是 `pip install -e .`（editable，读源码树）。
-本文件把 wheel 的内容与「装完能不能用」变成可执行断言。
+本文件把 wheel/sdist 的内容、版本号与「装完能不能用」变成可执行断言。
+
+sdist 部分（ADR-0014）在 v2.0.2 补齐：此前 sdist 会带入顶层 `tests/test*.py` 且没有
+断言；现在由 `MANIFEST.in` 定义内容契约，本文件用 `python -m build --sdist` 复核。
+构建用 `--no-isolation`（离线：不联网解析构建依赖），所需 `build`/`setuptools`/`wheel`
+已声明在 `pyproject.toml` 的 `dev` extras。
 """
 
 import os
 import subprocess
 import sys
+import tarfile
 import zipfile
 
 import pytest
@@ -30,6 +36,19 @@ REQUIRED_DEFAULT_CONFIGS = (
     "dvisionix/config/defaults/detection.yaml",
     "dvisionix/config/defaults/segmentation.yaml",
 )
+
+#: sdist 必须包含的文件（源码包使用者需要的元数据/许可证/变更日志/官方配置）
+REQUIRED_SDIST_FILES = (
+    "pyproject.toml",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md",
+    "dvisionix/config/defaults/classification.yaml",
+    "configs/classification/demo_synthetic.yaml",
+)
+
+#: sdist 不得包含的顶层目录（测试/文档/CI/工具不属于发行物）
+FORBIDDEN_SDIST_PREFIXES = ("tests", "docs", ".github", "tools")
 
 
 @pytest.fixture(scope="module")
@@ -58,6 +77,43 @@ def built_wheel(tmp_path_factory):
     wheels = sorted(out_dir.glob("*.whl"))
     assert wheels, f"pip wheel 未产出任何 wheel，输出：\n{proc.stdout[-2000:]}"
     return wheels[-1]
+
+
+@pytest.fixture(scope="module")
+def built_sdist(tmp_path_factory):
+    """构建一次 sdist，供本模块的用例复用。
+
+    使用 ``python -m build --sdist --no-isolation``：离线构建（不联网解析构建依赖），
+    需要 ``build`` 前端与 ``setuptools>=77`` / ``wheel``（``pyproject.toml`` 的
+    ``dev`` extras 已声明，与 ``[build-system].requires`` 对齐）。
+    构建 cwd 放在仓库外，避免本地 ``build/`` 构建产物目录遮蔽 ``build`` 前端模块。
+    """
+    pytest.importorskip(
+        "build",
+        reason="sdist 内容契约需要 PyPI 的 `build` 包（dev extras 已声明 build）",
+    )
+    out_dir = tmp_path_factory.mktemp("sdist")
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "build",
+            "--sdist",
+            "--no-isolation",
+            "--outdir",
+            str(out_dir),
+            ROOT,
+        ],
+        cwd=str(tmp_path_factory.mktemp("sdist-cwd")),
+        capture_output=True,
+        text=True,
+        timeout=900,
+    )
+    if proc.returncode != 0:  # pragma: no cover - 仅在构建环境损坏时触发
+        pytest.fail(f"构建 sdist 失败（exit {proc.returncode}）：\n{proc.stderr[-2000:]}")
+    sdists = sorted(out_dir.glob("*.tar.gz"))
+    assert sdists, f"build 未产出任何 sdist，输出：\n{proc.stdout[-2000:]}"
+    return sdists[-1]
 
 
 @pytest.mark.integration
@@ -142,3 +198,59 @@ def test_installed_wheel_loads_default_config(built_wheel, tmp_path):
     )
     assert proc.returncode == 0, f"安装后加载默认配置失败：\n{proc.stdout}\n{proc.stderr}"
     assert "FROM_DEFAULT_OK" in proc.stdout
+
+
+@pytest.mark.integration
+@pytest.mark.slow
+def test_sdist_content_contract(built_sdist):
+    """sdist 内容契约（ADR-0014）：含元数据/许可证/CHANGELOG/官方配置，不含 tests/docs/CI。
+
+    背景：setuptools 的 sdist 默认会带入顶层 ``tests/test*.py``（ADR-0010 §4 已记录该
+    边界）；v2.0.2 起由 ``MANIFEST.in`` 显式 prune，本用例防止回归。
+    """
+    from dvisionix import __version__
+
+    root = f"dvisionix-{__version__}"
+    with tarfile.open(built_sdist) as archive:
+        names = archive.getnames()
+    assert names, "sdist 为空"
+
+    tops = {name.split("/", 1)[0] for name in names if "/" in name}
+    assert tops == {root}, f"sdist 顶层目录应只含 {root}，实际 {sorted(tops)}"
+
+    rel = [
+        name.split("/", 1)[1]
+        for name in names
+        if name.startswith(root + "/") and len(name) > len(root) + 1
+    ]
+    missing = [path for path in REQUIRED_SDIST_FILES if path not in rel]
+    assert not missing, f"sdist 缺少 {missing}（源码包使用者需要这些文件）"
+
+    leaked = [path for path in rel if path.split("/", 1)[0] in FORBIDDEN_SDIST_PREFIXES]
+    assert not leaked, (
+        f"sdist 不应包含 {FORBIDDEN_SDIST_PREFIXES}，但发现 {leaked[:10]}；"
+        f"检查 MANIFEST.in 的 prune 规则"
+    )
+
+
+@pytest.mark.integration
+@pytest.mark.slow
+def test_artifact_versions_match_package(built_wheel, built_sdist):
+    """wheel/sdist 的版本号必须与唯一版本源 `dvisionix.__version__` 一致（ADR-0010/0014）。"""
+    from dvisionix import __version__
+
+    assert built_wheel.name.startswith(
+        f"dvisionix-{__version__}-"
+    ), f"wheel 文件名 {built_wheel.name} 与版本 {__version__} 不一致"
+    assert (
+        built_sdist.name == f"dvisionix-{__version__}.tar.gz"
+    ), f"sdist 文件名 {built_sdist.name} 与版本 {__version__} 不一致"
+
+    with zipfile.ZipFile(built_wheel) as archive:
+        metadata_name = next(n for n in archive.namelist() if n.endswith(".dist-info/METADATA"))
+        metadata = archive.read(metadata_name).decode("utf-8")
+    version_lines = [line for line in metadata.splitlines() if line.startswith("Version:")]
+    assert version_lines, "wheel METADATA 缺少 Version 字段"
+    assert (
+        version_lines[0].split(":", 1)[1].strip() == __version__
+    ), f"wheel METADATA {version_lines[0]!r} 与 dvisionix.__version__ {__version__} 不一致"
