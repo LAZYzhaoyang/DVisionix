@@ -27,6 +27,11 @@ def build_callbacks(cfg, work_dir: Optional[str] = None) -> List[Callback]:
             mode=ckpt.get("mode", "min"),
             save_best_only=ckpt.get("save_best_only", True),
             save_last=ckpt.get("save_last", True),
+            # BUG-050：checkpoint.* 与 ModelCheckpoint 构造参数一一对应并全部接线
+            # （默认 None 时行为与旧版一致：仅 best.pt / last.pt）。
+            filename=ckpt.get("filename"),
+            save_every_n_epochs=ckpt.get("save_every_n_epochs"),
+            max_epoch_checkpoints=ckpt.get("max_epoch_checkpoints"),
         )
     )
 

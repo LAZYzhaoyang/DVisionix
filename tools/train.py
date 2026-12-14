@@ -124,13 +124,15 @@ def _distributed_world_size() -> int:
         return 1
 
 
-def _synthetic_markers(tmp_dir, task_type, num_samples, num_classes, image_size, split):
+def _synthetic_markers(
+    tmp_dir, task_type, num_samples, num_classes, image_size, split, max_boxes=1
+):
     """返回该合成数据批次对应的 ``(ready_marker, failed_marker)`` 路径。
 
-    标记名包含生成参数指纹：同一缓存目录被不同参数（样本数/尺寸/类别数/划分）复用时
-    不会误用旧批次的就绪标记（`BUG-031`）。
+    标记名包含生成参数指纹：同一缓存目录被不同参数（样本数/尺寸/类别数/划分/最大框数）
+    复用时不会误用旧批次的就绪标记（`BUG-031`、`BUG-050`）。
     """
-    payload = f"{task_type}|{split}|{num_samples}|{num_classes}|{image_size}"
+    payload = f"{task_type}|{split}|{num_samples}|{num_classes}|{image_size}|max_boxes={max_boxes}"
     digest = hashlib.sha1(payload.encode("utf-8")).hexdigest()[:12]
     return (
         os.path.join(tmp_dir, f".synthetic_ready_{split}_{digest}"),
@@ -240,6 +242,7 @@ def build_synthetic_dataset(
     split="train",
     wait_timeout=_SYNTHETIC_WAIT_TIMEOUT,
     poll_interval=_SYNTHETIC_POLL_INTERVAL,
+    max_boxes=1,
 ):
     """生成内存合成数据集（便于无网络环境快速验证）。
 
@@ -264,9 +267,11 @@ def build_synthetic_dataset(
             （ADR-0009 的 D13）。
         wait_timeout: 非 rank0 等待 rank0 生成就绪的超时秒数（默认 600s）。
         poll_interval: 非 rank0 轮询间隔秒数（默认 0.05s）。
+        max_boxes: 仅检测任务使用：每个样本随机生成 1..max_boxes 个框（默认 1，保持
+            历史单框行为；配置键 ``data.max_boxes`` 由 ``build_data`` 透传，`BUG-050`）。
 
     Raises:
-        ValueError: ``task_type`` 不在支持的合成数据任务内。
+        ValueError: ``task_type`` 不在支持的合成数据任务内，或 ``max_boxes`` 非法。
         RuntimeError: rank0 写盘失败、非 rank0 等超时/收到 rank0 失败标记，或文件缺失。
     """
     if task_type not in _SYNTHETIC_TASK_TYPES:
@@ -274,6 +279,8 @@ def build_synthetic_dataset(
             f"合成数据不支持 task_type={task_type!r}；"
             f"可选: {sorted(_TASK_MAPPING)}。新增任务类型时必须同时在此登记。"
         )
+    if isinstance(max_boxes, bool) or not isinstance(max_boxes, int) or max_boxes < 1:
+        raise ValueError(f"max_boxes 必须是 >= 1 的整数，当前: {max_boxes!r}")
 
     tmp_dir = cache_dir or os.path.join(".cache", "synthetic", task_type)
     os.makedirs(tmp_dir, exist_ok=True)
@@ -282,7 +289,7 @@ def build_synthetic_dataset(
     world_size = _distributed_world_size()
     is_rank0 = _is_rank0_process()
     ready_marker, failed_marker = _synthetic_markers(
-        tmp_dir, task_type, num_samples, num_classes, image_size, split
+        tmp_dir, task_type, num_samples, num_classes, image_size, split, max_boxes=max_boxes
     )
     image_paths = [os.path.join(tmp_dir, f"{split}_img_{i:04d}.png") for i in range(num_samples)]
     mask_paths = (
@@ -319,16 +326,22 @@ def build_synthetic_dataset(
                 samples.append({"image": path, "label": i % num_classes})
             elif task_type == "detection":
                 half = max(2, image_size // 2)
-                x1, y1 = (int(v) for v in rng.integers(0, half, 2))
-                x2 = x1 + int(rng.integers(1, half))
-                y2 = y1 + int(rng.integers(1, half))
+                # BUG-050：每样本随机 1..max_boxes 个框（max_boxes=1 时与旧行为逐位一致：
+                # 不额外消耗随机数，框序列不变）。
+                num_boxes = 1 if max_boxes <= 1 else int(rng.integers(1, max_boxes + 1))
+                boxes = []
+                labels = []
+                for box_index in range(num_boxes):
+                    x1, y1 = (int(v) for v in rng.integers(0, half, 2))
+                    x2 = x1 + int(rng.integers(1, half))
+                    y2 = y1 + int(rng.integers(1, half))
+                    boxes.append([float(x1), float(y1), float(x2), float(y2)])
+                    labels.append((i + box_index) % num_classes)
                 samples.append(
                     {
                         "image": path,
-                        "boxes": np.array(
-                            [[float(x1), float(y1), float(x2), float(y2)]], dtype=np.float32
-                        ),
-                        "labels": np.array([i % num_classes], dtype=np.int64),
+                        "boxes": np.array(boxes, dtype=np.float32),
+                        "labels": np.array(labels, dtype=np.int64),
                     }
                 )
             elif task_type == "segmentation":
@@ -365,7 +378,8 @@ def build_data(cfg, task, work_dir=None):
 
     - ``data.dataset: dvx`` + ``data.spec``：按 ``dvx_dataset.yaml`` 构建
       ``DVXDataset``（分类 / 检测 / 分割 / 多任务分类）；
-    - ``custom`` / ``synthetic``：内存合成数据（无网络环境快速验证）；
+    - ``custom`` / ``synthetic``：内存合成数据（无网络环境快速验证）；检测任务用
+      ``data.max_boxes`` 控制每样本随机框数（默认 1，BUG-050）；
     - 其它名称：走 ``build_dataset`` 的公开数据集预设。
 
     预设变换统一来自 ``task.build_transforms``（契约 P2-2），不再由本入口按
@@ -410,16 +424,32 @@ def build_data(cfg, task, work_dir=None):
     elif dataset_name in ("custom", "synthetic") or data_cfg.get("synthetic", False):
         n_train = data_cfg.get("num_samples", 64)
         n_val = data_cfg.get("val_samples", 16)
+        # BUG-050：data.max_boxes 接入合成检测数据（未写默认 1，保持历史单框行为）
+        max_boxes = int(data_cfg.get("max_boxes", 1))
         # 只有合成/自定义数据源需要全局类别数；多任务分类没有全局类别数，
         # 因此不得在函数开头无条件读取 cfg.model.num_classes（P3 契约 §4.4）。
         num_classes = cfg.model.num_classes
         cache_dir = os.path.join(work_dir, ".cache", "synthetic", task_type) if work_dir else None
         # train / val 必须用不同 split，否则二者共用文件名序列、验证集成为训练集子集
         train_ds = build_synthetic_dataset(
-            task_type, n_train, num_classes, image_size, train_tf, cache_dir, split="train"
+            task_type,
+            n_train,
+            num_classes,
+            image_size,
+            train_tf,
+            cache_dir,
+            split="train",
+            max_boxes=max_boxes,
         )
         val_ds = build_synthetic_dataset(
-            task_type, n_val, num_classes, image_size, val_tf, cache_dir, split="val"
+            task_type,
+            n_val,
+            num_classes,
+            image_size,
+            val_tf,
+            cache_dir,
+            split="val",
+            max_boxes=max_boxes,
         )
     else:
         root = data_cfg.get("root", "./data")
@@ -658,6 +688,19 @@ def build_task_cfg(cfg):
     return task_cfg
 
 
+def resolve_pretrained_backbone(cfg):
+    """返回预训练骨干权重路径：``model.pretrained_backbone`` 优先，兼容旧位置。
+
+    BUG-050：``training.pretrained_backbone`` 是历史写法（旧入口从 training 段读取），
+    现在仍被兼容读取，但 schema 会提示迁移到 ``model.pretrained_backbone``；两者同时
+    存在时以 ``model.pretrained_backbone`` 为准。
+    """
+    model_path = cfg.model.get("pretrained_backbone")
+    if model_path:
+        return model_path
+    return cfg.training.get("pretrained_backbone")
+
+
 def validate_aux_strides(model, task) -> None:
     """装配期校验：模型 PGI 辅助头真实 stride 与任务损失端 ``aux_strides`` 一致。
 
@@ -863,9 +906,7 @@ def main():
     # 装配期对齐校验（BUG-011）：辅助头真实 stride vs 损失端 aux_strides
     validate_aux_strides(model, task)
 
-    pretrained_backbone = cfg.model.get("pretrained_backbone") or cfg.training.get(
-        "pretrained_backbone"
-    )
+    pretrained_backbone = resolve_pretrained_backbone(cfg)
     if pretrained_backbone:
         load_backbone(model, pretrained_backbone)
         logger.info(f"Backbone pretrained weights loaded from: {pretrained_backbone}")

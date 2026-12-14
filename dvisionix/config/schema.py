@@ -7,6 +7,9 @@
 - 顶层 / training / checkpoint / early_stopping / ema 的未知键返回告警（避免"配了没生效"）；
 - ``model`` / ``data`` / ``loss`` / ``metrics`` 的未知键抛 :class:`ConfigError`
   （BUG-049：这些 section 的子键拼错此前完全静默）；
+- 白名单键必须有消费点（BUG-050）：``checkpoint.*`` 全部接线到 ``ModelCheckpoint``，
+  ``training.pretrained_backbone`` 兼容旧位置并给迁移提示，``data.max_boxes`` 接入合成
+  检测数据；无消费点的 ``data.return_meta`` 从白名单移除并抛 :class:`ConfigError`；
 - 组件子键用**动态白名单**：按 ``type``/``name`` 从注册表取目标类，用
   ``inspect.signature`` 得到可接受参数；``backbone``/``neck``/``head``/``heads``/
   ``aux_head`` 与骨干 ``stages`` 内的 layer 递归校验。组件类声明 ``**kwargs`` 时
@@ -62,6 +65,10 @@ TRAINING_KEYS = {
     "ema",
     "resume_from",
     "find_unused_parameters",
+    # BUG-050：旧位置兼容。tools/train.py 仍读取 training.pretrained_backbone
+    # （新位置是 model.pretrained_backbone）；登记进白名单避免误报「未知键」，
+    # 同时由 validate_schema 给出迁移提示。
+    "pretrained_backbone",
     # 性能开关（base.yaml 默认提供；v1.0.0 漏登记，导致每次运行都被打出
     # 「未知 training 配置键」的误导性告警）
     "compile",
@@ -73,7 +80,19 @@ TRAINING_KEYS = {
     "prefetch_factor",
 }
 
-CHECKPOINT_KEYS = {"save_dir", "monitor", "mode", "save_best_only", "save_last"}
+#: 与 ``dvisionix.training.callbacks.ModelCheckpoint`` 的构造参数一一对应（BUG-050：
+#: 此前只接线前 5 个键，``filename``/``save_every_n_epochs``/``max_epoch_checkpoints``
+#: 写了只被告警忽略）。
+CHECKPOINT_KEYS = {
+    "save_dir",
+    "monitor",
+    "mode",
+    "save_best_only",
+    "save_last",
+    "filename",
+    "save_every_n_epochs",
+    "max_epoch_checkpoints",
+}
 
 EARLY_STOPPING_KEYS = {
     "enabled",
@@ -145,9 +164,11 @@ DATA_KEYS = {
     "download",
     "num_samples",
     "val_samples",
+    # 合成检测数据：每样本随机 1..max_boxes 个框（BUG-050 接线；未写默认 1）
     "max_boxes",
     "synthetic",
-    "return_meta",
+    # 注意：``return_meta`` 不是训练配置键（训练入口不消费），已从白名单移除并在
+    # _validate_data_section 给出编程 API 提示（BUG-050）。
     # tools/infer.py 的类别名 / 可视化；mean/std 由训练/导出/推理共用解析（BUG-045）
     "classes",
     "mean",
@@ -460,6 +481,12 @@ def _validate_data_section(data: Any) -> None:
             f"data 必须是 dict（当前为 {type(data).__name__}）",
             hint="在 YAML 中写 data: {dataset: ..., root: ..., image_size: N}",
         )
+    if "return_meta" in data:
+        raise ConfigError(
+            "data.return_meta 不是训练配置键（训练入口不消费该键，写了不会生效）",
+            hint="return_meta 是数据集构造参数：编程 API 请用 BaseDataset/CustomDataset(..., return_meta=True)；"
+            "配置文件请删除 data.return_meta（BUG-050）",
+        )
     unknown = [key for key in data if key not in DATA_KEYS]
     if unknown:
         _unknown_key_error(
@@ -567,6 +594,13 @@ def validate_schema(config: Dict[str, Any], task_type: Optional[str] = None) -> 
         if key not in TRAINING_KEYS:
             warnings.append(f"未知 training 配置键: '{key}'（将被忽略）")
 
+    if "pretrained_backbone" in training:
+        # BUG-050：旧位置仍兼容读取（tools/train.py 优先 model.pretrained_backbone）
+        warnings.append(
+            "training.pretrained_backbone 为旧位置（仍兼容读取）；新配置请迁移到 "
+            "model.pretrained_backbone（两者同时存在时 model.pretrained_backbone 生效）"
+        )
+
     for key in _INT_KEYS:
         if key in training and not _is_int(training[key]):
             raise ValueError(f"training.{key} 必须是整数，当前: {training[key]!r}")
@@ -606,6 +640,14 @@ def validate_schema(config: Dict[str, Any], task_type: Optional[str] = None) -> 
     mode = checkpoint.get("mode")
     if mode is not None and mode not in ("min", "max"):
         raise ValueError("checkpoint.mode 必须是 'min' 或 'max'")
+    filename = checkpoint.get("filename")
+    if filename is not None and not isinstance(filename, str):
+        raise ValueError(f"checkpoint.filename 必须是字符串或 null，当前: {filename!r}")
+    for key in ("save_every_n_epochs", "max_epoch_checkpoints"):
+        if key in checkpoint and checkpoint[key] is not None:
+            value = checkpoint[key]
+            if not _is_int(value) or value < 1:
+                raise ValueError(f"checkpoint.{key} 必须是正整数或 null，当前: {value!r}")
 
     # ---------------- early_stopping ----------------
     es = training.get("early_stopping", {})
@@ -634,6 +676,10 @@ def validate_schema(config: Dict[str, Any], task_type: Optional[str] = None) -> 
     data = config.get("data", {})
     if isinstance(data, dict) and "image_size" in data and not _is_int(data["image_size"]):
         raise ValueError("data.image_size 必须是整数")
+    if isinstance(data, dict) and "max_boxes" in data:
+        max_boxes = data["max_boxes"]
+        if not _is_int(max_boxes) or max_boxes < 1:
+            raise ValueError(f"data.max_boxes 必须是 >= 1 的整数，当前: {max_boxes!r}")
 
     # ---------------- model / data / loss / metrics 子键（BUG-049） ----------------
     # 组件专属参数用注册表 + 构造签名做动态白名单；注册表未加载时跳过（见模块 docstring）。
