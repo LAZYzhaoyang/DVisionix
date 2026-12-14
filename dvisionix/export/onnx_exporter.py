@@ -16,6 +16,7 @@ ONNX 模型导出器
 """
 
 import json
+import numbers
 import os
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
@@ -213,11 +214,21 @@ class ONNXExporter(BaseExporter):
         input_names = input_names or (
             [f"input_{i}" for i in range(n_inputs)] if n_inputs > 1 else ["input"]
         )
-        output_names = output_names or default_output_names
-        if len(output_names) != len(out_tensors):
-            raise ValueError(
-                f"output_names 数量 ({len(output_names)}) 与模型输出数 ({len(out_tensors)}) 不一致"
-            )
+        # `BUG-046`：output_path_map 的键必须是**最终输出名**（自定义 output_names 时
+        # 不能继续用默认展平名），否则 metadata 映射与 ONNX 图的实际输出名错位。
+        if output_names:
+            output_names = list(output_names)
+            if len(output_names) != len(out_tensors):
+                raise ValueError(
+                    f"output_names 数量 ({len(output_names)}) 与模型输出数 ({len(out_tensors)}) 不一致"
+                )
+            output_path_map = {
+                final_name: output_paths[default_name]
+                for final_name, default_name in zip(output_names, default_output_names)
+            }
+        else:
+            output_names = list(default_output_names)
+            output_path_map = dict(output_paths)
 
         dynamic_axes: Dict[str, Dict[int, str]] = {}
         if dynamic_batch:
@@ -293,7 +304,7 @@ class ONNXExporter(BaseExporter):
             extra={
                 "backend": backend,
                 "simplify": simplify,
-                "output_path_map": output_paths,
+                "output_path_map": output_path_map,
             },
         )
 
@@ -303,7 +314,7 @@ class ONNXExporter(BaseExporter):
             output_path,
             metadata,
             extra={
-                "output_path_map": output_paths,
+                "output_path_map": output_path_map,
                 "dvisionix_export": result.to_dict(),
             },
         )
@@ -422,13 +433,32 @@ class ONNXExporter(BaseExporter):
                 ``result.parity_max_abs_diff``。
             rtol: 相对容差。
             atol: 绝对容差。
-            num_samples: 重复校验的样本轮数。
+            num_samples: 重复校验的样本轮数，必须为正整数（``>= 1``）。
 
         Returns:
             :class:`~dvisionix.export.base.VerifyReport`；``bool(report)`` 等价于
             ``report.passed``，既有 ``assert exporter.verify(path)`` 语义不变。
             ``outputs`` 为逐输出明细（跨样本汇总），``max_abs_diff`` 为全局最大误差。
+
+        Raises:
+            ValueError: ``num_samples`` 不是正整数（``< 1``、bool、浮点、字符串、
+                ``None`` 等）。``BUG-046``：0 样本曾跳过循环并返回 ``passed=True``
+                假通过，现在在入口直接拒绝。
         """
+        # 入口先校验参数（早于 onnxruntime 惰性导入）：`BUG-046` 修复前
+        # num_samples=0 时 `range(0)` 不执行、all_passed 保持 True → 假通过。
+        if isinstance(num_samples, bool) or not isinstance(num_samples, numbers.Integral):
+            raise ValueError(
+                f"num_samples 必须是正整数（>= 1），实际为 {num_samples!r}"
+                "（不接受 bool / 浮点 / 字符串 / None）"
+            )
+        num_samples = int(num_samples)
+        if num_samples < 1:
+            raise ValueError(
+                f"num_samples 必须 >= 1，实际为 {num_samples}；"
+                "0 或负数样本的校验不执行循环，不能作为「通过」依据（如需跳过校验请直接不调用 verify）"
+            )
+
         result = result_or_path if isinstance(result_or_path, ExportResult) else None
         onnx_path = result.path if result is not None else os.fspath(result_or_path)
 
