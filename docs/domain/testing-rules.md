@@ -11,7 +11,7 @@
 
 ### 1.1 测试分层与 markers（`DR-TEST-01` 的实体）
 
-`pyproject.toml:156-167` 注册 5 个 marker 并启用 `--strict-markers`：
+`pyproject.toml:162-173` 注册 5 个 marker 并启用 `--strict-markers`：
 
 | marker | 含义 | 是否进 CPU CI |
 |---|---|---|
@@ -40,7 +40,7 @@
 
 | ID | 规则（可执行判断） | 原因 | 代码位置 | 检查方式 | 状态 |
 |---|---|---|---|---|---|
-| `DR-TEST-01` | 每个测试文件/用例必须带已注册 marker；未注册 marker 直接 collect 失败 | 拼错 marker 会被静默忽略，分层筛选失效 | `pyproject.toml:159-167`；`tests/conftest.py:12-13` | `--strict-markers`（CI 默认） | 生效 |
+| `DR-TEST-01` | 每个测试文件/用例必须带已注册 marker；未注册 marker 直接 collect 失败 | 拼错 marker 会被静默忽略，分层筛选失效 | `pyproject.toml:165-173`；`tests/conftest.py:12-13` | `--strict-markers`（CI 默认） | 生效 |
 | `DR-TEST-02` | CUDA 用例必须「`pytest.mark.cuda` + `skipif(not cuda)` 双标记」；可选依赖用 `pytest.importorskip` | 单靠 marker 不会跳过；单靠 skipif 无法按 marker 筛 | `tests/test_training/test_gpu_availability.py:38,77-78,108-109,157-158` | 人工评审 + CI skip 数 | 生效 |
 | `DR-TEST-03` | `ddp` marker 不得默认「必须 2+ GPU/torchrun」；CPU gloo 双进程用例必须保留 | 否则 DDP 核心逻辑在 CI 零覆盖 | `tests/test_training/test_ddp_cpu.py:1-14,28,120`；对照 `tests/test_training/test_ddp_smoke.py:18-29` | CPU CI 运行 `test_ddp_cpu.py` | 生效 |
 | `DR-TEST-04` | 测试禁止访问网络、禁止依赖/修改 `project/data`；真实数据用例必须能 skip | CI 无网络/无数据；数据只读 | `tests/test_data/test_acceptance_real_data.py:1-20,105`；`tools/train.py:197`（download 默认 False） | CI 稳定运行 | 生效 |
@@ -57,7 +57,7 @@
 |---|---|
 | 规则 | 只允许使用 `unit`/`integration`/`slow`/`cuda`/`ddp` 五个 marker；新增 marker 必须先注册到 `[tool.pytest.ini_options].markers` 再使用；`--strict-markers` 必须保持开启（不得为了跑通而删掉）。 |
 | 原因 | 未注册 marker 在默认模式下只是 warning，`-m` 过滤会静默筛不到；strict 模式让拼写错误立即失败。 |
-| 代码位置 | 实现：`pyproject.toml:160`（`addopts = "--strict-markers"`）、`:162-166`（5 个 marker）；说明 `tests/conftest.py:12-13`。消费：CI `pytest tests -q` 与 `-m "not slow"`。 |
+| 代码位置 | 实现：`pyproject.toml:166`（`addopts = "--strict-markers"`）、`:168-172`（5 个 marker）；说明 `tests/conftest.py:12-13`。消费：CI `pytest tests -q` 与 `-m "not slow"`。 |
 | 检查方式 | CI 每次运行即校验；新增 marker 时人工确认注册。 |
 | 违反后果 | 分层筛选失真（`-m "not slow"` 实际没跳过）、CI 时间失控。 |
 | 关联 | `DR-TEST-07`、`ADR-0011`。 |
@@ -123,7 +123,7 @@
 |---|---|
 | 规则 | 阻断性门禁：`ruff check dvisionix tools tests`、`black --check`、pytest 全量 + `--cov-fail-under=90`、wheel 构建与干净安装冒烟；信息性门禁：`mypy`（`continue-on-error`，基线见 `docs/todo/status.md`）、`pip-audit`。CI 测试矩阵必须覆盖 Python 3.10/3.11/3.12（项目 `requires-python>=3.10`）。PR 前必须跑 `AGENTS.md` 第 6 节清单（含分层检查、文档同步）。 |
 | 原因 | 静态检查工具版本不锁定会改变判定；覆盖率高但断言弱仍然不可信（所以本页另有 `DR-TEST-06`）；mypy 在基线未清前不能阻断，否则门禁永远红。 |
-| 代码位置 | 实现：`.github/workflows/ci.yml:1-142`（门禁顺序、版本锁定 `:28-31`、矩阵 `:65-68`、覆盖率 `:81-83`、mypy `continue-on-error` `:53-57`）；`pyproject.toml:127-143`（mypy 配置与基线说明）；`AGENTS.md:94-103`（PR 清单）、`:32-39`（命令）。消费：发布门禁 `release.yml`（现状无测试依赖，见 `docs/todo/status.md`）。 |
+| 代码位置 | 实现：`.github/workflows/ci.yml:1-142`（门禁顺序、版本锁定 `:28-31`、矩阵 `:65-68`、覆盖率 `:81-83`、mypy `continue-on-error` `:53-57`）；`pyproject.toml:133-149`（mypy 配置与基线说明）；`AGENTS.md:94-103`（PR 清单）、`:32-39`（命令）。消费：发布门禁 `release.yml` 的 `verify` job（测试 + tag-版本一致性，见 `ADR-0014` 与 `docs/todo/status.md`）。 |
 | 检查方式 | CI 结果 + PR 清单人工勾选；基线数字不写在本页（见 `docs/todo/status.md`）。 |
 | 违反后果 | 低质量 PR 合并；覆盖率虚高而关键路径无断言；发布门禁缺口。 |
 | 关联 | `DR-TEST-01/02/03`、`ADR-0010`、`ADR-0011`、`docs/todo/status.md`。 |

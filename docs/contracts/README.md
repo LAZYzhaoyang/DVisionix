@@ -48,7 +48,7 @@
 | `experimental` | 可随时变更，不保证兼容 | 必须在模块契约显式标注；变更仍需 CHANGELOG |
 | `deprecated` | 保留但将在下个主版本移除 | 必须给出替代方案 + 运行期告警 |
 
-已知标记（v2.0.1 基线，P1 修复批次未新增/删除标记）：`deprecated` = 注册表旧选择器 `name`（发出 `DeprecationWarning`）；`experimental` = `EXPORTERS` 的 `tensorrt`（注册但未实现）、DVX `seg_mode: query`（schema 接受、数据层未实现）、`MaskAveragePrecision`/`PanopticQuality` 的边界口径。预设 pipeline 类 `ClassificationTransforms` / `DetectionTransforms` / `SegmentationTransforms` 虽保留旧类名（docstring「兼容旧 API」），仍是内置任务的现用预设实现，属 `stable`。
+已知标记（v2.0.2 基线，P0/P1 修复批次未新增/删除标记）：`deprecated` = 注册表旧选择器 `name`（发出 `DeprecationWarning`）；`experimental` = `EXPORTERS` 的 `tensorrt`（注册但未实现）、DVX `seg_mode: query`（schema 接受、数据层未实现）、`MaskAveragePrecision`/`PanopticQuality` 的边界口径。预设 pipeline 类 `ClassificationTransforms` / `DetectionTransforms` / `SegmentationTransforms` 虽保留旧类名（docstring「兼容旧 API」），仍是内置任务的现用预设实现，属 `stable`。
 
 ## 3. 公开 API 覆盖范围
 

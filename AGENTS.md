@@ -1,7 +1,7 @@
 # DVisionix — Agent 入口
 
 > 本文件是 agent 进入本仓库的**唯一入口**；人类请从 [README.md](README.md) 开始。
-> 项目版本：v2.0.1（唯一来源 `dvisionix/__init__.py`）；文档地图：[docs/README.md](docs/README.md)；当前状态与已知缺陷：[docs/todo/status.md](docs/todo/status.md)。
+> 项目版本：v2.0.2（唯一来源 `dvisionix/__init__.py`，2026-12-14 发布）；文档地图：[docs/README.md](docs/README.md)；当前状态与已知缺陷：[docs/todo/status.md](docs/todo/status.md)。
 > 本文件只放「每次进入仓库必须知道的事」，细节一律在 `docs/` 中，不在此重复。
 
 ## 1. 一分钟认识项目
@@ -9,7 +9,7 @@
 - DVisionix 是**配置驱动 + 注册表插件化**的 PyTorch 视觉算法工具箱：分类 / 目标检测 / 语义分割 / 路由式多任务分类 / SimCLR / 线性评估；组件覆盖骨干-颈部-头-检测器-损失-指标-任务-回调。
 - 代码分层（依赖自上而下）：`config`+`registry` → `data` → `models` → `training` → `metrics` / `inference` / `export`；入口脚本在 `tools/`。
 - 真实使用场景：汽车外观工业检测（`/data/lzy/DVisionix/project/data` 下 4 套数据，**仓库外、只读**）。
-- 当前健康度：单卡训练链路可用；v2.0.2 正确性批次 10 条 P0（`BUG-001`…`BUG-010`）与 v2.1 P1 批次 27 条（`BUG-011`…`BUG-054` 中的 27 条）已全部修复、未发版（验收见 `docs/todo/bugs.md` 的 `fixed` 记录，语义变更见 `docs/decisions/0012-v2.0.2-correctness-fixes.md` / `docs/decisions/0013-v2.1-p1-correctness-fixes.md`）；剩余已知缺陷为 P2（18 条，见 `docs/todo/bugs.md` §4；多卡仍有 `train_*` 标量分片遗留 `TD-034`），改动前先查 `docs/todo/`。
+- 当前健康度：单卡训练链路可用；v2.0.2 正确性批次 10 条 P0（`BUG-001`…`BUG-010`）与 P1 批次 27 条（`BUG-011`…`BUG-054` 中的 27 条）已全部修复并随 **v2.0.2** 发布（2026-12-14；验收见 `docs/todo/bugs.md` 的 `fixed` 记录，语义变更见 `docs/decisions/0012-v2.0.2-correctness-fixes.md` / `docs/decisions/0013-v2.1-p1-correctness-fixes.md`）；剩余已知缺陷为 P2（见 `docs/todo/bugs.md` §4；多卡仍有 `train_*` 标量分片遗留 `TD-034`），下一批次为 v2.1 真实数据可信度 + 剩余 P2；改动前先查 `docs/todo/`。
 
 ## 2. 环境与常用命令
 

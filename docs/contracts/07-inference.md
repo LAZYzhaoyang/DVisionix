@@ -211,7 +211,7 @@ preprocess=None, topk=5, **kwargs)`；`topk<1` → `ConfigError`。后处理：
 - `predict()` 的 eval/恢复语义、`from_checkpoint` 的 `strict=True` 属兼容承诺：
   放宽为 `strict=False` 会静默加载部分权重，属破坏性变更。
 - v2.0.0（P4）引入本协议；历史推理脚本若无 `Results` 概念，迁移到 `Results.save`/`visualize`。
-- v2.1 P1 批次（`ADR-0013`，未发版）：`PreprocessMeta` **追加** `pad_left`/`pad_top` 字段并
+- v2.1 P1 批次（`ADR-0013`，已随 v2.0.2 发布）：`PreprocessMeta` **追加** `pad_left`/`pad_top` 字段并
   改变反变换顺序（先减 offset 再除 scale；无 padding 时数值不变）；`Results.mask` 在
   MaskFormer/Mask2Former full 模式下明确为**语义类别图**、`boxes`/`scores`/`labels` 为实例，
   可同时出现（`BUG-044` fixed@b5427bf）；full 模式推理不再崩溃。以上均为向后兼容的字段

@@ -5,7 +5,7 @@
 > 更新触发: 注册表 / 公开导出 / CLI / 异常 / 配置键变化后，运行 `python tools/gen_docs_inventory.py` 重新生成
 > 相关: `docs/contracts/README.md`、`docs/todo/status.md`
 > 生成: `python tools/gen_docs_inventory.py`
-> 基线: commit `8eb6b0b`，生成于 2026-12-14 09:11:54
+> 基线: commit `a4c48af`，生成于 2026-12-14 09:31:38
 
 本文件是契约文档的**覆盖兜底**：契约按模块手写（`01-config.md`…`09-tools-cli.md`），本清单由代码自动生成，
 用于核对「代码里存在的公开 API 是否都在契约/inventory 中出现」。**不要手工编辑本文件**（末尾人工维护区除外）。
@@ -448,8 +448,8 @@
 ## 6. 测试口径（静态统计，供 `status.md` 复算）
 
 - 测试文件：114 个 `test_*.py`
-- `def test_`：1334 条；`parametrize` 装饰器：64 处；`skipif`：22 处；`importorskip`：48 处
-- marker 出现次数：`cuda`×10、`ddp`×5、`filterwarnings`×1、`integration`×21、`parametrize`×64、`skipif`×22、`slow`×8、`unit`×213、`xfail`×1
+- `def test_`：1336 条；`parametrize` 装饰器：64 处；`skipif`：22 处；`importorskip`：49 处
+- marker 出现次数：`cuda`×10、`ddp`×5、`filterwarnings`×1、`integration`×23、`parametrize`×64、`skipif`×22、`slow`×10、`unit`×213、`xfail`×1
 
 > 收集数公式：功能参数化展开需运行 pytest 才能精确；本清单只提供静态可复算项，最终数字以 `docs/todo/status.md` 与 CI 产物为准。
 

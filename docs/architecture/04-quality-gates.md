@@ -64,7 +64,7 @@ marker 注册在 `pyproject.toml` 的 `[tool.pytest.ini_options].markers`，并�
 | `tests/test_architecture/test_layering.py` | R1-R3 分层 | 真实仓库 `violations == []`；迷你包能抓到 R1/R2/R3；登记例外后放行；相对导入绝对化；CLI `--json`/`--no-fail` 与退出码 0/1/2 | 秒级（纯 AST，不 import torch） |
 | `tests/test_model_contracts.py` | `decode` 统一契约 | MODELS 中所有 detectors 模块的检测器：`decode` 存在、前两个位置参数为 `(preds, image_hw)`、接受 `score_threshold`/`iou_threshold`/`max_detections`；注册表非空自检 | 秒级 |
 | `tests/test_e2e_configs.py` | 装配层可训练性 | 自动发现的可训练配置各完整执行 `tools/train.py main()`（1 epoch），断言 `history.csv` 与 `config.resolved.yaml` 存在；合成数据 train/val 不重叠且可复现；发现逻辑自检。只断言「能跑完」不等于「训练正确」（`TD-025`） | 慢（受配置数影响） |
-| `tests/test_packaging.py` | 发行物 | 构建 wheel；断言 `config/defaults/*.yaml` 在包内、`tests/` 不在包内、`Requires-Dist` 声明运行时依赖、干净安装后可 `Config.from_default()` | 慢（构建 wheel） |
+| `tests/test_packaging.py` | 发行物 | 构建 wheel 与 sdist；断言 `config/defaults/*.yaml` 在包内、`tests/` 不在包内、`Requires-Dist` 声明运行时依赖、干净安装后可 `Config.from_default()`；sdist 内容契约（含 CHANGELOG/configs、不含 tests）与 wheel/sdist 版本 == `__version__`（`ADR-0014`） | 慢（构建 wheel + sdist） |
 | `tests/test_training/test_ddp_cpu.py` | CPU gloo DDP | 单进程 vs 2 进程全局指标在 `1e-6` 内一致；指标用全部 rank 而非 rank0 分片；**v2.0.2 起覆盖全局验证标量、history `val_loss` 全局化、scheduler LR/状态同步**（`BUG-002/003` 回归）；受限沙箱无命名管道时给出明确原因并 skip | 中 |
 | `tests/test_training/test_ddp_validation_decode.py` | 包装模型验证步 | 检测/MaskFormer 验证步必须先剥 DDP/compile 包装再 `decode`；`needs_batch` 从真实模型读；含 CPU gloo 2 进程用例（`BUG-001` 回归） | 中 |
 | `tests/test_training/test_ema_cuda_resume.py` | GPU + resume 链路 | CPU checkpoint 的 EMA 影子恢复到 CUDA 模型后可继续训练（`BUG-004` 回归，需 GPU） | 高（本机 GPU 可跑，CI skip） |
@@ -154,16 +154,20 @@ flowchart LR
 - 版本唯一来源是 `dvisionix/__init__.py` 的 `__version__`（`[tool.setuptools.dynamic]`），禁止手改 `pyproject.toml` 版本（`ADR-0010`）。
 - 只打包 `dvisionix*`，显式排除 `tests*`/`tools*`/`configs*`/`docs*`；`package-data` 必须包含 `dvisionix/config/defaults/*.yaml`（`Config.from_default()` 从安装目录读这些 YAML）。
 - `install` job 与 `test_packaging.py` 都验证「构建 wheel → 干净 venv 安装 → `Config.from_default()` 可用」；v1.0.0 的 editable-only CI 掩盖过该缺陷。
+- **sdist 内容契约**（`ADR-0014`）：由 `MANIFEST.in` 定义（`prune tests`/`docs`/`.github`/`tools`；`include LICENSE README.md CHANGELOG.md`；`recursive-include configs *.yaml *.md`）；`tests/test_packaging.py` 与 release `build` job 同口径断言。此前 setuptools 的 sdist 会带入顶层 `tests/test*.py` 且不含 CHANGELOG/configs（`ADR-0010` §4 已记录）。
+- **发行物版本**：wheel 文件名/METADATA `Version` 与 sdist 文件名必须等于 `dvisionix.__version__`（release `build` job 与 `test_packaging.py` 都校验）。
+- **离线可复现**：`dev` extras 含 `build`/`setuptools`/`wheel`，sdist 契约用 `python -m build --sdist --no-isolation`，不联网解析构建依赖。
 
 **发布流程**（`.github/workflows/release.yml`）：
 
 | 项 | 事实 |
 |---|---|
 | 触发 | `push` tag `v*`，或 `workflow_dispatch`（选择 `testpypi`/`pypi`） |
-| `build` job | 构建 sdist + wheel；校验 wheel 内容（defaults YAML 存在、无 `tests/`、含 LICENSE）；干净 venv 烟雾；`sha256sum` 记录；上传 artifact |
+| `verify` job（v2.0.2 起，`ADR-0014`） | 安装 CPU torch + `.[full,dev]` → tag-版本一致性（仅 tag 触发：`GITHUB_REF_NAME.lstrip("v") == dvisionix.__version__`；`workflow_dispatch` 跳过并打印说明）→ `pytest tests -q -m "not slow"`；失败则 `build`/`publish-*` 不开始 |
+| `build` job | `needs: verify`；构建 sdist + wheel；校验发行物版本（wheel METADATA/文件名与 sdist 文件名 == `dvisionix.__version__`）；校验 sdist 内容（含元数据/LICENSE/CHANGELOG/configs，不含 tests/docs/.github/tools）；校验 wheel 内容（defaults YAML 存在、无 `tests/`、含 LICENSE）；干净 venv 烟雾；`sha256sum` 记录；上传 artifact |
 | 发布 job | `publish-testpypi` 仅在手动 `target=testpypi` 时；`publish-pypi` 在 tag 或手动 `target=pypi` 时；都 `needs: build` |
 | 认证 | PyPI Trusted Publishing（OIDC），仓库内不存 token；需在 PyPI/TestPyPI 预先登记仓库与 `pypi`/`testpypi` environment |
-| 缺口 | **打 tag 直接发布**（`TD-028`）：发布 job 不依赖 `quality`/`test`/`install`，没有「测试不过禁止发布」的强制；也**没有 tag 名与 `__version__` 一致性校验**（tag 写错版本仍会发布）。见 `ADR-0010` |
+| 剩余边界（`TD-028` 缩窄） | 发布门禁是 CPU-only（GPU/NCCL/AMP 仍只能真机验证，`TD-023`）；`workflow_dispatch` 无 tag，tag-版本一致性校验只能跳过；PyPI/TestPyPI environment 需人工登记、TestPyPI 链路未实跑；ruff 版本 CI pin 与 dev extras 下限双源未收口（见 `ADR-0014` §4） |
 
 ## 3. 关键约束
 
@@ -186,13 +190,13 @@ flowchart LR
 - **新增官方配置**：放 `configs/<task>/` 即自动进入 E2E；若暂时不可训练，加进 `KNOWN_BROKEN` 并确认 xfail 生效（修复后必须删除条目）。模板/数据规格配置放 `TEMPLATE_CONFIGS` 或 `configs/datasets/`/`configs/examples/`。
 - **新增门禁**：优先写成 `tests/` 下的 pytest 门禁（CI 已跑全量），避免只交付独立脚本；确需独立 CI 步骤时改 `.github/workflows/ci.yml`，并同步本页、`AGENTS.md` 命令表与 `docs/todo/status.md`。
 - **改分层规则**：先改 `layers.yaml` + 检查器 + `tests/test_architecture`，再改代码；例外必须来自真实代码，`reason` 可评审。
-- **改发布流程**：同步本页、`ADR-0010`、`docs/todo/status.md` 与 `CHANGELOG`；发布属高风险，需人决策。
+- **改发布流程**：同步本页、`ADR-0014`（发布门禁）、`ADR-0010`（版本/打包）、`docs/todo/status.md` 与 `CHANGELOG`；发布属高风险，需人决策。
 
 ## 5. 已知缺口
 
 - **GPU / DDP / AMP 零 CI 覆盖**（`TD-023`）：CI 只安装 CPU 版 torch，`cuda` 用例全部 skip，`test_ddp_smoke.py` 需 2+ CUDA 卡（永不执行），AMP 的 CUDA 用例在 CPU-only CI 被 skip、只跑 CPU 精度无关用例，release 也无 GPU。P0 批次已把 `BUG-001`/`BUG-002`/`BUG-003` 的回归放进 **CPU gloo 双进程**用例（`test_ddp_cpu.py`、`test_ddp_validation_decode.py`）；P1 批次又把 `BUG-024`/`BUG-029` 的 DDP 语义（Mask2Former 全层、早停恢复广播）纳入 CPU gloo 用例，checkpoint schema v2 的 resume 合并有单进程门禁。但这些新 DDP 语义仍只验证 CPU gloo 2 rank（`TD-040`），真实 NCCL 与 GPU 专属路径（如 `test_ema_cuda_resume.py`）只能人工验证。
 - **E2E 只覆盖合成数据与 `configs/{classification,detection,segmentation}`**：`configs/examples/` 的外部真实数据模板被排除；公开预设的 split/collate/类别映射已有 CPU 单测（`test_preset_splits.py`/`test_preset_collate.py`/`test_preset_class_mapping.py`，`BUG-007`/`BUG-008`/`BUG-048` 回归）与 group 切分/伪标签/void 的构造级单测，但 DVX 真实数据链路与预设的真实下载目录布局在 CI 中仍零覆盖（`TD-029`/`TD-036`）。
-- **发布无测试门禁**（`TD-028`，见 [tech-debt.md](../todo/tech-debt.md)）：tag 直接发布、job 之间无 `needs`、无 tag-版本一致性校验、sdist 未校验内容；TestPyPI/PyPI environment 需人工预先登记。
+- **发布门禁工程部分已补齐**（`TD-028` 缩窄，见 [tech-debt.md](../todo/tech-debt.md) 与 `ADR-0014`）：`verify` job 提供 tag-版本一致性与发布前快测，`build needs: verify`，sdist 内容与发行物版本有断言；剩余边界是 CPU-only、`workflow_dispatch` 无 tag 可校验、PyPI/TestPyPI environment 需人工登记且 TestPyPI 未实跑。
 - **文档检查已接入 CI**（`quality` job 的 `check_docs.py` + `test` job 的 inventory 漂移检查）；`check_docs.py` 自 v2.1 起还含**文档-实现口径校验**（`stale_claim.*`：失效配置键、旧 DDP 卡数要求、DINO 去噪「未修复」残留、未限定「仅任务指标」的 rank0 `val_*` 口径、`ema_last.pt` 守卫正向声明，`BUG-054` fixed@5580b72），规则自测与真实仓库 0 error 由 `tests/test_tools/test_check_docs_stale_claims.py` 守护。提交前仍建议本地跑 `python tools/check_docs.py` 与 `python tools/gen_docs_inventory.py --check`。
 - **基线数字漂移风险**：`ci.yml` 注释、`pyproject.toml` 注释与根 `README.md` 都可能残留旧基线；唯一可信来源是 `docs/todo/status.md` 与 CI 产物，文档声称的历史数字不可复现时按 `BUG`/`TD` 处理。
 - **打包用例重复执行**：`test` job 全量已含 `test_packaging.py`，随后又单独执行一遍，属成本债。
@@ -201,9 +205,9 @@ flowchart LR
 
 ## 6. 相关文档
 
-- `.github/workflows/ci.yml`、`.github/workflows/release.yml`、`pyproject.toml`（`[tool.pytest.ini_options]`、`[tool.coverage.*]`、打包配置）
+- `.github/workflows/ci.yml`、`.github/workflows/release.yml`、`MANIFEST.in`、`pyproject.toml`（`[tool.pytest.ini_options]`、`[tool.coverage.*]`、打包配置）
 - [`layers.yaml`](layers.yaml)、[`tools/check_layering.py`](../../tools/check_layering.py)
 - `docs/domain/testing-rules.md`、`docs/contracts/09-tools-cli.md`
-- `ADR-0003`（分层与 AST 门禁）、`ADR-0010`（版本/打包/发布）、`ADR-0011`（基线/真相/归档）
+- `ADR-0003`（分层与 AST 门禁）、`ADR-0010`（版本/打包/发布）、`ADR-0011`（基线/真相/归档）、`ADR-0014`（发布门禁）
 - [01-module-map.md](01-module-map.md)、[03-training-runtime.md](03-training-runtime.md)
 - `docs/todo/status.md`、`docs/todo/bugs.md`、`docs/todo/tech-debt.md`

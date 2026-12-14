@@ -112,7 +112,7 @@ python tools/train.py --config configs/classification/demo_synthetic.yaml \
 | `cuda`/`ddp` 用例大量 skip，CI 全绿但多卡路径没验过 | CI 是 CPU-only；GPU/DDP/AMP 在 CI 零覆盖（`TD-023`） | 涉及多卡/AMP 的改动必须在真机验证并注明环境 | [04-quality-gates.md](../architecture/04-quality-gates.md) §5 |
 | `test_ddp_cpu.py` 在本机受限沙箱失败 | 两进程用例需要创建命名管道，受限沙箱禁止 | 换常规环境运行；不是代码回归 | [04-quality-gates.md](../architecture/04-quality-gates.md) §2.3 |
 | E2E 只跑合成数据，真实数据链路没被门禁覆盖 | `configs/examples/` 真实数据模板被 E2E 排除；真实数据验收用例在 CI 恒 skip（`TD-029`） | 真实数据改动手工跑 `check_dataset` + 1 epoch 冒烟并留记录 | [04-quality-gates.md](../architecture/04-quality-gates.md) §5 |
-| 发布/打包可能未过测试 | release 无测试步骤、无 tag-版本一致性校验（`TD-028`） | 发布前人工跑全量测试与打包契约 | [04-quality-gates.md](../architecture/04-quality-gates.md) §2.7 |
+| 发布/打包可能未过测试 | v2.0.2 起 release `verify` job 已含发布前快测与 tag-版本一致性校验（`ADR-0014`）；GPU 路径仍无发布门禁（`TD-023`） | 发布前仍建议人工跑全量测试与打包契约 | [04-quality-gates.md](../architecture/04-quality-gates.md) §2.7 |
 | 分层检查说没违规，但依赖明显越层 | `check_layering` 只扫 `models/` 等子树，`data/training/metrics/...` 不在约束内（`TD-024`） | 不把「检查通过」当分层正确的充分条件 | [04-quality-gates.md](../architecture/04-quality-gates.md) §2.6 |
 
 ### 4.8 升级提示：v2.0.2 / v2.1 修复后的行为变化

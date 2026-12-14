@@ -35,7 +35,7 @@
 | LIM-017 | 批量推理 / 吞吐基准缺失：`predict_many()` 逐图执行，`tools/benchmark.py` 无推理场景 | P4 范围只做单图正确性；批处理需处理变尺寸与动态 batch | 多进程/多线程外挂；按固定尺寸自行堆 batch | v2.2 | `dvisionix/inference/predictors.py:259-271`；`tools/benchmark.py:133,197,220`（场景仅 ema/pq/map/matcher/assigner/dataloader/import，无推理）；`docs/inference.md:441-442` |
 | LIM-018 | 量化 / FP16 导出缺失（无 INT8/FP16 图、无校准流程） | P5 只交付 float32 ONNX；量化需校准数据与精度验收方法 | ONNX Runtime 端自做离线量化 | v2.2 | `docs/model_export.md:531-532` |
 | LIM-019 | TTA（test-time augmentation）缺失 | 推理链路无 TTA 开关/融合逻辑；翻转/多尺度 TTA 会影响延迟与指标口径 | 推理侧自行多次调用 + 后处理融合 | v3（领域评估方法学） | `tools/infer.py:184-207`（单次前向）；`dvisionix/inference/predictors.py:233-263` |
-| LIM-020 | ONNX dynamo 后端依赖未声明（`onnxscript` 不在 extras） | `export`/`full` extras 只有 onnx/onnxruntime；dynamo 路径运行时才 `ImportError` 提示 | 手动 `pip install onnxscript`；或改用 trace 后端 | v2.1 | `dvisionix/export/onnx_exporter.py:243-252`；`pyproject.toml:66-90`（TD-032） |
+| LIM-020 | ONNX dynamo 后端依赖未声明（`onnxscript` 不在 extras） | `export`/`full` extras 只有 onnx/onnxruntime；dynamo 路径运行时才 `ImportError` 提示 | 手动 `pip install onnxscript`；或改用 trace 后端 | v2.1 | `dvisionix/export/onnx_exporter.py:243-252`；`pyproject.toml:66-89`（TD-032） |
 
 ## 2. 维护规则
 

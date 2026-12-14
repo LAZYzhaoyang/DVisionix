@@ -18,8 +18,8 @@
 
 | 里程碑 | ID 前缀 | 周期 | 优先级 | 主题 | 状态 |
 |---|---|---|---|---|---|
-| v2.0.2 正确性收口 | `RM-v2.0.2-xx` | 2–3 周 | P0 | P0 全修 + 高优 P1；**不加新功能** | in_progress — **代码范围完成**（P0 10 + P1 17 全 fixed）；待发布门禁（版本号/CHANGELOG/发布检查） |
-| v2.1 真实数据可信度 | `RM-v2.1-xx` | 6–8 周 | P1 | 泄漏/伪标签/指标口径/模型正确性/评估方法学 | in_progress（本批提前完成 19 条 P1；剩余 P2 与评估方法学） |
+| v2.0.2 正确性收口 | `RM-v2.0.2-xx` | 2–3 周 | P0 | P0 全修 + 高优 P1；**不加新功能** | **done/released（2026-12-14）** — P0 10 + P1 17 全 fixed（另有 10 条 v2.1 P1 提前纳入）；版本号/CHANGELOG/发布门禁（release `verify` job）已完成 |
+| v2.1 真实数据可信度 | `RM-v2.1-xx` | 6–8 周 | P1 | 泄漏/伪标签/指标口径/模型正确性/评估方法学 | in_progress（19 条 P1 已随 v2.0.2 提前发布；剩余 P2 与评估方法学） |
 | v2.2 部署闭环 | `RM-v2.2-xx` | 6–8 周 | P1 | ORT 运行时、导出契约、批处理与基准 | planned |
 | v3 领域能力与工程门禁 | `RM-v3-xx` | 按需 | P2 | 领域联合任务、主动学习、模型库瘦身、CI/发布门禁 | planned |
 
@@ -29,16 +29,18 @@
 
 | ID | 目标 | 范围 | 验收标准 | 依赖 BUG | 优先级 | 预估 |
 |---|---|---|---|---|---|---|
-| RM-v2.0.2-01 | **done（代码范围完成，待发布门禁）** — DDP 正确性收口：验证/早停/调度器/EMA 在真实多 rank 下可信 | DDP 下 decode unwrap、验证标量 all-reduce、scheduler rank 语义、EMA 设备、resume 产物与早停恢复 | CPU gloo 2 进程新用例覆盖 fit 全流程；2 卡真机回归；各 rank 指标/LR/权重一致 | BUG-001、BUG-002、BUG-003、BUG-004、BUG-028、BUG-029 | P0 | 5–7 人日 |
-| RM-v2.0.2-02 | **done（代码范围完成，待发布门禁）** — 检测模型正确性：DINO 去噪、FCOS 分配、YOLOv9 PGI | DN 目标/隔离、FCOS scale 语义、PGI 辅助头 stride | 受控输入单测 + 官方配置 E2E；正样本数/目标值断言 | BUG-005、BUG-006、BUG-011 | P0 | 5–7 人日 |
-| RM-v2.0.2-03 | **done（代码范围完成，待发布门禁）** — 公开数据集预设可用（train/val、collate、分割背景类） | 预设 split 语义、`collate_fn` 遮蔽、`init_dataset` 分割草稿 | 预设 train/val 不同源；检测/分割预设首 batch 可 collate；seg 草稿含 `__background__` | BUG-007、BUG-008、BUG-009 | P0 | 3–4 人日 |
-| RM-v2.0.2-04 | **done（代码范围完成，待发布门禁）** — 训练入口与导出正确性 | DDP 导出竞争写、YAML list 配置、dynamo eval 模式 | DDP 仅 rank0 导出；list 配置 E2E 通过；dynamo ONNX 与 eval 一致 | BUG-010、BUG-030、BUG-042 | P0 | 3–4 人日 |
-| RM-v2.0.2-05 | **done（代码范围完成，待发布门禁）** — 指标与 monitor 正确性 | LinearEvalTask 默认指标、分类指标类空间增长 | `best.pt`/`best_metrics.csv` 产出；多 batch 指标维度正确 | BUG-036、BUG-037 | P1 | 2–3 人日 |
-| RM-v2.0.2-06 | **done（代码/测试范围完成；文档一致性随文档批次收尾）** — 回归与一致性门禁 | 每条修复的回归测试、CPU DDP fit 用例、文档-代码一致检查 | 17 条 BUG 全部有测试名与断言；CI 新增 DDP fit 用例；相关文档段落与实现一致；**进度：P0 10 + P1 17 条回归测试已落地（`bugs.md` fixed 记录含测试名与断言），CI 已含 CPU gloo DDP 用例（TD-023 收窄为 GPU/AMP）** | BUG-001、BUG-002、BUG-003、BUG-004、BUG-005、BUG-006、BUG-007、BUG-008、BUG-009、BUG-010、BUG-011、BUG-028、BUG-029、BUG-030、BUG-036、BUG-037、BUG-042 | P0 | 3–4 人日 |
+| RM-v2.0.2-01 | **done（随 v2.0.2 发布）** — DDP 正确性收口：验证/早停/调度器/EMA 在真实多 rank 下可信 | DDP 下 decode unwrap、验证标量 all-reduce、scheduler rank 语义、EMA 设备、resume 产物与早停恢复 | CPU gloo 2 进程新用例覆盖 fit 全流程；2 卡真机回归；各 rank 指标/LR/权重一致 | BUG-001、BUG-002、BUG-003、BUG-004、BUG-028、BUG-029 | P0 | 5–7 人日 |
+| RM-v2.0.2-02 | **done（随 v2.0.2 发布）** — 检测模型正确性：DINO 去噪、FCOS 分配、YOLOv9 PGI | DN 目标/隔离、FCOS scale 语义、PGI 辅助头 stride | 受控输入单测 + 官方配置 E2E；正样本数/目标值断言 | BUG-005、BUG-006、BUG-011 | P0 | 5–7 人日 |
+| RM-v2.0.2-03 | **done（随 v2.0.2 发布）** — 公开数据集预设可用（train/val、collate、分割背景类） | 预设 split 语义、`collate_fn` 遮蔽、`init_dataset` 分割草稿 | 预设 train/val 不同源；检测/分割预设首 batch 可 collate；seg 草稿含 `__background__` | BUG-007、BUG-008、BUG-009 | P0 | 3–4 人日 |
+| RM-v2.0.2-04 | **done（随 v2.0.2 发布）** — 训练入口与导出正确性 | DDP 导出竞争写、YAML list 配置、dynamo eval 模式 | DDP 仅 rank0 导出；list 配置 E2E 通过；dynamo ONNX 与 eval 一致 | BUG-010、BUG-030、BUG-042 | P0 | 3–4 人日 |
+| RM-v2.0.2-05 | **done（随 v2.0.2 发布）** — 指标与 monitor 正确性 | LinearEvalTask 默认指标、分类指标类空间增长 | `best.pt`/`best_metrics.csv` 产出；多 batch 指标维度正确 | BUG-036、BUG-037 | P1 | 2–3 人日 |
+| RM-v2.0.2-06 | **done（随 v2.0.2 发布；发布门禁由 release `verify` job 承载）** — 回归与一致性门禁 | 每条修复的回归测试、CPU DDP fit 用例、文档-代码一致检查 | 17 条 BUG 全部有测试名与断言；CI 新增 DDP fit 用例；相关文档段落与实现一致；**进度：P0 10 + P1 17 条回归测试已落地（`bugs.md` fixed 记录含测试名与断言），CI 已含 CPU gloo DDP 用例（TD-023 收窄为 GPU/AMP）**；发布门禁由 `.github/workflows/release.yml` 的 `verify` job 承载（ADR-0014） | BUG-001、BUG-002、BUG-003、BUG-004、BUG-005、BUG-006、BUG-007、BUG-008、BUG-009、BUG-010、BUG-011、BUG-028、BUG-029、BUG-030、BUG-036、BUG-037、BUG-042 | P0 | 3–4 人日 |
 
-> **v2.0.2 进度（2026-12-14 P1 修复批次）**：范围 BUG-001…BUG-011、BUG-028、BUG-029、BUG-030、BUG-036、BUG-037、BUG-042 已全部 `fixed`（提交与测试名见 [bugs.md](bugs.md)），`RM-v2.0.2-01`…`06` 的代码/测试范围完成。**待发布门禁**：版本号（`dvisionix/__init__.py` 升到 v2.0.2）、`CHANGELOG.md` 登记 P0/P1 行为变更、发布检查（`python tools/gen_docs_inventory.py` 重生成、文档批次收尾、tag 与版本一致性）。测试基线数字见 [status.md](status.md)。
+> **v2.0.2 发布（2026-12-14）**：范围 BUG-001…BUG-011、BUG-028、BUG-029、BUG-030、BUG-036、BUG-037、BUG-042 已全部 `fixed`（提交与测试名见 [bugs.md](bugs.md)），`RM-v2.0.2-01`…`06` 全部完成。发布门禁已落地：版本号升至 v2.0.2（唯一来源 `dvisionix/__init__.py`）、`CHANGELOG.md` 登记 P0/P1 行为变更、`release.yml` 新增 `verify` job（tag-版本一致性 + 发布前快测）与 sdist/发行物版本校验（ADR-0014）、`gen_docs_inventory --check` 通过。测试基线数字见 [status.md](status.md)。
 
-**发布门禁**：RM-v2.0.2-01 至 RM-v2.0.2-06 全部 done + `pytest tests -q` 通过 + 无新增 P0/P1 bug + `status.md`/`CHANGELOG` 更新。
+**发布门禁**：RM-v2.0.2-01 至 RM-v2.0.2-06 全部 done + `pytest tests -q` 通过 + 无新增 P0/P1 bug + `status.md`/`CHANGELOG` 更新 —— 已于 2026-12-14 达成；机器门禁由 `release.yml` 的 `verify` job 承载（ADR-0014）。
+
+**验收结论（2026-12-14）**：**达成** —— v2.0.2 正确性收口范围（P0 10 条 + P1 17 条 + 提前纳入的 10 条 v2.1 P1）全部修复并发布；`RM-v2.0.2-06` 的回归测试、CPU gloo DDP 用例与发布门禁均已落地（发布门禁见 `ADR-0014`）。遗留：P2 18 条转入 v2.1/v2.2（见 [bugs.md](bugs.md) §4），GPU/多机验证缺口保持 `TD-023`/`TD-040`。
 
 ## 3. v2.1 — 真实数据可信度（6–8 周）
 
@@ -56,7 +58,7 @@
 | RM-v2.1-08 | **done（代码范围完成）** — 推理与预设/配置收口 | MaskFormer 推理、预设类别重映射、schema 子键、文档口径修正 | full 模式推理可用；预设标签连续；文档冲突逐条修正 | BUG-044、BUG-048、BUG-049、BUG-054 | P1 | 5–7 人日 |
 | RM-v2.1-09 | 真实数据评估方法学（新增 E） | `tools/eval.py`（per-class AP/IoU/混淆矩阵/错例导出）、真实数据 recipes + baseline、增广可配置、类不均衡、分辨率/小目标策略 | 4 套数据跑出**可复现 baseline** + eval 报告 + 消融记录；评估命令一条可复现 | —（支撑全部 v2.1 条目） | P1 | 10–14 人日 |
 
-> **v2.1 进度（2026-12-14 P1 修复批次）**：本批提前完成 19 条 v2.1 范围 P1（BUG-012、BUG-013、BUG-014、BUG-015、BUG-016、BUG-017、BUG-018、BUG-019、BUG-020、BUG-021、BUG-022、BUG-023、BUG-024、BUG-025、BUG-026、BUG-044、BUG-048、BUG-049、BUG-054）；`RM-v2.1-03`/`04`/`08` 代码范围完成。另有 1 条 v2.2 范围 P1（BUG-043 letterbox 反变换）提前 fixed。剩余 v2.1 目标 P2 15 条（BUG-027、BUG-031…BUG-035、BUG-038…BUG-041、BUG-050…BUG-053、BUG-055）、`RM-v2.1-09` 评估方法学与真实数据 baseline 保持原计划。
+> **v2.1 进度（2026-12-14 P1 修复批次，已随 v2.0.2 发布）**：本批提前完成 19 条 v2.1 范围 P1（BUG-012、BUG-013、BUG-014、BUG-015、BUG-016、BUG-017、BUG-018、BUG-019、BUG-020、BUG-021、BUG-022、BUG-023、BUG-024、BUG-025、BUG-026、BUG-044、BUG-048、BUG-049、BUG-054）；`RM-v2.1-03`/`04`/`08` 代码范围完成。另有 1 条 v2.2 范围 P1（BUG-043 letterbox 反变换）提前 fixed。剩余 v2.1 目标 P2 15 条（BUG-027、BUG-031…BUG-035、BUG-038…BUG-041、BUG-050…BUG-053、BUG-055）、`RM-v2.1-09` 评估方法学与真实数据 baseline 保持原计划。
 
 **发布门禁**：4 套真实数据 baseline 可复现（同命令同结果，容差与随机性说明）+ eval 报告入库（数据在库外，只提交命令与结果摘要）+ 指标口径变更均有 ADR/CHANGELOG。
 

@@ -57,7 +57,7 @@
 | TD-025 | 官方配置 E2E 门禁仍只断言产物存在（history.csv/config.resolved.yaml 落盘），无指标数值断言 | `tests/test_e2e_configs.py:175-195`（仅断言运行目录/history.csv/config 落盘）；P1 批次在 `test_linear_eval_metrics.py`、`test_config_metric_forms.py` 用 slow CLI E2E 补了 best.pt/指标断言 | 「配置能跑」≠「训练正确」：通用门禁里 NaN/全 0 指标/无 best 仍可能通过；建议把关键配置的指标断言收敛进门禁 | 中 |
 | TD-026 | decode 数值契约仅覆盖 3/11 检测器（yolo/fcos/retinanet） | `tests/test_models/test_decode_correctness.py:26-28`；`tests/test_model_contracts.py` 只查签名 | 其余 8 个 decode 的标签/坐标对应关系无断言（v1.1.1 解码错位即此类漏洞） | 中 |
 | TD-027 | mAP/MaskAP/全景无参考实现对拍（仅全景有等价测试） | `tests/test_metrics/`（仅 `test_panoptic_equivalence.py`） | 指标口径错误难发现；torchmetrics/pycocotools 参考路径未纳入 CI | 中 |
-| TD-028 | 发布/打包门禁缺口：release 无测试步骤、无 tag-版本一致性校验；sdist 未校验 tests；ruff 版本 CI pin 与 dev extras 下限双源 | `.github/workflows/release.yml:27-60`；`.github/workflows/ci.yml:35-37`；`pyproject.toml:80-91` | 可发布未测试包/版本漂移，`pip install -r` 工具链不可复现 | 高 |
+| TD-028 | ⚠️ **已缩窄**（发布门禁工程部分随 v2.0.2 补齐，2026-12-14）：release 新增 `verify` job（tag-版本一致性 + `pytest -m "not slow"`）、`build` 加 `needs: verify`、build 阶段校验 sdist 内容与 wheel/sdist 版本；新增 `MANIFEST.in` 与 `tests/test_packaging.py` sdist 契约（`ADR-0014`）。**剩余**：ruff 版本 CI pin 与 dev extras 下限双源未收口 | 证据：`.github/workflows/release.yml`（verify/build job）、`MANIFEST.in`、`tests/test_packaging.py`、`docs/decisions/0014-release-gates.md`；原缺口（无测试/无 tag 校验/sdist 未校验）已有机器证据 | 可发布未测试包/版本漂移的缺口已关闭；剩余真实边界：ruff 版本双源（`pip install -r` 可复现性）、PyPI/TestPyPI environment 需人工登记、TestPyPI 链路未实跑、GitHub Actions 上尚未实跑（见 `ADR-0014` §4） | 中 |
 | TD-029 | 真实数据验收用例恒 skip（CI 无 `project/data`） | `tests/test_data/test_acceptance_real_data.py:1-40`（spec 缺失即 skipif） | 真实数据链路只在手工环境验证，回归信号默认缺失 | 中 |
 
 ## 5. 文档债（TD-030…TD-031）
@@ -71,7 +71,7 @@
 
 | ID | 项 | 证据（file:line） | 影响 / 说明 | 建议优先级 |
 |---|---|---|---|---|
-| TD-032 | 依赖声明缺口：`onnxscript` 未进 `export`/`full` extras；`requirements.txt` 是指向 `.[full,dev]` 的指针 | `pyproject.toml:66-90`；`requirements.txt:13`；`dvisionix/export/onnx_exporter.py:264-270` | dynamo 导出按默认安装不可用；`pip install -r` 会装全套重依赖而非最小运行集 | 中 |
+| TD-032 | 依赖声明缺口：`onnxscript` 未进 `export`/`full` extras；`requirements.txt` 是指向 `.[full,dev]` 的指针 | `pyproject.toml:66-89`；`requirements.txt:13`；`dvisionix/export/onnx_exporter.py:264-270` | dynamo 导出按默认安装不可用；`pip install -r` 会装全套重依赖而非最小运行集 | 中 |
 | TD-033 | 依赖安全审计仅信息性（`continue-on-error`），无基线/triage 流程 | `.github/workflows/ci.yml:1-14`（门禁分级注释）、audit job | CVE 不阻断发布，也无人负责定期 triage | 低 |
 
 ## 7. P0 修复批次遗留与验证缺口（TD-034…TD-036）
@@ -95,7 +95,7 @@
 
 ## 9. 清理批次建议（维护者速查）
 
-1. **v2.0.2 前**：TD-001、TD-002、TD-006、TD-008、TD-010（接线/死代码，零行为风险）、TD-023、TD-028（CI 门禁，与 BUG 回归测试一起落地）。
+1. **v2.0.2 前**：TD-001、TD-002、TD-006、TD-008、TD-010（接线/死代码，零行为风险）、TD-023（GPU/AMP CI 门禁）；TD-028 的发布门禁工程部分已随 v2.0.2 补齐（`ADR-0014`），仅剩 ruff 版本双源。
 2. **v2.1 数据/指标批次**：TD-007、TD-014、TD-018、TD-019、TD-022（关联 BUG-039）、TD-026、TD-027（补对拍）。
 3. **v2.2 部署批次**：TD-020、TD-021（性能）、TD-032（依赖声明）、TD-039（导出 mask 语义验证）。
 4. **v3 模型库瘦身**：TD-005、TD-011、TD-013、TD-016、TD-017 决策「补齐语义或移出核心集」，见 `roadmap.md` 的 RM-v3-03（TD-012 已随 `BUG-018` 关闭）。

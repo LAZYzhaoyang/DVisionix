@@ -3,7 +3,7 @@
 **配置驱动 + 注册表插件化的 PyTorch 计算机视觉算法工具箱**：分类 / 目标检测 / 语义分割 / 路由式多任务分类 / 自监督与线性评估，组件覆盖骨干-颈部-头-检测器-损失-指标-任务-回调。
 
 > 面向个人科研与工程实践：所有组件经统一注册表「注册即用」，用 YAML 组装训练流程，无需修改训练循环。
-> 当前版本 **v2.0.1**；完整版本历史见 [CHANGELOG.md](CHANGELOG.md)。
+> 当前版本 **v2.0.2**（2026-12-14，正确性收口）；完整版本历史见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 核心特性
 
@@ -78,12 +78,13 @@ python tools/export.py --config configs/classification/demo_synthetic.yaml \
 
 - 当前健康度、环境事实与测试基线以 [docs/todo/status.md](docs/todo/status.md) 为**全项目唯一来源**；本文件不复制数字。
 - 已知缺陷与规避方式见 [docs/todo/bugs.md](docs/todo/bugs.md)；明确未实现的能力边界见 [docs/todo/unimplemented.md](docs/todo/unimplemented.md)；技术债见 [docs/todo/tech-debt.md](docs/todo/tech-debt.md)。
-- 概览：单卡训练链路可用；v2.0.2/v2.1 正确性修复批次已完成（P0/P1 已修、未发版；逐条验收与剩余缺陷见 [docs/todo/bugs.md](docs/todo/bugs.md)，语义变更见 [docs/decisions/](docs/decisions/README.md) 的 ADR-0012/ADR-0013）。多卡（DDP）验证/检测/MaskFormer 等 P0 级缺陷已修复，但仍存 P2 工程项；真实数据链路的方法学保护（伪标签过滤、group 感知切分、排除背景类）需按指南显式开启；GPU / DDP / AMP 在 CPU-only CI 中零覆盖，相关结论必须以真机验证为准。开始新工作前先读 `docs/todo/`。
+- 概览：单卡训练链路可用；v2.0.2 正确性收口已发布（P0/P1 共 37 条修复；逐条验收与剩余缺陷见 [docs/todo/bugs.md](docs/todo/bugs.md)，语义变更见 [docs/decisions/](docs/decisions/README.md) 的 ADR-0012/ADR-0013）。多卡（DDP）验证/检测/MaskFormer 等 P0 级缺陷已修复，但仍存 P2 工程项；真实数据链路的方法学保护（伪标签过滤、group 感知切分、排除背景类）需按指南显式开启；GPU / DDP / AMP 在 CPU-only CI 中零覆盖，相关结论必须以真机验证为准。开始新工作前先读 `docs/todo/`。
 
 ## 版本说明
 
-- **v2.0.1（当前）**：清理与修复批次（移除废弃 `use_giou`、`restore_best_weights` 真正生效、训练结束自动导出 ONNX 复用导出体系等），详见 [CHANGELOG](CHANGELOG.md) 的 2.0.1 章节。
-- **v2.0.0（上一个版本）**：v2 重构发布，**含公开接口与行为变更**（如 `ONNXExporter.export/verify` 返回类型、三级契约校验开始拦截错配、`ClsHead` 接受 `labels`）。升级前请读 [ADR-0008](docs/decisions/0008-export-system-and-return-types.md) 与 CHANGELOG 的 2.0.0 章节。
+- **v2.0.2（当前，2026-12-14）**：**正确性收口版本，不新增功能**——修复 P0 10 条 + P1 27 条已知正确性缺陷（DDP 验证/调度/EMA/导出、DINO/FCOS/损失归一化、注意力与骨干公式、数据泄漏与伪标签、配置严格校验、推理/导出边界等），并补齐发布门禁（release 测试/tag-版本一致性/sdist 内容契约）。**含行为变更与 breaking 项**（loss 与骨干语义、CircleLoss 契约、checkpoint schema v2、预设标签映射、config 严格校验等），升级前必读 [CHANGELOG](CHANGELOG.md) 的 2.0.2 章节与 [ADR-0012](docs/decisions/0012-v2.0.2-correctness-fixes.md) / [ADR-0013](docs/decisions/0013-v2.1-p1-correctness-fixes.md)。
+- **v2.0.1（历史）**：清理与修复批次（移除废弃 `use_giou`、`restore_best_weights` 真正生效、训练结束自动导出 ONNX 复用导出体系等），详见 [CHANGELOG](CHANGELOG.md) 的 2.0.1 章节。
+- **v2.0.0（历史）**：v2 重构发布，**含公开接口与行为变更**（如 `ONNXExporter.export/verify` 返回类型、三级契约校验开始拦截错配、`ClsHead` 接受 `labels`）。升级前请读 [ADR-0008](docs/decisions/0008-export-system-and-return-types.md) 与 CHANGELOG 的 2.0.0 章节。
 - **更早的语义修复**：v1.1.x 的指标口径 / 损失归一化 / 解码修复会**改变训练结果**，历史实验指标不可直接比较，见 [ADR-0009](docs/decisions/0009-v1.1-semantics-fixes.md)。
 
 ## 测试与门禁

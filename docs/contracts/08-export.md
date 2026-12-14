@@ -207,7 +207,7 @@
 - DDP 自动导出（`tools/train.py` 的 `export_best_onnx`，见 `09-tools-cli.md`）：v2.0.2 起
   仅 rank0 写 `best.onnx`/sidecar（`BUG-010` fixed@5c3b316）；修复前多 rank 并发写的产物
   可能已截断/损坏，升级后建议重新导出。单进程行为不变。
-- v2.1 P1 批次（`ADR-0013`，未发版）：`--backend dynamo` / `ONNXExporter.export(backend="dynamo")`
+- v2.1 P1 批次（`ADR-0013`，已随 v2.0.2 发布）：`--backend dynamo` / `ONNXExporter.export(backend="dynamo")`
   在临时 eval 内执行（异常路径也恢复调用方模型状态），ONNX 中 BN/Dropout 为推理态
   （`BUG-042` fixed@6abb074）。修复前用 dynamo 导出的模型若含 BN/Dropout，其数值不可信，
   升级后应重新导出；trace 后端行为不变。

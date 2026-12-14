@@ -326,7 +326,7 @@ resume_from/strategy/devices/find_unused_parameters/compile/channels_last/non_bl
   `history.csv` 合并、`best_metrics.csv` 的 `best_epoch` 变为绝对 epoch（历史产物口径变化）；
   `metrics`/`loss` 的 list/单 dict/映射写法现在可用（此前 `BUG-030` 会崩溃），`metrics`
   空 list 显式关闭指标、`loss` 空 list 报错；`LinearEvalTask` 默认产出分类指标预设。
-  行为变更未发版，发布时写入 `CHANGELOG`。
+  行为变更已随 v2.0.2 发布并写入 `CHANGELOG`。
 - `build_trainer` 新增配置键必须同时进 `config/schema.py` 白名单，否则触发「未知键」告警
   （`BUG-050` 即此类问题）；配置只能触达 `training.gradient_clip_val`（范数裁剪），值裁剪
   `gradient_clip_value` 仅是 `Trainer` 编程参数（`BUG-054`）。

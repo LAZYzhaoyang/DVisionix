@@ -186,7 +186,7 @@
   `data.image_set` → `ConfigError`，`BUG-007`）、DDP 下自动导出改为 rank0-only
   （`BUG-010`）、init_dataset 分割草稿强制 0 号背景（`BUG-009`）。这些是行为变更而非
   参数/退出码变更，但会改变既有配置的可运行性。
-- v2.1 P1 批次（`ADR-0013`，未发版）：train 的 `metrics`/`loss` 配置形态修复（`BUG-030`）；
+- v2.1 P1 批次（`ADR-0013`，已随 v2.0.2 发布）：train 的 `metrics`/`loss` 配置形态修复（`BUG-030`）；
   check_dataset **新增可选参数** `--preset`/`--preset-root`/`--preset-split`/
   `--preset-year`/`--pred-score-min`/`--group-audit`（`--spec` 与 `--preset` 二选一，属
   新增能力、不破坏旧调用；新增审计字段见 `C-TOOL-06`）；infer 对 MaskFormer/Mask2Former

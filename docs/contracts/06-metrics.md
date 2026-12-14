@@ -198,7 +198,7 @@ epoch 汇总时展开为 `key_0 / key_1 / ...`（`DR-TRAIN-02`），指标自身
   「重名报错」是 v1.1 的行为变化（历史脚本若重复添加同名指标需改名）。
 - `PanopticQuality` 的内部实现（v1.1 起包围盒粗筛）数值不变，属性能优化。
 - 指标口径修复（如分割 ignore_index、背景类）必须同步 ADR 与 CHANGELOG，旧指标不可直接比较。
-- v2.0.2/v2.1 P1 批次（`ADR-0013`，未发版）：分类指标 `num_classes=None` 的类空间改为动态
+- v2.0.2/v2.1 P1 批次（`ADR-0013`，已随 v2.0.2 发布）：分类指标 `num_classes=None` 的类空间改为动态
   扩容、固定 `num_classes` 越界改为 `ValueError`（历史「静默过滤」结果不可比）；分割指标
   新增 `exclude_classes`/`exclude_background` 报告口径（默认不排除，历史含背景口径不变，显式
   开启后与 Cityscapes 口径对齐）；分割 `update` 过滤 void `ignore_index` 像素。默认口径

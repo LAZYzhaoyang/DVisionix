@@ -52,6 +52,7 @@
 | [ADR-0011](0011-test-baseline-and-truth.md) | 测试基线、文档真相与归档策略 | 生效 | [docs/README.md](../README.md)、[docs/todo/status.md](../todo/status.md)、[docs/archive/](../archive/) |
 | [ADR-0012](0012-v2.0.2-correctness-fixes.md) | v2.0.2 正确性修复与语义变更 | 生效 | [CHANGELOG.md](../../CHANGELOG.md)、`docs/todo/bugs.md`（`BUG-001`…`BUG-010`）、`contracts/`、`domain/` |
 | [ADR-0013](0013-v2.1-p1-correctness-fixes.md) | v2.1 P1 正确性修复与语义变更 | 生效 | [CHANGELOG.md](../../CHANGELOG.md)、`docs/todo/bugs.md`（`BUG-011`…`BUG-054` 中的 27 条）、`contracts/`、`domain/`、`guides/`、`TD-037`…`TD-042` |
+| [ADR-0014](0014-release-gates.md) | 发布门禁：测试 / tag-版本一致性 / sdist 内容契约 / 发行物版本 | 生效 | [.github/workflows/release.yml](../../.github/workflows/release.yml)、[MANIFEST.in](../../MANIFEST.in)、[tests/test_packaging.py](../../tests/test_packaging.py)、`docs/todo/tech-debt.md`（`TD-028`）、ADR-0010 |
 
 > 回填原则：只写「现在仍生效」的决策；历史缺陷过程（D1-D20、N-1..N-14）不入 ADR，
 > 原文在 `docs/archive/v1.1-plan.md`（P4 迁移前为 `docs/history/v1.1_plan.md`），
