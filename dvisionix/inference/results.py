@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import warnings
 from pathlib import Path
 from typing import Any, Optional, Tuple
 
@@ -52,6 +53,58 @@ _PALETTE: Tuple[Tuple[int, int, int], ...] = (
 
 #: 无原图时的深色画布底色（BGR）
 _DARK_BACKGROUND = 32
+
+#: Results JSON 当前 schema 版本（`BUG-047`）。字段只允许追加；版本升级需保留旧版本
+#: 读取兼容规则（见 ``validate_results_schema`` / ``Results.load``）。
+RESULTS_SCHEMA_VERSION = 1
+
+
+def validate_results_schema(payload: Any, *, allow_missing: bool = False) -> int:
+    """校验 Results JSON 的 ``schema_version`` 字段。
+
+    版本规则（`BUG-047`）：
+
+    - 当前版本为 :data:`RESULTS_SCHEMA_VERSION`（写盘始终带该整数版本）；
+    - 显式给出的 ``schema_version`` 必须是**当前版本的整数**；``bool`` / 浮点 /
+      字符串 / 其它数值一律拒绝（避免把未知格式按当前结构误读）；
+    - 缺失时默认拒绝；``allow_missing=True`` 用于旧版（v0）JSON 兼容读取，返回 0，
+      由调用方告警并迁移。
+
+    Args:
+        payload: 解析后的 JSON 对象（应来自 ``Results.to_dict()``）。
+        allow_missing: 是否允许缺失 ``schema_version``（旧版 JSON 兼容）。
+
+    Returns:
+        版本号：当前版本，或 0（仅 ``allow_missing=True`` 且字段缺失）。
+
+    Raises:
+        InferenceError: ``payload`` 非 dict、缺少版本（且不允许缺失）或版本不受支持。
+    """
+    if not isinstance(payload, dict):
+        raise InferenceError(
+            f"结果 JSON 根节点必须是对象，实际为 {type(payload).__name__}",
+            hint="Results JSON 顶层应包含 schema_version / task_type / orig_size 等字段",
+        )
+    if "schema_version" not in payload:
+        if allow_missing:
+            return 0
+        raise InferenceError(
+            "结果 JSON 缺少 schema_version",
+            hint=f"当前 Results JSON schema 版本为 {RESULTS_SCHEMA_VERSION}；"
+            "旧版结果文件请通过 Results.load 读取（缺失版本会告警并兼容加载）",
+        )
+    version = payload["schema_version"]
+    if isinstance(version, bool) or not isinstance(version, int):
+        raise InferenceError(
+            f"结果 JSON 的 schema_version 必须是整数，实际为 {version!r}",
+            hint=f"当前支持的 schema_version 为 {RESULTS_SCHEMA_VERSION}",
+        )
+    if version != RESULTS_SCHEMA_VERSION:
+        raise InferenceError(
+            f"不支持的结果 JSON schema_version={version}（当前支持 {RESULTS_SCHEMA_VERSION}）",
+            hint="请升级 DVisionix 后重试，或使用生成该结果的版本读取；未知版本不会按当前结构猜测",
+        )
+    return version
 
 
 def _to_jsonable(value: Any) -> Any:
@@ -231,8 +284,14 @@ class Results:
             self.meta = {}
 
     def to_dict(self) -> dict:
-        """序列化为 JSON 友好字典：numpy -> list，且不包含原始图像数据。"""
+        """序列化为 JSON 友好字典：numpy -> list，且不包含原始图像数据。
+
+        输出始终包含 ``schema_version``（当前 :data:`RESULTS_SCHEMA_VERSION`）——
+        `BUG-047`：消费方据此判断字段版本，``Results.load`` 与
+        :func:`validate_results_schema` 按同一规则校验。
+        """
         return {
+            "schema_version": RESULTS_SCHEMA_VERSION,
             "task_type": self.task_type,
             "orig_size": [int(self.orig_size[0]), int(self.orig_size[1])],
             "image_path": self.image_path,
@@ -270,6 +329,10 @@ class Results:
     def load(cls, path: str) -> "Results":
         """从 :meth:`save` / :meth:`to_json` 产物还原结果。
 
+        ``schema_version`` 校验规则（`BUG-047`）：显式版本必须等于当前
+        :data:`RESULTS_SCHEMA_VERSION`，未知版本抛 :class:`InferenceError`；旧版
+        JSON（缺少 ``schema_version``）按当前结构兼容读取并发 ``DeprecationWarning``。
+
         Args:
             path: JSON 文件路径。
 
@@ -277,7 +340,8 @@ class Results:
             还原后的 :class:`Results`。
 
         Raises:
-            InferenceError: 文件不可读、JSON 损坏或字段结构非法。
+            InferenceError: 文件不可读、JSON 损坏、字段结构非法或 ``schema_version``
+                不受支持。
         """
         target = Path(path)
         try:
@@ -297,7 +361,15 @@ class Results:
         if not isinstance(raw, dict):
             raise InferenceError(
                 f"结果 JSON 根节点必须是对象，实际为 {type(raw).__name__}",
-                hint="Results JSON 顶层应包含 task_type / orig_size 等字段",
+                hint="Results JSON 顶层应包含 schema_version / task_type / orig_size 等字段",
+            )
+        version = validate_results_schema(raw, allow_missing=True)
+        if version == 0:
+            warnings.warn(
+                f"结果 JSON 缺少 schema_version（旧版格式），已按当前 schema "
+                f"v{RESULTS_SCHEMA_VERSION} 兼容读取：{target}；建议用当前版本重新保存。",
+                DeprecationWarning,
+                stacklevel=2,
             )
         try:
             orig = raw.get("orig_size") or (0, 0)
