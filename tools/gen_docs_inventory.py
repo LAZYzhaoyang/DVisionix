@@ -324,7 +324,7 @@ def section_config() -> list[str]:
         lines.append(f"- `{name}`（{len(keys)}）：" + "、".join(f"`{k}`" for k in sorted(keys)))
     lines.append("")
     lines.append(
-        "> 注意：`model`/`data`/`loss`/`optimizer`/`scheduler`/`metrics` 子键**不在 schema 白名单校验范围**（已知缺口，见 `docs/todo/bugs.md` BUG-049）。"
+        "> 注意：`model`/`data`/`loss`/`metrics` 子键已由 schema 动态/封闭白名单校验（`BUG-049` fixed）；`training.ema`/optimizer/scheduler 子键与 `task` 段仍未校验（已知缺口：`BUG-062`、`BUG-069`、`BUG-072`）。"
     )
     lines.append("")
     return lines

@@ -5,7 +5,7 @@
 > 更新触发: 注册表 / 公开导出 / CLI / 异常 / 配置键变化后，运行 `python tools/gen_docs_inventory.py` 重新生成
 > 相关: `docs/contracts/README.md`、`docs/todo/status.md`
 > 生成: `python tools/gen_docs_inventory.py`
-> 基线: commit `0a8ed8a`，生成于 2026-12-15 01:45:03
+> 基线: commit `43afe34`，生成于 2026-12-15 01:47:06
 
 本文件是契约文档的**覆盖兜底**：契约按模块手写（`01-config.md`…`09-tools-cli.md`），本清单由代码自动生成，
 用于核对「代码里存在的公开 API 是否都在契约/inventory 中出现」。**不要手工编辑本文件**（末尾人工维护区除外）。
@@ -453,7 +453,7 @@
 - `segmentation.yaml:top`（8）：`checkpoint`、`data`、`loss`、`model`、`resume`、`task_type`、`training`、`work_dir`
 - `segmentation.yaml:training`（17）：`accumulate_grad_batches`、`amp`、`batch_size`、`channels_last`、`compile`、`device`、`devices`、`early_stopping`、`export_best_onnx`、`gradient_clip_val`、`log_interval`、`num_epochs`、`num_workers`、`optimizer`、`scheduler`、`seed`、`strategy`
 
-> 注意：`model`/`data`/`loss`/`optimizer`/`scheduler`/`metrics` 子键**不在 schema 白名单校验范围**（已知缺口，见 `docs/todo/bugs.md` BUG-049）。
+> 注意：`model`/`data`/`loss`/`metrics` 子键已由 schema 动态/封闭白名单校验（`BUG-049` fixed）；`training.ema`/optimizer/scheduler 子键与 `task` 段仍未校验（已知缺口：`BUG-062`、`BUG-069`、`BUG-072`）。
 
 ## 6. 测试口径（静态统计，供 `status.md` 复算）
 
