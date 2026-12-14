@@ -80,6 +80,8 @@ SPLIT_GROUP_BY_MODES = ("dir", "filename", "meta")
 SEG_MODES = ("semantic", "query")
 #: labelme 内嵌图像数据的处理方式
 LABELME_IMAGE_DATA_MODES = ("ignore", "error")
+#: labelme JSON 声明尺寸（imageWidth/imageHeight）与图片实际尺寸不一致时的处理方式（BUG-052）
+LABELME_IMAGE_SIZE_CHECK_MODES = ("error", "warn", "ignore")
 #: labelme 形状类型 -> 目标任务
 LABELME_SHAPE_TARGETS = ("detection", "segmentation")
 #: ratio 之和的容差
@@ -122,6 +124,7 @@ _LABELME_KEYS = {
     "shape_types",
     "pred_score_field",
     "pred_score_min",
+    "image_size_check",
 }
 
 
@@ -191,6 +194,10 @@ class ParseConfig:
         labelme_pred_score_field: 形状里自动标注置信度字段名（默认 ``pred_score``）。
         labelme_pred_score_min: 伪标签置信度阈值；``None``（默认）表示不过滤，
             低于阈值的形状整条丢弃（矩形/多边形一致处理，见 ``BUG-012``）。
+        labelme_image_size_check: labelme JSON 的 ``imageWidth/imageHeight`` 与图片实际
+            尺寸不一致时的处理方式（``BUG-052``）：``error``（默认，扫描期抛
+            ``AnnotationError``）/ ``warn``（汇总告警并写入 ``SampleRef.meta``）/
+            ``ignore``（不校验，旧行为）。
     """
 
     recursive: bool = True
@@ -203,6 +210,7 @@ class ParseConfig:
     )
     labelme_pred_score_field: str = "pred_score"
     labelme_pred_score_min: float | None = None
+    labelme_image_size_check: str = "error"
 
 
 @dataclass
@@ -524,6 +532,13 @@ class DVXDatasetSpec:
             raise DatasetSpecError(
                 f"非法的 parse.labelme.image_data: {parse.labelme_image_data!r}",
                 hint=f"可选值: {list(LABELME_IMAGE_DATA_MODES)}",
+            )
+        if parse.labelme_image_size_check not in LABELME_IMAGE_SIZE_CHECK_MODES:
+            raise DatasetSpecError(
+                f"非法的 parse.labelme.image_size_check: {parse.labelme_image_size_check!r}",
+                hint=f"可选值: {list(LABELME_IMAGE_SIZE_CHECK_MODES)}；"
+                "error=扫描期报 AnnotationError（默认，训练前拦截错标），"
+                "warn=汇总告警并记录 SampleRef.meta，ignore=不校验（旧行为）",
             )
         if not isinstance(parse.labelme_shape_types, Mapping):
             raise DatasetSpecError(
@@ -852,6 +867,7 @@ def _parse_parse_config(raw: Any) -> ParseConfig:
     shape_types: Any = dict(defaults.labelme_shape_types)
     pred_score_field: Any = defaults.labelme_pred_score_field
     pred_score_min: Any = defaults.labelme_pred_score_min
+    image_size_check: Any = defaults.labelme_image_size_check
     if labelme_raw is not None:
         if not isinstance(labelme_raw, Mapping):
             raise DatasetSpecError(
@@ -872,6 +888,8 @@ def _parse_parse_config(raw: Any) -> ParseConfig:
             pred_score_field = labelme["pred_score_field"]
         if "pred_score_min" in labelme:
             pred_score_min = labelme["pred_score_min"]
+        if "image_size_check" in labelme:
+            image_size_check = labelme["image_size_check"]
         if "shape_types" in labelme:
             shape_types_raw = labelme["shape_types"]
             if not isinstance(shape_types_raw, Mapping):
@@ -890,6 +908,7 @@ def _parse_parse_config(raw: Any) -> ParseConfig:
         labelme_shape_types=shape_types,
         labelme_pred_score_field=pred_score_field,
         labelme_pred_score_min=pred_score_min,
+        labelme_image_size_check=image_size_check,
     )
 
 

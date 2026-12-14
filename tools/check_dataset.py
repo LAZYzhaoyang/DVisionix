@@ -21,13 +21,17 @@
   ``splits.group_by`` 时自动启用）按 group/session 统计近重复组与「跨 split 的 group」。
   未配置 ``splits.group_by`` 时用文件名启发式，**只报告不失败**；配置了
   ``splits.group_by`` 时 ratio 模式断言 0 跨 split（违反计 error），dir/list 模式仅报告。
+- 尺寸一致性（``BUG-052``）：比对 labelme JSON 的 ``imageWidth/imageHeight`` 与图片实际
+  尺寸；体检模式强制以 ``warn`` 扫描收集**全部**不一致样本，写入
+  ``quality["image_size_mismatch_samples"]`` / ``image_size_mismatch_examples``，
+  计入 errors 并返回退出码 1。
 - ``--json``：把同一份结果输出为 JSON（stdout 只有 JSON）。
 - ``--preset NAME --preset-root DIR``：公开数据集预设模式（BUG-048）——构建预设数据集并
   校验所有 label ∈ ``[0, num_classes)``（分割额外允许 ``ignore_index``），输出
   ``id2label`` / 原生 id → 连续 label id 映射与类别分布；越界/未映射 id 退出码 1。
 
-严重问题（spec/标注扫描失败、未知类别、类别表为空、切分为空 train 等）会以退出码 1 结束；
-缺 JSON 的图片会被跳过并告警、warning 均不影响退出码。
+严重问题（spec/标注扫描失败、未知类别、类别表为空、切分为空 train、JSON 声明尺寸与图片
+实际尺寸不一致等）会以退出码 1 结束；缺 JSON 的图片会被跳过并告警、warning 均不影响退出码。
 
 用法::
 
@@ -165,6 +169,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.pred_score_min is not None:
         # 只影响本次审计的扫描行为，不写回 spec 文件（DR-DATA-03 只读）
         spec.parse.labelme_pred_score_min = float(args.pred_score_min)
+    # BUG-052：体检必须统计「JSON 声明尺寸 vs 图片实际尺寸」不一致的**全部**样本；spec 为
+    # error（默认）时扫描会在首个不一致处中断，因此本次进程内改用 warn 扫描，
+    # 不一致随后计入 errors 并使退出码为 1（不写回 spec 文件）。
+    if spec.parse.labelme_image_size_check != "warn":
+        spec.parse.labelme_image_size_check = "warn"
 
     try:
         refs = scan_samples(spec)
@@ -420,6 +429,18 @@ def _build_report(
 
     quality = _quality_report(spec, refs)
     warnings.extend(quality.pop("_warnings", []))
+    # BUG-052：JSON 声明尺寸与图片实际尺寸不一致 → 计入 errors（退出码非 0）
+    size_mismatch_count = int(quality.get("image_size_mismatch_samples", 0) or 0)
+    if size_mismatch_count:
+        examples = list(quality.get("image_size_mismatch_examples") or [])[:3]
+        detail = "；".join(
+            f"{item['rel_path']}（JSON 声明 {item['declared']}，图片实际 {item['actual']}）"
+            for item in examples
+        )
+        errors.append(
+            f"发现 {size_mismatch_count} 个样本的 labelme JSON 声明尺寸与图片实际尺寸不一致"
+            f"（标注坐标将整体错位；请修标/重导后重跑）: {detail}"
+        )
     if quality.get("applicable"):
         # 伪标签审计只对 labelme 布局（检测/分割）有意义（BUG-012）
         quality["pseudo_labels"] = _pseudo_label_report(spec, refs)
@@ -763,6 +784,7 @@ def _detection_quality(refs: list[SampleRef]) -> dict:
         "samples_with_out_of_bounds": samples_with_oob,
         "degenerate_boxes": degenerate,
         "missing_image_size_samples": missing_size,
+        **_image_size_mismatch_stats(refs),
         "skipped_shapes": skipped,
         "samples_with_skipped_shapes": samples_with_skipped,
         "samples_with_image_data": image_data,
@@ -825,6 +847,7 @@ def _segmentation_quality(refs: list[SampleRef]) -> dict:
         "out_of_bounds_vertices": out_of_bounds_vertices,
         "samples_with_out_of_bounds": samples_with_oob,
         "missing_image_size_samples": missing_size,
+        **_image_size_mismatch_stats(refs),
         "skipped_shapes": skipped,
         "samples_with_skipped_shapes": samples_with_skipped,
         "samples_with_image_data": image_data,
@@ -981,6 +1004,12 @@ def _print_quality(quality: dict, data_type: str) -> None:
         )
         print(f"  缺失图像尺寸样本: {quality['missing_image_size_samples']}")
         print(f"  内嵌 imageData 样本: {quality['samples_with_image_data']}")
+    mismatch_count = int(quality.get("image_size_mismatch_samples", 0) or 0)
+    print(f"  JSON 声明尺寸与图片实际尺寸不一致样本: {mismatch_count}")
+    for item in (quality.get("image_size_mismatch_examples") or [])[:3]:
+        print(
+            f"    - {item['rel_path']}: JSON 声明 {item['declared']}，" f"图片实际 {item['actual']}"
+        )
     print(
         f"  跳过的形状: {quality['skipped_shapes']}"
         f"（涉及 {quality['samples_with_skipped_shapes']} 个样本）"
@@ -1110,6 +1139,41 @@ def _label_name(names: Sequence[str], index: int) -> str:
     if 0 <= index < len(names):
         return names[index]
     return f"<label:{index}>"
+
+
+def _image_size_mismatch_stats(refs: Sequence[SampleRef]) -> dict:
+    """统计 JSON 声明尺寸与图片实际尺寸不一致的样本（``BUG-052``，来自 SampleRef.meta）。"""
+    examples: list[dict[str, Any]] = []
+    for ref in refs:
+        meta = ref.meta if isinstance(ref.meta, Mapping) else {}
+        info = meta.get("image_size_mismatch")
+        if not isinstance(info, Mapping):
+            continue
+        declared = info.get("declared")
+        actual = info.get("actual")
+        examples.append(
+            {
+                "rel_path": ref.rel_path,
+                "declared": (
+                    [int(value) for value in declared]
+                    if isinstance(declared, Sequence)
+                    and not isinstance(declared, (str, bytes, bytearray))
+                    and len(declared) == 2
+                    else None
+                ),
+                "actual": (
+                    [int(value) for value in actual]
+                    if isinstance(actual, Sequence)
+                    and not isinstance(actual, (str, bytes, bytearray))
+                    and len(actual) == 2
+                    else None
+                ),
+            }
+        )
+    return {
+        "image_size_mismatch_samples": len(examples),
+        "image_size_mismatch_examples": examples[:10],
+    }
 
 
 def _image_size(ref: SampleRef) -> tuple[int | None, int | None]:

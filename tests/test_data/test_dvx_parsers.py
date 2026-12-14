@@ -426,9 +426,17 @@ def test_scan_folder_rejects_root_outside_spec_root(tmp_path):
 
 
 def _labelme_dataset(tmp_path, shapes, data_type="detection", classes=("cat", "dog"), **kwargs):
-    """造一个"一张图 + 一个 json"的 labelme 数据集，返回 (spec, ClassTable)。"""
+    """造一个"一张图 + 一个 json"的 labelme 数据集，返回 (spec, ClassTable)。
+
+    图片实际尺寸与 JSON 声明的 ``height`` / ``width`` 保持一致（缺省 8×8；``None`` 或
+    非法值按 8×8 写图），满足 ``BUG-052`` 的尺寸一致性校验（默认 error 模式）。
+    """
     root = tmp_path / "data"
-    _write_image(root / "A" / "x.jpg")
+    image_height = kwargs.get("height", 8)
+    image_width = kwargs.get("width", 8)
+    if not isinstance(image_height, int) or not isinstance(image_width, int):
+        image_height, image_width = 8, 8
+    _write_image(root / "A" / "x.jpg", height=image_height, width=image_width)
     _write_labelme(root / "A" / "x.json", shapes, image_name="x.jpg", **kwargs)
     if data_type == "segmentation" and "__background__" not in classes:
         # BUG-009 / DR-DATA-01：分割类别表 0 号固定为 __background__

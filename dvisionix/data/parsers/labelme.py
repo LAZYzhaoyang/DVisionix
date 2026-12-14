@@ -25,7 +25,12 @@
   仅对 ``segmentation`` 生效，detection 行为不变；
 - 未登记的 label → ``AnnotationError``，消息列出最多 5 个未知标签样例；
 - ``imageWidth`` / ``imageHeight`` 写入 ``SampleRef.image_size``（``(H, W)``）；
-  JSON 缺这两个字段时用 ``cv2`` 读取图片实际尺寸兜底并告警（不静默推断）；
+  JSON 缺这两个字段时用读取图片实际尺寸兜底并告警（不静默推断）；
+- 尺寸一致性校验（``BUG-052``）：按 ``spec.parse.labelme.image_size_check`` 比对 JSON
+  声明尺寸与图片实际尺寸（PIL 读头，失败回退 cv2）——``error``（默认）发现不一致立即抛
+  ``AnnotationError``（含 JSON 路径、声明/实际尺寸与修标 hint）；``warn`` 汇总一次
+  ``UserWarning`` 并把明细写入 ``SampleRef.meta["image_size_mismatch"]``；``ignore``
+  不读取图片尺寸、保留旧行为。两者一致时 ``meta["image_size_mismatch"]`` 为 None；
 - ``imageData`` 非空时按 ``spec.parse.labelme.image_data`` 处理：
   ``ignore`` 容忍并在 ``meta["image_data_present"]`` 记账，``error`` 直接报错；
 - 自动标注伪标签：形状可带置信度字段（``spec.parse.labelme.pred_score_field``，
@@ -78,7 +83,7 @@ from dvisionix.data.parsers.folder import (
 )
 from dvisionix.data.spec.classes import ClassTable
 from dvisionix.data.spec.scan import SampleRef
-from dvisionix.data.spec.schema import DVXDatasetSpec
+from dvisionix.data.spec.schema import LABELME_IMAGE_SIZE_CHECK_MODES, DVXDatasetSpec
 from dvisionix.errors import AnnotationError, DatasetSpecError
 
 __all__ = ["parse_labelme_file", "scan_labelme"]
@@ -220,6 +225,12 @@ def scan_labelme(root: str, spec: DVXDatasetSpec, class_table: ClassTable) -> li
     image_data_mode = spec.parse.labelme_image_data
     pred_score_field = spec.parse.labelme_pred_score_field
     pred_score_min = spec.parse.labelme_pred_score_min
+    image_size_check = spec.parse.labelme_image_size_check
+    if image_size_check not in LABELME_IMAGE_SIZE_CHECK_MODES:
+        raise DatasetSpecError(
+            f"非法的 parse.labelme.image_size_check: {image_size_check!r}",
+            hint=f"可选值: {list(LABELME_IMAGE_SIZE_CHECK_MODES)}",
+        )
     extensions = {extension.lower() for extension in spec.parse.image_ext}
 
     refs: list[SampleRef] = []
@@ -227,6 +238,7 @@ def scan_labelme(root: str, spec: DVXDatasetSpec, class_table: ClassTable) -> li
     image_data_count = 0
     pseudo_total_count = 0
     pseudo_dropped_count = 0
+    image_size_mismatches: list[tuple[str, dict[str, Any]]] = []
     # labelme 没有"类别目录"这一层：recursive=False 表示只看根目录下的图片，不进入任何子目录
     scan_dirs = iter_dirs(root_path, True) if spec.parse.recursive else [root_path]
     for dirpath in scan_dirs:
@@ -258,6 +270,13 @@ def scan_labelme(root: str, spec: DVXDatasetSpec, class_table: ClassTable) -> li
                         "或把 parse.labelme.image_data 设为 ignore",
                     )
                 image_data_count += 1
+            # BUG-052：JSON 声明尺寸 vs 图片实际尺寸（error 模式直接抛错；warn 记录 meta）
+            mismatch = _verify_image_size(
+                parsed.image_size, image_path, json_path, image_size_check
+            )
+            rel_path = rel_path_posix(image_path, spec.root)
+            if mismatch is not None:
+                image_size_mismatches.append((rel_path, mismatch))
             image_size = _resolve_image_size(parsed.image_size, image_path, json_path)
 
             if spec.data_type == "detection":
@@ -279,7 +298,7 @@ def scan_labelme(root: str, spec: DVXDatasetSpec, class_table: ClassTable) -> li
             refs.append(
                 SampleRef(
                     image_path=image_path,
-                    rel_path=rel_path_posix(image_path, spec.root),
+                    rel_path=rel_path,
                     boxes=boxes,
                     labels=labels,
                     segments=segments,
@@ -294,6 +313,7 @@ def scan_labelme(root: str, spec: DVXDatasetSpec, class_table: ClassTable) -> li
                         "image_data_present": parsed.image_data_present,
                         "pseudo_total": parsed.pseudo_total,
                         "pseudo_dropped": parsed.pseudo_dropped,
+                        "image_size_mismatch": mismatch,
                     },
                 )
             )
@@ -316,6 +336,12 @@ def scan_labelme(root: str, spec: DVXDatasetSpec, class_table: ClassTable) -> li
             f"{pseudo_total_count} 个标注形状带自动标注置信度（{pred_score_field}），"
             f"其中 {pseudo_dropped_count} 个低于阈值 {pred_score_min} 已作为伪标签丢弃"
             "（计数见各样本 meta.pseudo_dropped；阈值来自 parse.labelme.pred_score_min）",
+            UserWarning,
+            stacklevel=2,
+        )
+    if image_size_mismatches:
+        warnings.warn(
+            _image_size_mismatch_message(image_size_mismatches),
             UserWarning,
             stacklevel=2,
         )
@@ -579,21 +605,106 @@ def _resolve_image_size(
     """确定样本尺寸：优先用 JSON 的 imageWidth/imageHeight，缺失时用图片兜底并告警。"""
     if from_json is not None:
         return from_json
-    image = cv2.imread(image_path, cv2.IMREAD_COLOR)
-    if image is None:
+    size = _read_image_size(image_path)
+    if size is None:
         warnings.warn(
             f"labelme JSON 缺少 imageWidth/imageHeight，且无法读取图片尺寸: {json_path}",
             UserWarning,
             stacklevel=3,
         )
         return None
-    size = (int(image.shape[0]), int(image.shape[1]))
     warnings.warn(
         f"labelme JSON 缺少 imageWidth/imageHeight，已用图片实际尺寸 {size} 兜底: {json_path}",
         UserWarning,
         stacklevel=3,
     )
     return size
+
+
+def _read_image_size(image_path: str) -> tuple[int, int] | None:
+    """读取图片实际尺寸 ``(H, W)``；优先 PIL 头信息（不整图解码），失败回退 cv2。
+
+    Returns:
+        ``(height, width)``；图片无法识别/无法读取时返回 None。
+    """
+    try:
+        from PIL import Image
+
+        with Image.open(image_path) as image:
+            width, height = image.size
+        if int(width) > 0 and int(height) > 0:
+            return int(height), int(width)
+    except Exception:  # noqa: BLE001 - PIL 对损坏/非图片文件的异常类型多样，统一回退 cv2
+        pass
+    image = cv2.imread(image_path, cv2.IMREAD_COLOR)
+    if image is None:
+        return None
+    return int(image.shape[0]), int(image.shape[1])
+
+
+def _verify_image_size(
+    declared: tuple[int, int] | None,
+    image_path: str,
+    json_path: str,
+    mode: str,
+) -> dict[str, list[int] | None] | None:
+    """比对 JSON 声明尺寸与图片实际尺寸（``BUG-052``）。
+
+    Args:
+        declared: JSON 的 ``(H, W)``；缺失（None）时不比对（由读图兜底路径处理）。
+        image_path: 图片路径。
+        json_path: labelme JSON 路径（报错定位用）。
+        mode: ``error`` / ``warn`` / ``ignore``。
+
+    Returns:
+        不一致时的明细 ``{"declared": [H, W], "actual": [H, W] | None}``；一致或
+        ``ignore`` 返回 None。
+
+    Raises:
+        AnnotationError: ``mode == "error"`` 且尺寸不一致或图片实际尺寸不可读。
+    """
+    if declared is None or mode == "ignore":
+        return None
+    declared_h, declared_w = int(declared[0]), int(declared[1])
+    actual = _read_image_size(image_path)
+    if actual is not None and actual == (declared_h, declared_w):
+        return None
+    mismatch: dict[str, list[int] | None] = {
+        "declared": [declared_h, declared_w],
+        "actual": [int(actual[0]), int(actual[1])] if actual is not None else None,
+    }
+    if mode == "error":
+        if actual is None:
+            actual_text = "无法读取"
+        else:
+            actual_text = f"{int(actual[1])}×{int(actual[0])}"
+        raise AnnotationError(
+            f"labelme JSON 声明尺寸与图片实际尺寸不一致: {json_path}"
+            f"（JSON 声明 {declared_w}×{declared_h}，图片实际 {actual_text}；"
+            f"图片 {image_path}）",
+            hint="标注坐标按 JSON 的 imageWidth/imageHeight 解释，不一致会让框/掩码整体错位；"
+            "请用 labelme 重新打开该图片并保存 JSON（或修正 imageWidth/imageHeight、重新导出标注），"
+            "并确认图片未被替换或缩放；如确需暂时放行，可把 parse.labelme.image_size_check 设为 "
+            "warn（汇总告警并记录 meta）或 ignore（不校验）",
+        )
+    return mismatch
+
+
+def _image_size_mismatch_message(mismatches: Sequence[tuple[str, dict[str, Any]]]) -> str:
+    """构造「JSON 声明尺寸与图片实际尺寸不一致」聚合告警消息（最多列 5 个示例）。"""
+    previews: list[str] = []
+    for rel_path, info in list(mismatches)[:5]:
+        declared = info.get("declared")
+        actual = info.get("actual")
+        declared_text = f"{declared[1]}×{declared[0]}" if declared else "未知"
+        actual_text = f"{actual[1]}×{actual[0]}" if actual else "无法读取"
+        previews.append(f"{rel_path}（JSON 声明 {declared_text}，实际 {actual_text}）")
+    suffix = "；其余省略" if len(mismatches) > 5 else ""
+    return (
+        f"{len(mismatches)} 个样本的 labelme JSON 声明尺寸与图片实际尺寸不一致"
+        "（坐标将整体错位；已按 parse.labelme.image_size_check=warn 放行，"
+        "明细见 SampleRef.meta['image_size_mismatch']）：" + "；".join(previews) + suffix
+    )
 
 
 def _allowed_shape_types(spec: DVXDatasetSpec) -> tuple[str, ...]:
