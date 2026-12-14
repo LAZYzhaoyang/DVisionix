@@ -3,7 +3,7 @@
 > 状态: 草稿
 > 受众: agent / 维护者
 > 更新触发: 修改 `dvisionix/inference/` 的公开类 / `PreprocessSpec` / `Results` JSON 结构 / 预测器后处理 / `tools/infer.py` 行为时**必须**同步
-> 相关: `docs/contracts/00-conventions.md`、`04-models.md`、`08-export.md`、`DR-BOX-04`、`BUG-043`、`BUG-044`、`BUG-047`、`docs/todo/status.md`
+> 相关: `docs/contracts/00-conventions.md`、`04-models.md`、`08-export.md`、`DR-BOX-04`、`BUG-027`、`BUG-043`、`BUG-044`、`BUG-045`、`BUG-047`（fixed）、`BUG-065`（open）、`docs/todo/status.md`
 
 本文件规定推理链路的预处理规格、统一结果对象、预测器与反变换语义。CLI 参数与退出码
 的完整矩阵见 `09-tools-cli.md`；检测 `decode` 契约见 `04-models.md`。
@@ -55,7 +55,8 @@
 | 输入 | `str`/`Path`（OpenCV 读取 BGR→RGB，`image_path` 写入 meta）；`np.ndarray` `uint8` HWC **按 RGB 解释**（`(H,W)`/单通道复制为 3 通道，4 通道丢 alpha）；`PIL.Image`（`convert("RGB")`）；其它 → `InferenceError` |
 | 确定性 | 每次调用新建 `Sample` 与 meta；对 ndarray 做防御性拷贝，不修改调用方输入 |
 | 任务别名 | `classification`/`multi_task_classification`/`multi_label`/`linear_eval` → 分类预设；`detection` → 检测；`segmentation`/`maskformer`/`mask_former`/`instance_segmentation`/`panoptic_segmentation` → 分割；`simclr` → SimCLR；未知 → `InferenceError` |
-| 约束 | 不自行实现 resize/normalize：必须复用训练任务的验证期预设；改预设只改 Task 一处 |
+| `resolve_preprocess_spec_from_config` | `(task_type, data_cfg=None, *, image_size, fallback_unknown_task=False) -> PreprocessSpec\|None`：`data.mean/std` → `resolve_normalization`（`None` 回退 ImageNet；非法 `ConfigError`）→ 与训练相同的 `Task.build_transforms(train=False, mean=, std=)` → `PreprocessSpec.from_pipeline`；训练/导出 sidecar/推理共用（`BUG-045`）；`task_type` 为空返回 `None`；未知任务且 `fallback_unknown_task=False` → `InferenceError`，导出入口置 True 时退回按解析后归一化直接构造 |
+| 约束 | 不自行实现 resize/normalize：必须复用训练任务的验证期预设；改预设只改 Task 一处。**归一化来源（`BUG-045` fixed@61fc886）**：`PreprocessPipeline(spec)` 未显式提供 pipeline 时按 `spec.mean/std` 构建任务预设（`_build_task_pipeline(..., mean=, std=)`），不再固定使用 ImageNet 默认值；旧 checkpoint/配置未记录归一化时回退 ImageNet。`from_task(task_type, image_size, *, mean=None, std=None)` 透传自定义归一化并返回 `spec`（从实际流水线提取）。 |
 
 ### 2.2 统一结果对象
 
@@ -72,6 +73,7 @@
 | `scores` / `labels` | `(N,) float32` / `(N,) int64` | 检测置信度 / 类别 id（full 模式为实例置信度/类别 id） |
 | `mask` | `np.ndarray (H,W) int64 \| None` | 分割**语义类别图**，**原图尺寸**（full 模式也由 `semantic_logits` argmax 得到） |
 | `meta` | `dict` | 附加信息：`class_names`（预测器给了才有）、分割 `return_probs` 的 `probs` |
+| JSON `schema_version` | `int` | `RESULTS_SCHEMA_VERSION = 1`（`BUG-047` fixed@bea8bc3）：`to_dict()`/`to_json()`/`save()` 始终写入；`Results.load` 经 `validate_results_schema(..., allow_missing=True)` 校验——显式版本必须为当前整数（`bool`/浮点/字符串/其它数值或未知版本 → `InferenceError`），缺失版本（旧 JSON）按当前结构兼容读取并发 `DeprecationWarning`。`validate_results_schema(payload, *, allow_missing=False) -> int` 可独立调用（缺失且不允许 → `InferenceError`；根节点非 dict → `InferenceError`） |
 
 full 模式（MaskFormer / Mask2Former）结果语义（`BUG-044` fixed@b5427bf）：模型 forward 返回
 `dict`（`pred_logits`/`pred_masks`/`semantic_logits`）时，`SegmentationPredictor` **不把 dict
@@ -88,7 +90,7 @@ full 模式（MaskFormer / Mask2Former）结果语义（`BUG-044` fixed@b5427bf�
 | `to_dict() -> dict` | numpy→list；不含原始图像数据；字段名始终存在（未用为 `None`） |
 | `to_json(path=None) -> str` | `json.dumps(indent=2, ensure_ascii=False)`；给 `path` 时写文件并自动建父目录 |
 | `save(path)` | 等价 `to_json(path)` |
-| `load(path) -> Results` | 读 JSON 还原；numpy dtype 不保留（概率/框/分数回 `float64`，`labels`/`mask` 仍 `int64`）；不可读/损坏/结构非法 → `InferenceError` |
+| `load(path) -> Results` | 读 JSON 还原；numpy dtype 不保留（概率/框/分数回 `float64`，`labels`/`mask` 仍 `int64`）；不可读/损坏/结构非法/未知 `schema_version` → `InferenceError`；旧版无 `schema_version` JSON 兼容读取并 `DeprecationWarning`（`BUG-047`） |
 | `visualize(image=None, class_names=None) -> np.ndarray` | 返回 `(H,W,3) uint8` **BGR** 图像；`image=None` 且 `image_path` 存在时读原图，否则深色底画布；`class_names` 为 None 或越界时显示类别 id；返回新图，不修改底图 |
 
 没有 `from_dict` / `save_json`：JSON→对象用 `Results.load(path)`，对象→文件用 `to_json(path)` 或 `save(path)`。
@@ -111,8 +113,8 @@ CLI 的 `--save-vis` 会把配置里的 `data.classes` 直接传给可视化。
 | `from_checkpoint` | `@classmethod from_checkpoint(model, checkpoint, task_type, *, trusted=False, **kwargs)`：加载纯 state_dict 或完整 checkpoint（取 `model_state_dict`），剥离 `module.`/`_orig_mod.` 前缀，`strict=True` 加载；失败抛 `CheckpointError`；`--trusted`/`trusted=True` 语义见 `09-tools-cli.md` |
 | `predict(image) -> Results` | 预处理 → 前向 → 任务后处理；内部临时 `eval()` + `no_grad`，`finally` 恢复原 `training` 状态（异常路径同样恢复） |
 | `predict_many(inputs) -> list[Results]` | 逐张调用 `predict`，**不做**跨图 batch 堆叠（不同原图尺寸无法拼张量） |
-| `_forward` | `needs_batch` 模型按 `DetectionTask` 约定附 `batch={"image": images}`（`DR-MODEL-05`） |
-| 约束 | 基类 `_postprocess` 未实现（`NotImplementedError`），必须通过具体子类使用 |
+| `_forward` | `needs_batch` 模型按 `DetectionTask` 约定附 `batch={"image": images}`（`DR-MODEL-05`）；前向本身经包装模型（DDP/compile 只代理前向） |
+| 约束 | 基类 `_postprocess` 未实现（`NotImplementedError`），必须通过具体子类使用。**包装模型**：`SegmentationPredictor` 通过 `_resolve_decode_fn` 剥 `module.`/`_orig_mod.` 再取 `decode`；`DetectionPredictor` 当前直接 `self.model.decode(...)`，传入 DDP/compile 包装模型会 `AttributeError`（`BUG-065` open，P2；CLI 路径传入未包装模型不受影响） |
 
 #### C-INF-06 `ClassificationPredictor`
 
@@ -125,7 +127,7 @@ preprocess=None, topk=5, **kwargs)`；`topk<1` → `ConfigError`。后处理：
 `(..., score_threshold=0.3, iou_threshold=0.5, max_detections=100)`。后处理：调用
 `model.decode(preds, processed_hw, score_threshold=..., iou_threshold=..., max_detections=...)`
 （阈值筛选/NMS 全部由模型的 decode 完成），取 batch 首图后按 `C-INF-10` 反变换与裁剪；
-无命中时 `boxes=(0,4)` / `scores=(0,)` / `labels=(0,)`，不是 `None`。
+无命中时 `boxes=(0,4)` / `scores=(0,)` / `labels=(0,)`，不是 `None`。**已知缺口**：`DetectionPredictor` 直接调用 `self.model.decode(...)`，未像分割 full 路径那样经 `_resolve_decode_fn` 剥 `module.`/`_orig_mod.` 包装；传入 DDP/`torch.compile` 包装模型会 `AttributeError`（`BUG-065` open，P2；CLI 传入裸模型不受影响）。
 
 #### C-INF-08 `SegmentationPredictor`
 
@@ -168,16 +170,17 @@ preprocess=None, topk=5, **kwargs)`；`topk<1` → `ConfigError`。后处理：
 |---|---|
 | 输入 | `--input` 为单文件或目录；目录**递归**收集 `.jpg/.jpeg/.png/.bmp`（大小写不敏感）并按路径排序；目录无图或路径不存在 → `FileNotFoundError` |
 | 必填 | `--config` / `--checkpoint` / `--input` / `--output`；`task_type` 取 `--task-type` 或配置 `task_type`，都没有 → `ConfigError`；配置无 `model` → `ConfigError`；checkpoint 不存在 → `FileNotFoundError` |
-| 预处理 | `image_size` / `class_names` 取 `data.image_size`（缺省 224）/ `data.classes`；预测器与 `from_checkpoint` 复用推理库实现，CLI 不重复前后处理 |
-| 产物 | 每图 `<stem>.json`（默认 `--save-json`，可用 `--no-save-json` 关闭）；`--save-vis` 时额外 `<stem>_vis.jpg`；stdout 打印 `[i/N] path` 与汇总 |
+| 预处理 | `image_size` / `class_names` 取 `data.image_size`（缺省 224）/ `data.classes`；`data.mean/std` 经 `resolve_preprocess_spec_from_config` 与训练/导出同源，构造 `PreprocessPipeline(spec)`；预测器与 `from_checkpoint` 复用推理库实现，CLI 不重复前后处理（`BUG-045` fixed@61fc886） |
+| 阈值优先级 | 显式 CLI（新增 `--score-threshold` / `--iou-threshold` / `--mask-threshold` / `--max-detections`）> 配置 `task.{score_threshold,iou_threshold,mask_threshold,max_detections}` > 预测器默认值；只下发当前任务预测器接受的键；显式 CLI 指定了该任务不支持参数或取值非法 → `ConfigError`（`BUG-047` fixed@bea8bc3；实现 `resolve_predictor_thresholds`） |
+| 输出路径 | 目录输入镜像输入相对目录：`output/<相对目录>/<stem>.json`（`--save-vis` 同样镜像 `_vis.jpg` 并建父目录）；单文件与单层目录输入保持 `output/<stem>.json`（兼容旧布局）；同一相对目录同 stem 不同扩展名（如 `a/x.jpg` 与 `a/x.png`）在写盘前 `ConfigError`，不静默覆盖（`plan_output_paths`）；`--save-json` 默认开、`--no-save-json` 关闭；stdout 打印 `[i/N] path` 与汇总 |
 | 退出码 | 成功 `0`；任何未捕获异常 → traceback 且进程退出码 `1`；argparse 参数错误 `2`。完整矩阵见 `09-tools-cli.md` |
-| 已知偏差 | 递归目录下同名文件按 stem 平铺覆盖；未读取 `cfg.task` 的阈值（用预测器默认值）；输出 JSON 未做 schema 校验 → `BUG-047`（P2 open）。MaskFormer/Mask2Former full 模式（dict 输出）已经 `SegmentationPredictor` 按 dict 分派解码，不再崩溃（`BUG-044` fixed@b5427bf） |
+| 已知偏差 | 递归目录输出位置与 `schema_version` 已按 `BUG-047` fixed@bea8bc3 收紧（下游按旧平铺路径读取需迁移）；`DetectionPredictor` 对包装模型不剥包装（`BUG-065` open）；MaskFormer/Mask2Former full 模式（dict 输出）已按 dict 分派解码（`BUG-044` fixed@b5427bf），`semantic_logits` 概率图口径见 `04-models.md` `C-MOD-22`（`BUG-027` fixed） |
 
 ## 3. 模块级规则
 
 | 规则 | 说明 | 关联 DR |
 |---|---|---|
-| 预处理单一事实来源 | 推理必须复用 `Task.build_transforms(train=False)`；不得另写 resize/normalize | `DR-BOX-08`、`DR-MODEL-03` |
+| 预处理单一事实来源 | 推理必须复用 `Task.build_transforms(train=False)`；不得另写 resize/normalize；`data.mean/std` → `resolve_normalization` → 任务预设 → `PreprocessSpec` → `PreprocessPipeline(spec)` 同源 | `DR-BOX-08`、`DR-MODEL-03` |
 | 后处理归属 | 阈值/NMS 由模型 `decode` 完成；预测器只做反变换与字段组装 | `DR-MODEL-03`、`DR-BOX-04` |
 | 几何回原图 | `Results.boxes`/`mask` 恒为原图坐标/尺寸；调用方无需再缩放 | `DR-BOX-04` |
 | 单图语义 | `predict` 一次一张；`predict_many` 只是便利循环，不做跨图 batch | — |
@@ -187,9 +190,7 @@ preprocess=None, topk=5, **kwargs)`；`topk<1` → `ConfigError`。后处理：
 
 ## 4. 错误、降级与可选依赖
 
-- 领域异常：推理层统一抛 `InferenceError`（输入类型/形状、spec 提取、Results 反序列化）；
-  `checkpoint` 结构不匹配抛 `CheckpointError`；`topk` 非法、任务类型不支持抛 `ConfigError`。
-  未捕获异常由 CLI 直接冒泡（无统一退出码契约）。
+- 领域异常：推理层统一抛 `InferenceError`（输入类型/形状、spec 提取、Results 反序列化/未知 `schema_version`、`task_type` 为空等）；`checkpoint` 加载/结构不匹配抛 `CheckpointError`（`BUG-053` 部分收敛：`from_checkpoint` 已使用）；`topk` 非法、任务类型不支持、阈值参数非法/不被支持抛 `ConfigError`。未捕获异常由 CLI 直接冒泡（无统一退出码契约）。
 - 可选依赖：`cv2`、`PIL`、`numpy`、`torch` 为推理必需；`onnxruntime` **不用于推理链路**
   （仅导出校验，见 `08-export.md`）。缺失 cv2/PIL 时导入即失败（未做降级）。
 - 降级：`meta.scale` 非法时按尺寸比兜底；`Results.visualize` 对未知任务类型返回原图副本；
@@ -197,9 +198,8 @@ preprocess=None, topk=5, **kwargs)`；`topk<1` → `ConfigError`。后处理：
 - 已修复（v2.1 P1 批次 `ADR-0013`）：`BUG-043`（letterbox/padding 反变换：`PreprocessMeta`
   新增 `pad_left`/`pad_top`，`BoxSyncPad` 写回 meta）、`BUG-044`（MaskFormer/Mask2Former
   full 模式 dict 输出走 decode，`Results` 语义明确）不再列为待修。
-- 已知偏差（仍 open）：`BUG-047`（infer CLI 输出按 stem 平铺覆盖 / 未读 `cfg.task` 阈值 /
-  JSON 无 schema 校验，P2）。（`BUG-001` 的 DDP 包装模型 `decode` 已在 v2.0.2 修复，见
-  `ADR-0012`；推理侧不涉及 DDP。）
+- 已修复（v2.1 P2 批次，未发版）：`BUG-045`（`data.mean/std` 统一训练/导出/推理预处理，`PreprocessPipeline(spec)` 按 spec 归一化）、`BUG-047`（infer 输出镜像相对目录、同 stem 冲突写盘前 `ConfigError`、阈值优先级 CLI > `cfg.task` > 默认、Results JSON `schema_version=1` 与兼容读取）、`BUG-027`（full 模式 `semantic_logits` 概率图与 `return_probs` 口径）不再列为待修。
+- 已知缺口（仍 open）：`BUG-065`（`DetectionPredictor` 未剥包装直接 `model.decode`，P2）。（`BUG-001` 的 DDP 包装模型 `decode` 已在 v2.0.2 修复，见 `ADR-0012`；推理侧 CLI 传入未包装模型不受 `BUG-065` 影响。）
 
 ## 5. 兼容性
 
@@ -216,13 +216,24 @@ preprocess=None, topk=5, **kwargs)`；`topk<1` → `ConfigError`。后处理：
   MaskFormer/Mask2Former full 模式下明确为**语义类别图**、`boxes`/`scores`/`labels` 为实例，
   可同时出现（`BUG-044` fixed@b5427bf）；full 模式推理不再崩溃。以上均为向后兼容的字段
   追加/语义澄清，但 full 模式产物语义需下游按新契约消费。
+- v2.1 P2 批次（`BUG-045`/`047` fixed，未发版）：`Results` JSON **追加** `schema_version=1`
+  （`Results.to_dict()` 始终写入；旧版无版本 JSON 经 `Results.load` 兼容读取并 `DeprecationWarning`；
+  未知/非法版本 `InferenceError`）；递归目录 infer 输出由平铺 `<stem>.json` 改为镜像相对目录
+  `output/<相对目录>/<stem>.json`，单文件/单层保持旧布局，同相对 stem 冲突写盘前 `ConfigError`
+  → **下游路径需迁移**；阈值优先级改为 CLI > `cfg.task.*` > 预测器默认（新增 4 个 CLI 参数）；
+  自定义 `data.mean/std` 现在真正影响推理预处理（此前推理固定 ImageNet；旧 checkpoint/配置未
+  记录归一化仍回退 ImageNet，历史自定义 mean/std 推理结论不可比）；full 模式 `return_probs`
+  数值按语义概率图口径变化。以上未发版，`CHANGELOG`/ADR 由 P2 文档批次补写。
 
 ## 6. 与 inventory 的一致性
 
 - `dvisionix.inference.__init__` 公开导出：`PreprocessSpec` / `PreprocessMeta` /
   `PreprocessPipeline` / `Results` / `BasePredictor` / `ClassificationPredictor` /
   `DetectionPredictor` / `SegmentationPredictor` / `build_predictor`；`IMAGENET_MEAN` /
-  `IMAGENET_STD` 只在 `dvisionix.inference.preprocess` 内公开（未顶层导出）。
+  `IMAGENET_STD` 只在 `dvisionix.inference.preprocess` 内公开（未顶层导出）；
+  `resolve_preprocess_spec_from_config` 在 `dvisionix.inference.preprocess.__all__`（未进
+  `inference.__all__`）；`RESULTS_SCHEMA_VERSION` / `validate_results_schema` 在
+  `dvisionix.inference.results`（`results.__all__` 仍只有 `Results`）。
 - `tools/infer.py` 是入口脚本、不属于库 API；其参数以 `09-tools-cli.md` 为准。
 - 未覆盖：`inference.predictors` 的私有辅助（`_load_state_dict` / `_resolve_scale` /
   `_to_numpy`）不作为契约；`Task` 侧 `build_transforms` 由 `05-training.md` 覆盖。

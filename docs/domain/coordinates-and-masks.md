@@ -3,7 +3,7 @@
 > 状态: 生效
 > 受众: agent
 > 更新触发: 修改 `Sample` 字段语义、几何 transforms、检测头输出契约、`decode` 输出、mask 的 dtype/背景/ignore 语义、颜色约定或 collate 时必须同步本页
-> 相关: `DR-BOX-01`–`DR-BOX-09`、`ADR-0009`、`ADR-0012`、`ADR-0013`、`BUG-008`、`BUG-014`、`BUG-043`、[docs/README.md](../README.md)
+> 相关: `DR-BOX-01`–`DR-BOX-09`、`ADR-0009`、`ADR-0012`、`ADR-0013`、`ADR-0015`、`BUG-008`/`014`/`043`（fixed）、`BUG-045`（fixed）、`BUG-059`（open）、[docs/README.md](../README.md)
 
 这些规则此前只散落在代码注释、docstring 与历史计划里。违反它们的代码通常**不会崩**，而是静默产出错位的框、错误的掩码或不可比的指标。本页把「哪一层用什么坐标」讲清楚，并给出每条规则的可执行判断与证据。
 
@@ -23,6 +23,7 @@
 
 - `decode` 的像素 xyxy **允许**取到 `img_w`/`img_h`（含边界），因此消费方负责最终 clip（`inference/predictors.py:420-436`）；数据层则要求 `x1<=x2<=W`、`y1<=y2<=H`，两者不是同一约束。
 - `image_hw` 指的是**模型实际看到**的图像尺寸（即预处理/几何变换之后的尺寸），不是原图尺寸；推理侧反变换靠 `PreprocessMeta`/`meta["scale"]` 完成。`BUG-043` fixed@b73e63f 起 `PreprocessMeta` 增加 `pad_left`/`pad_top`，`BoxSyncPad` 把实际 padding 偏移与 scale 写回 `sample["meta"]`，反变换先减 offset 再除 scale（无 padding 时 offset=0，历史结果不变）。
+- **归一化单一来源（`BUG-045` fixed@61fc886）**：内存图像保持 RGB；`data.mean/std` 经 `resolve_normalization`（`None` → ImageNet；非法 `ConfigError`）→ 内置 Task 的 `build_transforms(train=..., image_size=..., mean=, std=)` → 三个预设 pipeline 的 `ImageNormalize`；推理 `PreprocessPipeline(spec)` 与导出 sidecar/metadata 使用同一解析结果。旧 checkpoint/配置未记录归一化时回退 ImageNet；自定义 `mean/std` 现真正影响训练/导出/推理（此前仅 sidecar 读取）。
 
 ### 1.2 常见误用（这些写法违反了本页规则）
 
@@ -39,13 +40,13 @@
 | ID | 规则（可执行判断） | 原因 | 代码位置 | 检查方式 | 状态 |
 |---|---|---|---|---|---|
 | `DR-BOX-01` | 数据层 boxes=float32 xyxy/labels=int64 一一对应 | 统一数据层坐标，避免 transform 静默错位 | `data/sample.py:13-15`；`data/dvx_dataset.py:371-387` | `tests/test_data/test_dvx_parsers.py`、`tests/test_data/test_transforms.py` | 生效 |
-| `DR-BOX-02` | 几何变换必须同步 image/boxes/mask，并同步过滤退化框 | 只改图像不改框会让标签与像素错位 | `data/transforms/geometric.py:23-52,102-238` | `tests/test_data/test_transforms.py` | 生效 |
+| `DR-BOX-02` | 几何变换必须同步 image/boxes/mask，并同步过滤退化框 | 只改图像不改框会让标签与像素错位 | `data/transforms/geometric.py:23-52,92-166,169-212,214-295` | `tests/test_data/test_transforms.py` | 生效 |
 | `DR-BOX-03` | 裁剪 on_small=error；检测训练管线先 1.1× resize 再裁 | 否则随机裁剪退化成恒等、增强失效 | `data/transforms/geometric.py:55-87,183-209`；`data/transforms/__init__.py:123-133` | `tests/test_data/test_transforms.py`（detection pipeline 用例） | 生效 |
 | `DR-BOX-04` | decode 输出像素 xyxy 且首两个位置参数为 (preds, image_hw) | 推理/验证/指标都按像素 xyxy 消费 | `models/detectors/base.py:96-140`；`tasks/detection.py:84-90` | `tests/test_model_contracts.py` | 生效 |
 | `DR-BOX-05` | 头坐标格式按家族分层，decode 与 head 必须成对 | 归一化/stride 语义只在成对实现内自洽 | `heads/detection/detr.py:19-22`、`heads/detection/yolo.py:16-20`、`heads/detection/fcos.py:19-21` | `tests/test_models/test_decode_correctness.py` | 生效 |
-| `DR-BOX-06` | mask=int64；分类 ignore=-100 与分割 ignore=255 两套语义不得混用；**分割 spec 的 `classes[0]` 必须是 `__background__`**；分割 void 像素必须以 `spec.ignore_index` 栅格化并被指标/损失过滤；背景类是否计入 mIoU 由 `exclude_classes`/`exclude_background` 报告口径决定（默认计入，Cityscapes 口径显式排除） | 混用会把背景当类别或把类别当忽略；背景类错位会让背景像素被当 0 号前景类；void 不落地会让 `ignore_index` 空转 | `models/losses/classification.py:19-33`；`models/losses/segmentation.py:21-30`；`metrics/segmentation.py:60-275`；`data/spec/schema.py:59,191-205,396-418`；`data/dvx_dataset.py:185-192,267-300` | `tests/test_data/test_seg_background.py`、`tests/test_data/test_seg_ignore_index.py`、`tests/test_metrics/test_seg_ignore_background.py` | 生效（`BUG-009` fixed@751da65、`BUG-014` fixed@971fa13） |
-| `DR-BOX-07` | DVX 栅格化：背景=0、int64、按需生成；分割 spec 强制 0 号背景类；`ignore_segments`（`parse.labelme.void_labels` 命中）以 `spec.ignore_index` **覆盖**类别多边形（void 优先、后写覆盖先写；无 void 标注时不出现 ignore 像素） | 常驻掩码会吃掉内存；背景语义必须唯一；void 不落地会让 ignore 空转 | `data/parsers/rasterize.py:43-94`；`data/dvx_dataset.py:185-192,267-300`；`data/spec/schema.py:191-205,411-418` | `tests/test_data/test_dvx_dataset.py`、`tests/test_data/test_seg_ignore_index.py`、`tests/test_data/test_seg_background.py` | 生效（`BUG-009` fixed@751da65、`BUG-014` fixed@971fa13） |
-| `DR-BOX-08` | 内存图像 RGB；单条管线只做一次归一化 | BGR/RGB 混淆让预训练权重复现失效；重复归一化不可逆 | `data/base.py:98-117`；`data/transforms/__init__.py:129-133` | `tests/test_data/test_transforms.py`、`tests/test_inference` | 生效 |
+| `DR-BOX-06` | mask=int64；分类 ignore=-100 与分割 ignore=255 两套语义不得混用；**分割 spec 的 `classes[0]` 必须是 `__background__`**；分割 void 像素必须以 `spec.ignore_index` 栅格化，并**被损失/指标按同一 `spec.ignore_index` 过滤**；背景类是否计入 mIoU 由 `exclude_classes`/`exclude_background` 报告口径决定（默认计入，Cityscapes 口径显式排除） | 混用会把背景当类别或把类别当忽略；背景类错位会让背景像素被当 0 号前景类；void 不落地会让 `ignore_index` 空转；数据侧与 loss/指标使用不同 ignore_index 会让 void 被当类别参与 CE/mIoU，`-1` 更会非法 | `models/losses/classification.py:19-33`；`models/losses/segmentation.py:21-30`；`metrics/segmentation.py:60-275`；`data/spec/schema.py:61,194-213,459-466`；`data/dvx_dataset.py:185-199,274-304`；`training/tasks/segmentation.py:46-73`；`metrics/presets.py:74,120,219`；`data/transforms/labels.py:75-78` | `tests/test_data/test_seg_background.py`、`tests/test_data/test_seg_ignore_index.py`、`tests/test_metrics/test_seg_ignore_background.py` | **待修（`BUG-059` open，P1）**：默认 255 链路已生效（`BUG-009` fixed@751da65、`BUG-014` fixed@971fa13）；但**自定义 `spec.ignore_index` 未贯通**——数据侧按 spec 栅格化，loss/指标仍默认 255，`ignore_index=-1` 在 `MaskToTensor` 首个样本即 `ValueError`，训练入口无一致性校验/注入 |
+| `DR-BOX-07` | DVX 栅格化：背景=0、int64、按需生成；分割 spec 强制 0 号背景类；`ignore_segments`（`parse.labelme.void_labels` 命中）以 `spec.ignore_index` **覆盖**类别多边形（void 优先、后写覆盖先写；无 void 标注时不出现 ignore 像素） | 常驻掩码会吃掉内存；背景语义必须唯一；void 不落地会让 ignore 空转 | `data/parsers/rasterize.py:43-139`；`data/dvx_dataset.py:185-199,274-304`；`data/spec/schema.py:61,194-213,459-466` | `tests/test_data/test_dvx_dataset.py`、`tests/test_data/test_seg_ignore_index.py`、`tests/test_data/test_seg_background.py` | 生效（`BUG-009` fixed@751da65、`BUG-014` fixed@971fa13）；**下游缺口**：loss/指标对自定义 `spec.ignore_index` 的贯通待修 → `BUG-059` open |
+| `DR-BOX-08` | 内存图像 RGB；单条管线只做一次归一化；**归一化参数单一来源**：`data.mean/std` → `resolve_normalization` → 内置 Task `build_transforms(mean=, std=)` → 预设 `ImageNormalize` → `PreprocessSpec.from_pipeline` → 导出 sidecar / 推理 `PreprocessPipeline(spec)`；默认 ImageNet；旧 checkpoint/配置无记录回退 ImageNet；非法 `mean/std` 构建期 `ConfigError` | BGR/RGB 混淆让预训练权重复现失效；重复归一化不可逆；sidecar/推理与训练归一化不一致会导致部署精度掉点 | `data/base.py:98-117`；`data/sample.py`（`IMAGENET_MEAN/STD` 唯一定义）；`data/transforms/normalization.py:63-89`（`resolve_normalization`）；`data/transforms/__init__.py:94-178`（预设管线透传 `mean/std`）；`training/tasks/*.py`（`build_transforms(mean=, std=)`）；`inference/preprocess.py:125-173,576-620` | `tests/test_data/test_transforms.py`、`tests/test_inference`、`tests/test_export/test_sidecar_preprocess_consistency.py` | 生效（`BUG-045` fixed@61fc886） |
 | `DR-BOX-09` | collate：检测 boxes/labels 变长 list、分割 mask stack；缺省时 `BaseDataset` 回退子类类级 `collate_fn`（解包 staticmethod） | 变长字段不能用默认 collate；实例属性遮蔽类属性会让预设首个 batch 崩溃 | `data/collate.py:16-36`；`data/dvx_dataset.py:390-396`；`data/base.py:77-87` | `tests/test_data/test_data.py`、`tests/test_data/test_preset_collate.py`、E2E 门禁 | 生效（`BUG-008` fixed@b0dd1ee） |
 
 ## 2. 规则详情
@@ -109,12 +110,12 @@
 
 | 字段 | 内容 |
 |---|---|
-| 规则 | 分割 mask 在整条链路上必须是 `int64 (H,W)`；分类任务用 PyTorch 语义 `ignore_index=-100`（`CrossEntropyLoss` 默认），分割任务用像素语义 `ignore_index=255`（`MeanIoU` 等指标默认），两套值不得互相复用；背景像素值由数据集定义（DVX=0），不得与 255 混为一谈。**分割 spec 额外强制 `classes[0] == "__background__"`**（`SEGMENTATION_BACKGROUND_CLASS`）；`parse.labelme.void_labels` 命中的多边形必须以 `spec.ignore_index` 栅格化（void 覆盖类别、后写优先），并在损失/指标里被过滤。**背景类是否计入 mIoU 是报告口径**：默认计入（历史行为不变），`exclude_classes=(0,)` 或 `exclude_background=True` 时从指标聚合中剔除（与 Cityscapes 口径对齐，`BUG-014` fixed@971fa13）。 |
+| 规则 | 分割 mask 在整条链路上必须是 `int64 (H,W)`；分类任务用 PyTorch 语义 `ignore_index=-100`（`CrossEntropyLoss` 默认），分割任务用像素语义 `ignore_index=255`（`MeanIoU` 等指标默认），两套值不得互相复用；背景像素值由数据集定义（DVX=0），不得与 255 混为一谈。**分割 spec 额外强制 `classes[0] == "__background__"`**（`SEGMENTATION_BACKGROUND_CLASS`）；`parse.labelme.void_labels` 命中的多边形必须以 `spec.ignore_index` 栅格化（void 覆盖类别、后写优先），并在损失/指标里被**同一** `ignore_index` 过滤。**背景类是否计入 mIoU 是报告口径**：默认计入（历史行为不变），`exclude_classes=(0,)` 或 `exclude_background=True` 时从指标聚合中剔除（与 Cityscapes 口径对齐，`BUG-014` fixed@971fa13）。 |
 | 原因 | -100 是「不参与分类损失的样本标签」，255 是「不参与分割指标/损失的像素值」。混用会让背景被当成类别参与 mIoU，或让 ignore 永远不命中（`BUG-014`）；0 号非背景会让背景语义整体错位（`BUG-009`）；background 计入与否决定与 Cityscapes 是否可比，必须显式可配而不是隐式。 |
 | 代码位置 | 实现：`dvisionix/data/sample.py:15`（mask dtype）、`data/base.py:119-133`（`load_mask`）、`models/losses/classification.py:19-33`（`-100`）、`models/losses/segmentation.py:21-30`（排除 255/越界）、`metrics/segmentation.py:60-275`（`ignore_index` 过滤 + `exclude_classes`/`exclude_background`）、`data/spec/schema.py:59,191-205,411-418`（分割 0 号背景强制 / void 配置）、`data/dvx_dataset.py:185-192,267-300`（`ignore_index` 属性 + void 栅格化）。消费：`metrics/presets.py:61-95`（分割预设默认含背景、`get_preset_metrics` 透传排除参数）、`training/tasks/segmentation.py:48,78`（有效像素掩码）。 |
 | 检查方式 | `tests/test_data/test_mask_dtype.py`、`tests/test_data/test_mask_loading.py`、`tests/test_data/test_seg_background.py`、`tests/test_data/test_seg_ignore_index.py`、`tests/test_metrics/test_seg_ignore_background.py`（排除背景/多类/per-class NaN 口径）。 |
-| 违反后果 | 背景类被计入 mIoU（指标偏乐观）或 ignore 空转；分割 loss 把 255 当类别报错/错算；0 号非背景导致背景像素被当 0 号前景类。修复后默认口径不变，显式开启排除会改变 mIoU（历史含背景 mIoU 偏乐观）。 |
-| 关联 | `DR-BOX-07`、`DR-DATA-01`；`BUG-014`（fixed）、`BUG-009`（fixed）、`ADR-0012`、`ADR-0013`。 |
+| 违反后果 | 背景类被计入 mIoU（指标偏乐观）或 ignore 空转；分割 loss 把 255 当类别报错/错算；0 号非背景导致背景像素被当 0 号前景类。修复后默认口径不变，显式开启排除会改变 mIoU（历史含背景 mIoU 偏乐观）。**P2 后未决**：默认 255 链路已生效；若 spec 把 `ignore_index` 改为非 255（如 `-1`），数据侧 void 值未被 loss/指标过滤（`-1` 还会在 `MaskToTensor` 首个样本 `ValueError`），训练入口无构建期一致性校验 → **`BUG-059` open（P1）**；修复前自定义非 255 `ignore_index` 不可用。 |
+| 关联 | `DR-BOX-07`、`DR-DATA-01`；`BUG-014`（fixed@971fa13）、`BUG-009`（fixed@751da65）、`BUG-059`（open）、`ADR-0012`、`ADR-0013`。 |
 
 ### DR-BOX-07 DVX 栅格化背景=0、int64、按需生成、void 覆盖
 
@@ -124,19 +125,19 @@
 | 原因 | 真实分割数据单张 1K 掩码约 8 MiB，常驻会让 split 级内存爆炸；背景=0 是 `ADR-0004` 的 DVX 数据标准，训练侧指标/损失必须按该语义配置；0 号非背景则「背景=0」与类别表冲突（`BUG-009`）；void 不落地则 Cityscapes 边界/忽略区域被当背景参与训练和 mIoU（`BUG-014`）。 |
 | 代码位置 | 实现：`dvisionix/data/parsers/rasterize.py:43-94`（背景默认 0、int32 画布转 int64、越界裁剪）、`data/dvx_dataset.py:267-300`（`_rasterize`：类别多边形 → void 覆盖 `spec.ignore_index`）、`:185-192`（`ignore_index` 属性）、`data/spec/schema.py:191-205`（`void_labels` 默认/校验）、`:411-418`（0 号背景强制）。消费：`metrics/segmentation.py:60-275`、`training/tasks/segmentation.py:78`。 |
 | 检查方式 | `tests/test_data/test_dvx_dataset.py`（按需栅格化）、`tests/test_data/test_seg_ignore_index.py`（`void_labels` 默认/覆盖、scan `ignore_segments`、无 void 时与旧行为一致）、`tests/test_data/test_seg_background.py`。 |
-| 违反后果 | 内存爆炸；或 `spec.ignore_index` 以为生效实则空转，mIoU 口径错误；背景被当 0 号前景类；边界/忽略区域被当有效像素参与训练。 |
-| 关联 | `DR-BOX-06`、`DR-DATA-01`、`DR-DATA-07`；`BUG-014`（fixed）、`BUG-009`（fixed）、`ADR-0012`、`ADR-0013`。 |
+| 违反后果 | 内存爆炸；或 `spec.ignore_index` 以为生效实则空转，mIoU 口径错误；背景被当 0 号前景类；边界/忽略区域被当有效像素参与训练。**下游缺口**：本规则只保证数据侧按 `spec.ignore_index` 栅格化；loss/指标默认仍 255，自定义值未贯通（`BUG-059` open）。 |
+| 关联 | `DR-BOX-06`、`DR-DATA-01`、`DR-DATA-07`；`BUG-014`（fixed）、`BUG-009`（fixed）、`BUG-059`（open）、`ADR-0012`、`ADR-0013`。 |
 
 ### DR-BOX-08 内存图像 RGB、单管线单归一化
 
 | 字段 | 内容 |
 |---|---|
-| 规则 | 进入 transforms 的 `image` 必须是 numpy `uint8 (H,W,C)` **RGB**（`BaseDataset.load_image` 负责把 cv2 的 BGR 转 RGB）；每条 pipeline 只允许出现一个 `ImageNormalize`（`provides_normalization=True`），归一化均值/标准差为 RGB 顺序的 ImageNet 默认值。 |
-| 原因 | 预训练权重按 RGB 训练；BGR 输入静默降低精度且无报错。重复归一化（例如预处理后又归一化一次）会破坏数值，且无法从日志发现。 |
-| 代码位置 | 实现：`dvisionix/data/base.py:98-117`（cv2 BGR→RGB）、`data/transforms/image.py:195-210`（`ImageNormalize`，默认 RGB 均值/标准差）。消费/守护：`data/transforms/__init__.py:129-133`（检测管线恰好一次归一化）、`:71-85`（分类管线）、`inference/preprocess.py:41-43,189-251`（推理侧 RGB 约定与 BGR→RGB）。 |
-| 检查方式 | `tests/test_data/test_transforms.py` 的 `test_normalize_provides_flag`/`test_pipeline_propagates_normalization_flag`；`tests/test_inference` 的预处理一致性用例。 |
-| 违反后果 | 指标下降但无报错；导出 sidecar 与训练实际归一化不一致时部署结果不可复现（`BUG-045`）。 |
-| 关联 | `DR-ART-07`；`BUG-045`（sidecar 的 mean/std 取自未被消费的 `data.mean/std`）。 |
+| 规则 | 进入 transforms 的 `image` 必须是 numpy `uint8 (H,W,C)` **RGB**（`BaseDataset.load_image` 负责把 cv2 的 BGR 转 RGB）；每条 pipeline 只允许出现一个 `ImageNormalize`（`provides_normalization=True`）；默认均值为 RGB 顺序 ImageNet；**显式 `data.mean/std` 必须经 `resolve_normalization`（长度 3、有限数值、`std>0`，否则 `ConfigError`）解析后由内置 Task `build_transforms(mean=, std=)` 透传到预设 pipeline**，并沿 `PreprocessSpec.from_pipeline` → 导出 sidecar/metadata → 推理 `PreprocessPipeline(spec)` 同源；训练、sidecar 与推理不得各自读配置/硬编码。 |
+| 原因 | 预训练权重按 RGB 训练；BGR 输入静默降低精度且无报错。重复归一化（例如预处理后又归一化一次）会破坏数值，且无法从日志发现；sidecar/推理与训练归一化不一致会让部署结果不可复现或掉点（`BUG-045`）。 |
+| 代码位置 | 实现：`dvisionix/data/base.py:98-117`（cv2 BGR→RGB）、`data/sample.py`（`IMAGENET_MEAN`/`IMAGENET_STD` 唯一定义）、`data/transforms/image.py:196-223`（`ImageNormalize`）、`data/transforms/normalization.py:63-89`（`resolve_normalization` 唯一入口）；消费/守护：`data/transforms/__init__.py:94-178`（预设管线 `mean/std` 透传与恰好一次归一化）、`training/tasks/*.py`（`build_transforms(mean=, std=)`）、`inference/preprocess.py:125-173,576-620`（`resolve_preprocess_spec_from_config` / `PreprocessPipeline(spec)`）、`tools/export.py:143-190`（`resolve_export_spec`）。 |
+| 检查方式 | `tests/test_data/test_transforms.py` 的 `test_normalize_provides_flag`/`test_pipeline_propagates_normalization_flag`；`tests/test_export/test_sidecar_preprocess_consistency.py`（自定义 `data.mean/std` 下训练 transforms/sidecar/推理 pipeline 一致）；`tests/test_inference` 的预处理一致性用例。 |
+| 违反后果 | 指标下降但无报错；导出 sidecar 与训练实际归一化不一致时部署结果不可复现（`BUG-045` fixed@61fc886 前：sidecar 读 `data.mean/std` 而训练实际用 ImageNet 默认值）。旧 checkpoint/配置未记录归一化时回退 ImageNet（`TD-046`）。 |
+| 关联 | `DR-ART-07`、`C-INF-01/03`、`C-DATA-05`；`BUG-045`（fixed@61fc886）、`TD-046`。 |
 
 ### DR-BOX-09 collate 约定（检测 boxes/labels 变长 list、分割 mask stack）。
 
@@ -156,3 +157,4 @@
 - **产物/推理**：`DR-ART-07`（导出 sidecar 的预处理元数据必须与训练一致）、`DR-BOX-08`；推理反变换的 padding 语义见 `07-inference.md` 的 `C-INF-02`/`C-INF-10`。
 - **冲突处理**：若代码与上述规则冲突，以本页 + `tests/` 为准开 `BUG-xxx`，修代码或经 ADR 改规则；不得让旧文档（如 `docs/data.md`、`docs/detection.md`）与本页并存两种口径。
 - **历史说明**：v1.1 的坐标类缺陷（裁剪增强失效、展平索引互换、归一化缺失）已修复，见 `ADR-0009`；v2.0.2 正确性批次修复了 DINO 去噪目标（`BUG-005` fixed@52a621b）、分割背景类（`BUG-009` fixed@751da65）与预设 collate 遮蔽（`BUG-008` fixed@b0dd1ee），见 `ADR-0012`；v2.1 P1 批次修复了 collate 之外的本页相关部分——`DR-BOX-06/07` 的 void `ignore_index` 空转与背景类报告口径（`BUG-014` fixed@971fa13）、padding/letterbox 反变换元信息（`BUG-043` fixed@b73e63f），见 `ADR-0013`。修复后**默认口径不变**（分割指标默认含背景、无 void 标注时行为不变），显式开启排除/void 会改变指标口径。
+- **P2 批次（`ADR-0015`，未发版）**：`DR-BOX-08` 升级为「归一化单一来源」——`data.mean/std` 经 `resolve_normalization` 真正进入训练/导出/推理（`BUG-045` fixed@61fc886；旧 checkpoint/配置未记录回退 ImageNet，历史自定义 mean/std 训练/部署结论不可比）；geometry/padding/letterbox 语义未变（`BUG-043` 仍生效）；`DR-BOX-06` 因自定义 `spec.ignore_index` 未贯通 loss/指标而标**待修**（`BUG-059` open，P1 暂缓；默认 255 链路有效）。

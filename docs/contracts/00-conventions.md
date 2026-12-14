@@ -3,7 +3,7 @@
 > 状态: 生效
 > 受众: agent / 维护者
 > 更新触发: 全局约定（命名/类型/异常/副作用/设备/可选依赖/稳定性标签）变化时**必须**同步；新增公开 API 时核对是否需在此补规则
-> 相关: [README.md](README.md)、[domain/README.md](../domain/README.md)、`DR-BOX-*`、`DR-DATA-*`、`DR-MODEL-12`、`BUG-053`、[status.md](../todo/status.md)
+> 相关: [README.md](README.md)、[domain/README.md](../domain/README.md)、`DR-BOX-*`、`DR-DATA-*`、`DR-MODEL-12`、`BUG-053`（fixed）、[status.md](../todo/status.md)
 
 本文件规定**所有模块、所有公开 API 都必须遵守**的通用规则。模块专属契约见同目录 `01-config.md` ~ `09-tools-cli.md`；`_inventory.md`（P6 自动生成）是 API 全集，用于检查「是否漏写契约」。条目编号 `C-CONV-xx` 在本文件内自增。
 
@@ -14,7 +14,7 @@
 | C-CONV-01 | 适用范围与稳定性等级 | stable |
 | C-CONV-02 | 命名（含注册键规则） | stable |
 | C-CONV-03 | 类型、形状与坐标 | stable |
-| C-CONV-04 | 异常族 | stable |
+| C-CONV-04 | 异常族（含领域异常使用现状） | stable |
 | C-CONV-05 | 返回与副作用 | stable |
 | C-CONV-06 | 设备与 dtype | stable |
 | C-CONV-07 | 可选依赖、惰性导入与降级 | stable |
@@ -51,18 +51,18 @@
 ## 4. 异常族（`C-CONV-04`）
 
 - 领域错误必须继承 `dvisionix.errors.DVisionixError`（`errors.py`）；消息格式「发生了什么 + 提示：应该怎么办」（`hint`），`__str__` 输出 `message` 换行后接 `提示：<hint>`。
-- 异常族清单（`errors.__all__`，层级即继承关系）：`DVisionixError` → `ConfigError` / `RegistryError` / `DatasetError`（→ `DatasetSpecError` / `AnnotationError` / `SplitError`）/ `TaskModelMismatchError` / `TaskDataMismatchError` / `ModelOutputMismatchError` / `CheckpointError` / `InferenceError` / `ExportError`。
-- 实际使用：data/spec 与 parsers 主要抛 `DatasetSpecError` / `AnnotationError` / `SplitError`；inference 抛 `InferenceError`；入口与配置错误抛 `ConfigError`（含 schema 的 `model`/`data`/`loss`/`metrics` 子键校验，`BUG-049` fixed@34dd785）；训练契约抛 `TaskModelMismatchError` / `TaskDataMismatchError`；checkpoint 抛 `CheckpointError`。
-- **零使用**：`RegistryError`、`ModelOutputMismatchError`、`ExportError` 定义后从未 raise；`DVisionixError` 只作基类、未被直接 raise——登记 `BUG-053`（[bugs.md](../todo/bugs.md)）。
+- 异常族清单（`errors.__all__`，层级即继承关系）：`DVisionixError` → `ConfigError` / `RegistryError` / `DatasetError`（→ `DatasetSpecError` / `AnnotationError` / `SplitError`）/ `TaskModelMismatchError` / `TaskDataMismatchError` / `ModelOutputMismatchError` / `CheckpointError` / `InferenceError` / `ExportError`。**`ExportError` 同时继承 `RuntimeError`**（`BUG-053` fixed@b3264c2）：`except RuntimeError` 的旧调用方仍兼容，也可用 `except ExportError` / `except DVisionixError` 精确/统一捕获。
+- 实际使用（P2 后）：registry 的未命中/重名/非法 `cfg`/缺选择器/`type` 非法 → `RegistryError`（构造参数错误不包装；`BUG-053` fixed@b3264c2，收口 `8c2bad9`）；导出执行失败、verify 加载/推理/输出数量不一致、sidecar 读写/结构非法 → `ExportError`（`BUG-053` fixed@b3264c2）；推理 `from_checkpoint` 与 `tools/export.py` 的 checkpoint 加载失败 → `CheckpointError`；data/spec 与 parsers → `DatasetSpecError` / `AnnotationError` / `SplitError`；inference 输入/结构/schema 错误 → `InferenceError`；入口与配置错误 → `ConfigError`（含 schema 的 `model`/`data`/`loss`/`metrics` 子键校验，`BUG-049` fixed@34dd785；`data.return_meta` 与 scheduler plateau 缺 monitor 等构建期错误，`BUG-050`/`BUG-035`）；训练契约 → `TaskModelMismatchError` / `TaskDataMismatchError`。
+- **零使用**：`ModelOutputMismatchError` 定义后仍从未 raise；`DVisionixError` 只作基类、未被直接 raise。`RegistryError` / `ExportError` 已在 P2 接入（`BUG-053` fixed@b3264c2）。
 - 允许 `ValueError` / `TypeError` 的场景：纯参数类型/取值错误、内部断言；**对外契约错误（配置/数据/契约/检查点/导出）必须用领域异常**。
-- 已知裸异常热点（`BUG-053`）：`registry.py`（未注册/重名/缺选择器抛裸 `KeyError`）、`config/schema.py`（类型/取值仍抛 `ValueError`；`model`/`data`/`loss`/`metrics` 子键校验已用 `ConfigError`）、`training/trainer.py`、`export/onnx_exporter.py`、`data/transforms/geometric.py`、`models/layers/builder.py`；`tools/check_layering.py` 的 `ManifestError` 继承 `ValueError` 而非 `DVisionixError`。
+- 仍为裸异常的已知热点：`config/config.py`（加载/哈希 `FileNotFoundError`/`ValueError`/`KeyError`）、`config/schema.py` 的白名单内类型/取值错误（契约明确为 `ValueError`）、`training/trainer.py`（checkpoint 结构/一致性 `ValueError`）、`data/transforms/geometric.py`、`models/layers/builder.py`、`inference/predictors.py` 的 `topk`/任务参数（`ConfigError` 与 `ValueError` 并存）、`export/onnx_exporter.py` 的纯参数校验（`ValueError`/`ImportError`）；`tools/check_layering.py` 的 `ManifestError` 继承 `ValueError` 而非 `DVisionixError`（`BUG-053` 的**部分收敛**：registry/导出已接入，其余热点沿用现状）。
 
 ## 5. 返回与副作用（`C-CONV-05`）
 
 - 纯函数/指标/损失：不得修改入参，不得有隐藏全局状态；指标 `update` 只累积内部状态。
 - 构建器（`build_*`）：不得在构造期做 IO/网络；可选依赖缺失时必须给出明确错误或按契约降级（`C-CONV-07`）。**已知例外**：公开数据集预设构造期会下载/写盘——`cifar10` / `cifar100` 默认 `download=True` 并在 `<root>/cifar*_cache/{train,val}/` 写 PNG；`voc_*` 支持 `download` 参数；`imagefolder` 缺 root 时抛裸 `FileNotFoundError`（见 `03-data.md`）。
 - 文件写入：只允许写入显式传入的路径（`--output` / `work_dir` / `dump(path)`），不得写代码库；写入需创建父目录、失败给领域异常或明确告警。
-- 随机性：公开 API 不得隐式 `set_seed`；随机行为必须由调用方 seed 控制（`DR-TEST-*`）。**已知例外**：`Trainer.fit` 在 `seed` 非 None 时执行 `set_seed(seed + rank)`（`training/trainer.py:563`）；入口 `tools/train.py:360-361` 无条件按 `training.seed` 设种子（CLI 层行为，不属于库隐式副作用）。
+- 随机性：公开 API 不得隐式 `set_seed`；随机行为必须由调用方 seed 控制（`DR-TEST-*`）。**已知例外**：`Trainer.fit` 在 `seed` 非 None 时执行 `set_seed(seed + rank)`（`training/trainer.py:863-864`）；入口 `tools/train.py` 无条件按 `training.seed` 设种子（CLI 层行为，不属于库隐式副作用）。`seed` 非空时每个 epoch 的 loader/RandomSampler generator 由 `(seed, 绝对 epoch, rank)` 派生（`DR-TRAIN-08`）。
 - 全局副作用：import 子模块会向注册表注册组件（`DR-MODEL-12`）；顶层 `import dvisionix` 不导入重依赖，此时所有注册表为空。
 
 ## 6. 设备与 dtype（`C-CONV-06`）
@@ -74,7 +74,7 @@
 
 ## 7. 可选依赖、惰性导入与降级（`C-CONV-07`）
 
-- 可选依赖（timm / albumentations / pycocotools / onnx / onnxruntime / tensorboard / torchmetrics）必须在**使用点**惰性导入；缺失时抛 `ImportError` 并给出安装提示，或降级为契约声明的行为（如 TensorBoard 缺失 → `TensorBoardWriter.enabled=False` no-op；`torch.compile` 失败 → 告警后使用普通模型）。
+- 可选依赖（timm / albumentations / pycocotools / onnx / onnxruntime / tensorboard / torchmetrics）必须在**使用点**惰性导入；缺失时抛 `ImportError` 并给出安装提示，或降级为契约声明的行为（如 TensorBoard 缺失 → `TensorBoardWriter.enabled=False` no-op；`torch.compile` 构造期或运行期前向/首步失败 → 告警后回退 eager，DDP/累积窗口中途失败则切 eager 并中止本次训练，见 `05-training.md`）。
 - 顶层导入必须轻量：`import dvisionix` 不加载 torch/cv2；子模块在首次访问时导入（`dvisionix/__init__.py` 的 PEP 562 `__getattr__`）。使用注册表前必须显式导入对应子模块（`DR-MODEL-12`）。
 - 允许降级的场景必须在模块契约中列明（例：`export_best_onnx` 失败只告警、`torch.compile` 降级）并登记已知偏差。
 
@@ -93,12 +93,12 @@
 ## 10. 已知缺口（滚动）
 
 - [ ] 逐模块核对 `__all__` 与真实导出，登记「声明不存在/实现未导出」——P6 随 `_inventory.md` 收敛。
-- [ ] 裸异常按模块逐步收敛到领域异常（`BUG-053`）。
+- [x] `RegistryError` / `ExportError` 已接入（`BUG-053` fixed@b3264c2）；剩余裸异常热点与 `ModelOutputMismatchError` 零使用仍见 `C-CONV-04` 与 `[bugs.md](../todo/bugs.md)`。
 - [ ] 稳定性标签逐项落到模块契约；目前只在 [README.md](README.md) 的稳定性等级说明中登记已知 `experimental` / `deprecated` 项。
 - [ ] 参数默认值/单位/取值范围补全：config/registry/data 已在本批契约覆盖，`04`–`09` 由对应模块补齐。
 
 ## 11. 与 inventory 的一致性（`C-CONV-10`）
 
-- `_inventory.md` 的异常清单取 `errors.__all__`；本文件 `C-CONV-04` 覆盖其语义、使用现状与「零使用」偏差。
+- `_inventory.md` 的异常清单取 `errors.__all__`；本文件 `C-CONV-04` 覆盖其语义、使用现状与「零使用」偏差（现仅 `ModelOutputMismatchError`）。
 - 全局约定本身不新增 API 条目：inventory 列出的注册键/导出/CLI/配置键分别由 `02-registry.md` / `04`–`08` / `09-tools-cli.md` / `01-config.md` 覆盖，本文件只约束它们共同遵守的规则。
 - 若新增能力跨出单个模块（如新稳定性等级、新异常基类、新的全局命名/形状约定），先改本文件并登记 `C-CONV-xx`，再由 inventory 重生成校验覆盖。

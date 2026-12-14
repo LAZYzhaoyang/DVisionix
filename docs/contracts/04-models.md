@@ -3,7 +3,7 @@
 > 状态: 草稿
 > 受众: agent / 维护者
 > 更新触发: 修改 `dvisionix/models/` 的公开类 / 注册名 / 组件装配规则 / decode 契约 / `__all__` 导出时**必须**同步
-> 相关: `docs/contracts/00-conventions.md`、`05-training.md`、`docs/domain/model-dev-rules.md`、`docs/domain/coordinates-and-masks.md`、`BUG-011`/`015`/`016`/`017`/`018`/`019`/`020`/`021`/`022`/`023`/`024`/`025`/`026`/`027`、`docs/todo/status.md`
+> 相关: `docs/contracts/00-conventions.md`、`05-training.md`、`docs/domain/model-dev-rules.md`、`docs/domain/coordinates-and-masks.md`、`BUG-011`/`015`/`016`/`017`/`018`/`019`/`020`/`021`/`022`/`023`/`024`/`025`/`026`/`027`/`044`（fixed）、`BUG-058`/`060`/`066`/`067`/`068`（open）、`docs/todo/status.md`
 
 本文件是 `dvisionix/models/` 的公开 API 与模块级规则。组件注册键的**全集**由
 `contracts/_inventory.md`（P6 自动生成）给出，本文件覆盖契约语义；注册/构建机制本身见
@@ -104,7 +104,9 @@
 
 | 对象 | 位置 | 说明 |
 |---|---|---|
-| `maskformer_decode(preds, image_hw, score_threshold=0.3, mask_threshold=0.5, max_detections=100)` | `models/postprocess.py` | 共享契约解码器（MaskFormer / Mask2Former full 模式） |
+| `maskformer_decode(preds, image_hw, score_threshold=0.3, mask_threshold=0.5, max_detections=100)` | `models/postprocess.py` | 共享契约解码器（MaskFormer / Mask2Former full 模式）；`BUG-027` 起缺少 `semantic_logits` 时用 `maskformer_semantic_probs` 重建；实现 `:119-148` |
+| `normalize_semantic_probs(semantic_map)` | `models/postprocess.py:68-86` | 语义分数图 → 逐像素类别概率分布（值域 `[0,1]`、类和 1；全零像素回退均匀分布）；`BUG-027` |
+| `maskformer_semantic_probs(pred_logits, pred_masks, num_classes=None)` | `models/postprocess.py:89-116` | 官方语义分数 `sum_q softmax(P)[:C] * sigmoid(mask)` 再逐像素类别归一化；MaskFormer/Mask2Former/推理/`panoptic_decode` 共用（`BUG-027`）；**不在 `dvisionix.models` 顶层 `__all__`**（从 `dvisionix.models.postprocess` 导入） |
 | `nms(boxes, scores, iou_threshold=0.5)` / `batched_nms(...)` / `box_iou` | `models/postprocess.py` | 纯 PyTorch 实现，避免依赖 `torchvision.ops`；`batched_nms` 用坐标偏移实现类间不抑制 |
 | `detr_decode(preds, image_hw, score_threshold=0.05, iou_threshold=0.5, max_detections=100, topk=300)` | `models/detectors/base.py` | DETR / DINO / RT-DETR / Deformable-DETR 共用 |
 | `fcos_decode` / `retinanet_decode` / `yolo_decode` | 各自 `models/detectors/<name>.py` | 位置参数第 3 个为 `strides` / `anchor_gen` / `strides`（非公开统一契约） |
@@ -153,7 +155,7 @@ DINO 训练态去噪契约（`BUG-005` fixed@52a621b，`DR-MODEL-05`）：
 | timm 封装 | `TimmBackbone(name="resnet50", pretrained=False, in_channels=3, features_only=False, out_indices=None, global_pool="avg", drop_rate=0.0)`；`pretrained=True` 在构造期加载 timm 权重；`freeze_backbone()/unfreeze_backbone()` 只切 `requires_grad` |
 | 顺序骨干 | `SequentialBackbone(stages, in_channels=3, input_size=32, features_only=False, out_indices=None)`，stage 可为 layer 配置 dict 或 dict 列表；`out_strides` 由各 stage 下采样比例累乘 |
 | `out_strides` 消费 | `BUG-011` fixed@f1b3675：YOLOv9 PGI 辅助头从骨干 `out_strides` 读取 `aux_stage_index` 对应层的**真实 stride**（不再按配置 `aux_strides` 猜测），训练入口 `validate_aux_strides` 再校验模型 `aux_strides` 与损失端 `aux_strides` 一致；骨干无可信 stride 元数据时 `aux_strides=None`，两侧都跳过校验（不猜测） |
-| 预训练加载 | 组件化训练经 `training.checkpoint.load_backbone(model, path, prefix="backbone.", trusted=False)` 注入；`tools/train.py` 读取 `model.pretrained_backbone` 或 `training.pretrained_backbone`（后者未进 `TRAINING_KEYS` 白名单 → `BUG-050`） |
+| 预训练加载 | 组件化训练经 `training.checkpoint.load_backbone(model, path, prefix="backbone.", trusted=False)` 注入；`tools/train.py` 读取 `model.pretrained_backbone` 优先，兼容旧位置 `training.pretrained_backbone`（已进 `TRAINING_KEYS`，schema 给迁移提示，不再误报未知键；`BUG-050` fixed@880426a） |
 | 约束 | 组合器自动给非分类模型设 `features_only=True`（配置可显式覆盖）；`out_channels` 顺序必须与 `out_indices`/neck 输入顺序一致（`DR-MODEL-06`）；`out_strides` 与 `out_channels` 同序、长度一致 |
 
 #### C-MOD-11 neck 契约
@@ -262,7 +264,7 @@ DINO 训练态去噪契约（`BUG-005` fixed@52a621b，`DR-MODEL-05`）：
 | 构造 | `(backbone: dict, head: dict, neck: dict \| None = None, out_indices=None, num_classes=None, upsample=True)` |
 | 前向 | 多尺度头吃特征列表；单尺度头吃最后一层；输出 logits `(B,C,H,W)`（`upsample=True` 时双线性插值回输入尺寸）；head 返回 dict 时**原样透传**（MaskFormer/Mask2Former full 模式） |
 | 解码 | `decode(preds, image_hw, **kwargs)` 委托给 head；head 无 `decode` → `NotImplementedError` |
-| 已知偏差 | `semantic_logits` 语义不一致：MaskFormer 返回概率、Mask2Former 返回未 sigmoid 值（`BUG-027` open）；`full` 模式输出经推理链路由 `SegmentationPredictor` 按 dict 分派解码（`BUG-044` fixed@b5427bf，见 `07-inference.md`）；Mask2Former 多尺度融合与全背景 NaN 回退见 `C-MOD-21` |
+| 已知偏差 | 无（`BUG-027` fixed@4b9822a：`semantic_logits` 统一为概率图，见 `C-MOD-22`；`BUG-044` fixed@b5427bf：`full` 模式输出经推理链路由 `SegmentationPredictor` 按 dict 分派解码，见 `07-inference.md`）；Mask2Former 多尺度融合与全背景 NaN 回退见 `C-MOD-21` |
 
 #### C-MOD-19 教学模型 toy 隔离
 
@@ -282,7 +284,7 @@ DINO 训练态去噪契约（`BUG-005` fixed@52a621b，`DR-MODEL-05`）：
 | 签名 | `build_model(cfg: dict)` / `build_neck(cfg)` / `build_head(cfg)`，分别委托 `MODELS` / `NECKS` / `HEADS` 注册表 |
 | 返回 | 组件实例；配置非法由注册表/构造器抛 `KeyError`/`ValueError`（领域异常化见 `BUG-053`） |
 | 顶层导出 | `dvisionix.models` 顶层导出公共模型 / backbone / head 类，并导出 `MODELS`/`NECKS`/`HEADS`/`LAYERS` 注册表（完整清单以 inventory 为准） |
-| 已知缺口 | ① `__all__` 中 `RTDETRHead` **重复出现两次**；② `detectors.__all__` 的 `bbox2delta` / `delta2bbox` 未在 `dvisionix.models` 顶层导出，只能从 `dvisionix.models.detectors` 取；③ 其余 `__all__` 与子包导出核对一致 |
+| 已知缺口 | ① `__all__` 中 `RTDETRHead` **重复出现两次**；② `detectors.__all__` 的 `bbox2delta` / `delta2bbox` 未在 `dvisionix.models` 顶层导出，只能从 `dvisionix.models.detectors` 取；③ 其余 `__all__` 与子包导出核对一致；④ P2 新增的 `normalize_semantic_probs` / `maskformer_semantic_probs` 仅在 `models/postprocess.py` 公开（未进 `models` 顶层 `__all__`） |
 
 ### 2.8 组件数值语义契约（v2.1 修复批次）
 
@@ -296,11 +298,22 @@ DINO 训练态去噪契约（`BUG-005` fixed@52a621b，`DR-MODEL-05`）：
 | `MultiScaleDeformableAttention(V2)` | 注意力权重在 `(level, point)` **联合维 `L*P` 上做一次 softmax**，每个 query/head 权重总和为 1；V1/V2 共用同一归一化 | 旧实现 `softmax(dim=level).softmax(dim=point)` 使权重总和不为 1，注意力输出数值改变；参数形状不变（`BUG-016` fixed@3ce07ad） | `dvisionix/models/layers/deformable_attention.py:53-64,79,141` |
 | `GRN` | 官方公式 `out = x + gamma * (x * Nx) + beta`（`gamma`/`beta` per-channel 零初始化 ⇒ 初始恒等）；支持 `(B,...,C)` token/channels_last 与 `channels_first` 布局 | 旧实现缺 identity 项、`beta` 乘性、零初始化时支路恒 0；ConvNeXtV2 训练轨迹改变（`BUG-017` fixed@6b8d8cf） | `dvisionix/models/layers/grn.py:14-54` |
 | `Swin` / `SwinV2` 窗口注意力 | `shift>0` 时使用官方 region attention mask（`bool` 掩码，True=禁止 attend，内部等价 `-inf`；每行至少一个可见位置）+ 相对位置偏置（RPB）；窗口边长自适应；shift 合法性/窗口整除校验抛 `ValueError` | 旧 lite 近似（无 mask、无 RPB）移除；新增 RPB 参数使旧 checkpoint 不兼容（需重训/迁移），与官方 Swin 语义对齐（`BUG-018` fixed@2c341f6） | `dvisionix/models/layers/window_attention.py:33-230`；`backbones/swin.py:92-116`；`backbones/swinv2.py` |
-| `CircleLoss` | 输入契约：`logits` 必须是**余弦相似度**（`|cos|<=1`）或显式 `scale=<head.s>`（把 `s*cos` 还原为 cos）；`alpha` 由 detach 后的 cos 计算（常数无梯度）；正类从负类 `logsumexp` 中移除；`scale` 必须正数、`num_classes>=2`，否则 `ValueError` | 旧 `max(|logits|)` 启发式缩放移除；非 cos 输入且无 scale 抛 `ValueError`；历史度量学习调用方式/结果不可比（`BUG-020` fixed@a49e84b） | `dvisionix/models/losses/classification.py:109-190` |
+| `CircleLoss` | 输入契约：`logits` 必须是**余弦相似度**（`\|cos\|<=1`）或显式 `scale=<head.s>`（把 `s*cos` 还原为 cos）；`alpha` 由 detach 后的 cos 计算（常数无梯度）；正类从负类 `logsumexp` 中移除；`scale` 必须正数、`num_classes>=2`，否则 `ValueError` | 旧 `max(\|logits\|)` 启发式缩放移除；非 cos 输入且无 scale 抛 `ValueError`；历史度量学习调用方式/结果不可比（`BUG-020` fixed@a49e84b） | `dvisionix/models/losses/classification.py:109-190` |
 | `ViTBackbone` | 支持任意非方形输入：patch 网格由实际 `(H//p, W//p)` 推导；H/W 不能被 `patch_size` 整除 → `ConfigError`（提示 pad 到整数倍）；方形输入行为不变 | 旧 `int(sqrt(N))` 推网格会 reshape 崩溃或静默按错误 h/w 重排 token（`BUG-021` fixed@5e58df5） | `dvisionix/models/backbones/vit.py:20-30,86-130` |
 | `PANet` | 自底向上按相邻特征**实际尺寸**融合：1:1 直接相加、2:1 用 stride-2 卷积、其它比例最近邻插值；同 stride 组合下对应 `downsample_convs` 不使用 | 旧实现无条件 stride-2 下采样，相邻同 stride 时崩溃；数值改变（`BUG-022` fixed@660de55） | `dvisionix/models/necks/panet.py:24-33,105-144` |
 | `Mask2FormerHead` | 使用**全部 PixelDecoder 层**：多尺度 memory 拼接进 mask 交叉注意力、逐层预测 mask 后上采样到最细层求均值；输出分辨率契约不变（最细层）；全背景 query 的 `attn_mask` 整行回退为全 0（该层退化为无 mask 注意力），不再产生 NaN；部分前景 query 行为不变 | 其余 fpn 层不再是死参数、DDP 可默认 `find_unused_parameters=false`；CPU forward+backward 有性能代价（`TD-037`）；历史精度/轨迹不可比（`BUG-024` fixed@fd73b81、`BUG-026` fixed@560a566） | `dvisionix/models/heads/segmentation/mask2former.py:77-230`；`necks/pixel_decoder.py:32-40` |
 | `AdaFaceHead` | batch `N>=2` 用官方无偏 std 计算自适应 margin；`N<2`（末尾 batch/小数据集）按 `std=0` 回退（margin 退化为常数 `0.5m`），不再 NaN，反向无 NaN | 旧实现在 `batch=1` 产生 NaN margin → 训练崩溃/权重污染（`BUG-025` fixed@117d535） | `dvisionix/models/heads/classification/adaface.py:20-56` |
+
+#### C-MOD-22 P2 语义与检测损失已知缺口（MaskFormer 概率图 / YOLOv10 空 GT / DINO topk / ATSS / FocalLoss / YOLOv9 aux）
+
+| 项 | 现行契约 / 已知缺口 | 关联 |
+|---|---|---|
+| `semantic_logits` 语义（`BUG-027` fixed@4b9822a） | MaskFormer / Mask2Former `semantic_logits`（full 模式 dict 键与语义直出张量）统一为**归一化概率图**：值域 `[0,1]`、每像素类别和为 1；公式 `sum_q softmax(pred_logits)[:C]_q * sigmoid(pred_masks[q])` 后按像素类别归一化（`normalize_semantic_probs`）。`pred_logits` / `pred_masks` 仍为 logits。`maskformer_decode` / `panoptic_decode` / 推理缺失回退共用 `maskformer_semantic_probs`。full 模式 `return_probs` 直接使用/归一化该概率图（不再对其做 softmax）。**行为变更**：MaskFormer 两种模式 semantic 输出改变、Mask2Former 由未归一化分数改为归一分（mask argmax 不变）、full 模式 `return_probs` 数值改变 → 历史 MaskFormer 语义训练/结果不可比；ARGMAX 类别图语义不变。证据：`models/postprocess.py:68-148`、`heads/segmentation/maskformer.py:81-95`、`mask2former.py:106-120`、`inference/predictors.py:733-748`、`training/tasks/maskformer.py:22-23` | `C-MOD-18`、`C-INF-08`、`DR-MODEL-05` |
+| YOLOv10 空 GT（`BUG-058` open） | `OneToOneYOLOLoss` 当前跳过空 GT 图像（负样本不参与损失/无梯度；整批空 GT 时 backward 会崩），与「空标注是合法负样本」冲突；待修（P1，暂缓） | `DR-DATA-09`、`C-MOD-15` |
+| YOLOv9 默认 `aux_strides`（`BUG-060` open） | `YOLOv9Loss` 默认 `aux_strides=(4, 8)`，单层 PGI 辅助头（真实 stride=8）装配时会因默认值不一致触发/混淆校验；待修（P1，暂缓） | `C-MOD-15`、`DR-MODEL-06` |
+| DINO `topk` 未限幅（`BUG-066` open） | `DINODetrHead` 未把 `topk` 限制到 `num_queries`；`num_queries < topk` 时 `QuerySelection` 前向维度崩；待修（P2） | `C-MOD-12`、`C-MOD-21` |
+| ATSS 单候选 `std()`（`BUG-067` open） | `ATSSAssigner` 对候选 IoU 用 `mean()+std()`，单候选时 `std()` 为 NaN（无偏方差）→ 阈值 NaN；待修（P2） | `C-MOD-13` |
+| FocalLoss `alpha`（`BUG-068` open） | `FocalLoss.alpha` 仅接受 `Tensor`（标量 float 会报错/不可用）；待修（P2） | `C-MOD-13` |
 
 ## 3. 模块级规则
 
@@ -312,7 +325,7 @@ DINO 训练态去噪契约（`BUG-005` fixed@52a621b，`DR-MODEL-05`）：
 | input_style | 多头按类属性自声明，装配器只认属性不认名单 | `DR-MODEL-04` |
 | needs_batch | 需要 batch 的模型自声明，训练/推理两侧统一 `batch=` 传参 | `DR-MODEL-05` |
 | backbone 通道 | `out_channels`/`out_strides` 顺序 = 输出顺序；`num_features` = 分类维度 | `DR-MODEL-06` |
-| 组件数值语义 | v2.1 批次对齐官方语义：可变形注意力联合 softmax、GRN identity、Swin mask/RPB、CircleLoss 余弦输入、ViT 非方形、PANet 同 stride、Mask2Former 全层/NaN 回退、AdaFace batch=1 → 见 `C-MOD-21` | `BUG-016`~`BUG-026` |
+| 组件数值语义 | v2.1 批次对齐官方语义：可变形注意力联合 softmax、GRN identity、Swin mask/RPB、CircleLoss 余弦输入、ViT 非方形、PANet 同 stride、Mask2Former 全层/NaN 回退、AdaFace batch=1 → 见 `C-MOD-21`；MaskFormer/Mask2Former 语义概率图与 P2 损失已知缺口 → 见 `C-MOD-22` | `BUG-016`~`BUG-027`、`BUG-058`/`060`/`066`/`067`/`068` |
 | forward 纯净 | 只返回原始预测，不做后处理 | `DR-MODEL-07` |
 | 组合器构建 | 一律经 Registry，组合器每类一文件 | `DR-MODEL-08` |
 | toy 隔离 | 教学模型不进组件化子包，也不作为生产默认 | `DR-MODEL-09` |
@@ -326,8 +339,7 @@ DINO 训练态去噪契约（`BUG-005` fixed@52a621b，`DR-MODEL-05`）：
 - 构造期参数/取值错误抛 `ValueError` / `TypeError`（如非法 `task_type`、`out_indices`
   越界、空 stages、FPN 非 list 输入）；组合器装配冲突（如 head 通道数不匹配）多数由
   下游 `nn.Module` 抛 `RuntimeError`，无统一领域异常。
-- 领域异常使用不足：模型层基本不抛 `dvisionix.errors.*`；`RegistryError` 定义后零使用 →
-  `BUG-053`（待统一）。
+- 领域异常使用不足：模型层基本不抛 `dvisionix.errors.*`（`ConfigError` 例外：ViT 不可整除网格、`input_style`/`strides` 校验、YOLOv9 aux stride 不一致等）；`registry`/导出已接入 `RegistryError`/`ExportError`（`BUG-053` fixed@b3264c2），模型层其余裸异常未迁移。
 - 可选依赖：`timm` 缺失时 `TimmBackbone`/`TimmClassifier`/`create_timm_layer` 惰性导入并
   抛带安装提示的错误；`torchvision` 非必需（`postprocess` 纯 PyTorch）；`onnx` 只在导出层
   （见 `08-export.md`）。
@@ -341,9 +353,8 @@ DINO 训练态去噪契约（`BUG-005` fixed@52a621b，`DR-MODEL-05`）：
   （可变形注意力 / GRN / Swin）、`BUG-020`~`BUG-026`（CircleLoss / ViT / PANet / 多尺度头 /
   Mask2Former / AdaFace）、`BUG-044`（full 模式推理经 predictor 解码）不再列为待修，
   现行数值语义见 `C-MOD-21`。
-- 已知偏差（本文件相关，仍 open）：`BUG-027`（MaskFormer/Mask2Former `semantic_logits`
-  语义不一致，P2）、`BUG-053`（异常族未接入）、`BUG-050`（`training.pretrained_backbone`
-  未进白名单/`checkpoint.filename` 未接线）。
+- 已修复（v2.1 P2 批次，未发版）：`BUG-027`（MaskFormer/Mask2Former `semantic_logits` 统一概率图；`C-MOD-22`）、`BUG-050`（`training.pretrained_backbone` 兼容迁移/`checkpoint.*` 接线，入口侧）、`BUG-053`（registry/导出异常族接入）不再列为待修。
+- 已知缺口（本文件相关，仍 open，P1/P2 暂缓）：`BUG-058`（YOLOv10 空 GT）、`BUG-060`（YOLOv9 默认 `aux_strides`）、`BUG-066`（DINO `topk` 未限幅）、`BUG-067`（ATSS 单候选 `std()` NaN）、`BUG-068`（FocalLoss `alpha` 仅 Tensor）——详见 `C-MOD-22` 与 `docs/todo/bugs.md` §5。
 
 ## 5. 兼容性
 
@@ -356,13 +367,14 @@ DINO 训练态去噪契约（`BUG-005` fixed@52a621b，`DR-MODEL-05`）：
 - v2.0.2 正确性批次（`ADR-0012`）：DINO 训练态去噪目标/mask 与新增内部输出 `dn_ref_boxes`
   会改变训练轨迹（推理不变）；FCOS `scales` 改为边长语义会改变层级分配与指标——历史
   DINO/FCOS 结果不可比。
+- v2.1 P2 批次（未发版）：MaskFormer/Mask2Former `semantic_logits` 统一为概率图（`BUG-027` fixed@4b9822a）——MaskFormer 两种模式语义输出改变、Mask2Former 由未归一化分数改为归一化概率（mask argmax 不变）、full 模式 `return_probs` 数值改变；历史 MaskFormer 语义训练/结果不可比，下游若把 `semantic_logits` 当 logits 做 `softmax`/sigmoid 需改为直接使用（或 `normalize_semantic_probs` 幂等处理）。`CHANGELOG`/ADR 由 P2 文档批次补写。
 - 模块重构须保持 `from dvisionix.models import <name>` 可用；顶层 `__all__` 新增名字不算
   破坏性变更，删除/改名必须走 ADR + CHANGELOG（同步规则见 `AGENTS.md` §4.3）。
 
 ## 6. 与 inventory 的一致性
 
 - 本契约覆盖的注册表：`MODELS` / `BACKBONES` / `NECKS` / `HEADS` / `LOSSES`（数量以运行时
-  `Registry.keys()` 为准，见 `docs/todo/status.md`；`contracts/_inventory.md`（自动生成）逐项核对）。
+  `Registry.keys()` 为准，见 `docs/todo/status.md`；`contracts/_inventory.md`（自动生成）逐项核对——**inventory→契约覆盖检查未机器实现**，见 `BUG-075` open）。
 - 公开导出：`dvisionix.models.__all__` 已知两处缺口（`RTDETRHead` 重复、
   `detectors.bbox2delta/delta2bbox` 未顶层导出），已登记待修（TD）。
 - 未覆盖条目：layers（`LAYERS` 注册表）由 inventory 列名，本文件只规定其装配与

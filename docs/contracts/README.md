@@ -3,7 +3,7 @@
 > 状态: 生效
 > 受众: agent / 维护者
 > 更新触发: 修改契约编号规则、稳定性等级、公开 API 覆盖范围、修改流程或与 `_inventory.md` 的关系时**必须**同步
-> 相关: [docs/README.md](../README.md)、[00-conventions.md](00-conventions.md)、[status.md](../todo/status.md)、`DR-DOC-01`、`DR-MODEL-02`、[_inventory.md](_inventory.md)（自动生成）
+> 相关: [docs/README.md](../README.md)、[00-conventions.md](00-conventions.md)、[status.md](../todo/status.md)、`DR-DOC-01`、`DR-MODEL-02`、`BUG-075`（open）、[_inventory.md](_inventory.md)（自动生成）
 
 本目录把「代码实际承诺了什么」写成可评审、可机器检查的条目。**违反契约 = bug**：修代码，或经 ADR 修契约；不得两边各说一套（真相优先级见 [docs/README.md](../README.md)）。
 
@@ -48,7 +48,33 @@
 | `experimental` | 可随时变更，不保证兼容 | 必须在模块契约显式标注；变更仍需 CHANGELOG |
 | `deprecated` | 保留但将在下个主版本移除 | 必须给出替代方案 + 运行期告警 |
 
-已知标记（v2.0.2 基线，P0/P1 修复批次未新增/删除标记）：`deprecated` = 注册表旧选择器 `name`（发出 `DeprecationWarning`）；`experimental` = `EXPORTERS` 的 `tensorrt`（注册但未实现）、DVX `seg_mode: query`（schema 接受、数据层未实现）、`MaskAveragePrecision`/`PanopticQuality` 的边界口径。预设 pipeline 类 `ClassificationTransforms` / `DetectionTransforms` / `SegmentationTransforms` 虽保留旧类名（docstring「兼容旧 API」），仍是内置任务的现用预设实现，属 `stable`。
+已知标记（P2 批次后）：`deprecated` = 注册表旧选择器 `name`（发出 `DeprecationWarning`）；`experimental` = `EXPORTERS` 的 `tensorrt`（注册但未实现）、DVX `seg_mode: query`（schema 接受、数据层未实现）、`torchmetrics` 后端（`use_torchmetrics`，依赖可选库版本；输出已按 `BUG-040` 清洗）。`MaskAveragePrecision`/`PanopticQuality` 的边界与聚合口径已由 P2 固定为现行契约（`BUG-038`/`BUG-039` fixed），不再列为 experimental 边界偏差。预设 pipeline 类 `ClassificationTransforms` / `DetectionTransforms` / `SegmentationTransforms` 虽保留旧类名（docstring「兼容旧 API」），仍是内置任务的现用预设实现，属 `stable`。
+
+### 2.1 示例：从配置/字段反查契约与规则
+
+```text
+例 1：配置里写 `data.max_boxes` / `checkpoint.filename`
+  01-config.md  C-CFG-06        键在不在白名单、类型/默认值/拒绝规则
+  → C-TRAIN-16                  哪个装配函数消费（build_callbacks / build_data）
+  → 09-tools-cli.md C-TOOL-02   入口行为与产物（合成检测 1..max_boxes 框、checkpoint 命名）
+  → domain/config-semantics.md  消费点表与「未校验键」缺口（BUG-062/069）
+
+例 2：改分割 ignore/void 语义
+  03-data.md C-DATA-06/10        spec 字段 `ignore_index` / `void_labels` / `image_size_check`
+  → domain/coordinates-and-masks.md DR-BOX-06（当前**待修**：自定义 ignore_index 未贯通 → BUG-059）
+  → domain/data-semantics.md DR-DATA-07（labelme void/伪标签）
+  → 06-metrics.md C-MET-07/08    指标侧过滤与报告口径（默认仍含背景）
+
+例 3：改推理输出/预处理
+  07-inference.md C-INF-04/11    Results JSON schema_version、输出目录、阈值优先级
+  → 08-export.md C-EXP-08/09     sidecar preprocess 同源与 verify 语义
+  → 09-tools-cli.md C-TOOL-03    CLI 参数/退出码/产物路径
+  → domain/artifact-contract.md §1.3  非训练产物契约
+```
+
+**查缺口**：若契约条目写「已知缺口（`BUG-xxx` open）」，对应实现待修、暂缓；不得把它写成现状。当前 open 清单按领域列在 §6，规则映射见 [domain/README.md](../domain/README.md) §7。
+
+**新指标速查（P2 `BUG-041`）**：`multi_label_accuracy` / `multi_label_precision` / `multi_label_recall` / `multi_label_f1` / `multi_label_map`（类名 `MultiLabel*`）+ 预设 `multi_label_metrics`；`MultiLabelTask` 默认使用该预设（`val_ml_*`）并在构建期拒绝内置单标签/分割/检测/全景指标（`ConfigError`）；`get_preset_metrics("multi_label", num_classes=...)` 等价。详见 `06-metrics.md` `C-MET-03/04/12`。
 
 ## 3. 公开 API 覆盖范围
 
@@ -60,6 +86,21 @@
 - **配置键**：schema 白名单 + 默认配置提供键 + 入口实际消费键（`01-config.md`）。
 - **异常**：`dvisionix.errors.__all__` 的异常类与 raise 语义（[00-conventions.md](00-conventions.md)）。
 - **数据规格**：`dvx_dataset.yaml` v1 字段与合法组合（[03-data.md](03-data.md)）。
+
+**P2 后新增/变更的公开对象（已立约）**：
+
+| 对象 | 位置 | 契约 |
+|---|---|---|
+| `resolve_normalization(mean=None, std=None)` | `dvisionix.data.transforms.normalization`（经 `data.transforms` 导出） | `03-data.md` `C-DATA-05`、`C-DATA-06` |
+| `SplitResult.fingerprint` / `sample_count`、检测 `stratify: class`、`parse.labelme.image_size_check` | `dvisionix.data.spec.split` / `schema` / `parsers.labelme` | `03-data.md` `C-DATA-06/09/10` |
+| `MultiLabelAccuracy` / `Precision` / `Recall` / `F1Score` / `AveragePrecision`、`MultiLabelMetrics`（`multi_label_accuracy`…`multi_label_map`、`multi_label_metrics`） | `dvisionix.metrics.multilabel` / `presets` | `06-metrics.md` `C-MET-03/04/12` |
+| `sanitize_torchmetrics_map`、`MaskAveragePrecision` 新内存口径、`PanopticQuality` 严格 `>0.5` + SQ 宏平均 | `dvisionix.metrics.{detection,segmentation,panoptic}` | `06-metrics.md` `C-MET-08/09/10` |
+| `RESULTS_SCHEMA_VERSION=1` / `validate_results_schema`、`resolve_preprocess_spec_from_config`、`PreprocessPipeline.from_task(..., mean=, std=)` | `dvisionix.inference.{results,preprocess}` | `07-inference.md` `C-INF-03/04` |
+| `normalize_semantic_probs` / `maskformer_semantic_probs`、`semantic_logits` 概率图、`maskformer_decode` 共用公式 | `dvisionix.models.postprocess` / heads | `04-models.md` `C-MOD-18/22` |
+| `build_scheduler(..., *, epochs, steps_per_epoch)` / `is_step_level_scheduler`、`task.scheduler_context`、`trainer.optimizer_stepped`、`rng_state.per_rank` | `dvisionix.training.{optim.schedulers,tasks.base,trainer}` | `05-training.md` `C-TRAIN-01/04/05/07/14` |
+| `ExportError`（兼 `RuntimeError`）、`RegistryError` 直接导入、`output_path_map` 键=最终输出名、`verify` 样本数校验 | `dvisionix.errors` / `registry` / `export` | `00-conventions.md` `C-CONV-04`、`02-registry.md`、`08-export.md` `C-EXP-07/09` |
+| infer 新参数 `--score-threshold`/`--iou-threshold`/`--mask-threshold`/`--max-detections`、镜像相对目录输出、`schema_version=1` | `tools/infer.py` | `09-tools-cli.md` `C-TOOL-03` |
+| 合成数据 rank0 生成/标记；`checkpoint.*` 接线；`data.max_boxes`；`data.return_meta` 拒绝 | `tools/train.py` / `config/schema.py` | `09-tools-cli.md` `C-TOOL-02`、`01-config.md` `C-CFG-06` |
 
 不立约：`_` 前缀属性/函数、模块内部辅助、docstring 示例、未导出的实现细节——可随重构变化；但一旦被文档/示例引用，就必须在对应模块契约登记（先补契约再改文档）。
 
@@ -74,9 +115,26 @@
 ## 5. `_inventory.md` 如何兜底完整性
 
 - **来源**：`tools/gen_docs_inventory.py` 从运行时代码 + AST 生成——注册表键（`Registry.keys()`）、包级 `__all__`、CLI 参数（AST）、异常族与 raise 统计、schema 白名单/默认 YAML 键、测试口径；`--check` 用于 CI 漂移检查（不一致即失败）。
-- **作用**：回答「有没有漏写契约」；`check_docs.py` 校验 inventory 条目都能在对应契约文档中找到（`C-*` / 注册键 / 配置键出现）。
+- **作用**：回答「有没有漏写契约」；`tools/gen_docs_inventory.py --check` 只做**清单漂移检查**（生成结果与 `_inventory.md` 是否一致）。
+- **已知缺口（`BUG-075` open）**：`check_docs.py` 目前**未实现**「inventory 条目 → 契约文档覆盖」的机器校验（只校验 ID/链接/索引/元信息/文档-实现口径）；「inventory 逐项能在契约中找到」暂时只能人工评审/抽查，不能声称已由门禁保证。
 - **边界**：inventory 只证明「存在」，不证明「行为正确」；签名/默认值/异常仍以本目录文字为准。计数以运行时实测为唯一口径（**不能数装饰器行数**：循环注册与双键会让静态计数失真）。
 
-## 6. 与 `00-conventions.md` 的关系
+## 6. P2 批次后的已知缺口与契约归属（open）
+
+以下为 P2 修复后仍 open 的缺陷（2026-12-15 新排查，`docs/todo/bugs.md` §5；全部**待修/暂缓**，不得写成已修）。契约/规则文档中以「已知缺口」引用它们，并保持「现状契约」只描述已生效行为：
+
+| 领域 | open BUG | 契约/规则落点 |
+|---|---|---|
+| 模型 | `BUG-058`（YOLOv10 空 GT）、`BUG-060`（YOLOv9 默认 `aux_strides`）、`BUG-066`（DINO `topk`）、`BUG-067`（ATSS 单候选 `std()`）、`BUG-068`（FocalLoss `alpha`） | `04-models.md` `C-MOD-22`、`model-dev-rules.md` |
+| 数据 | `BUG-061`（`pred_score` 默认路径校验）、`BUG-071`（ADE20K 布局）、`BUG-076`（内容重复跨 split）、`BUG-077`（`group_by: dir` 空 val）、`BUG-078`（伪标签阈值语义/审计） | `03-data.md` §6、`data-semantics.md` |
+| 训练 | `BUG-056`（LinearEval DDP）、`BUG-057`（EMA 跨模式）、`BUG-064`（DDP val gather 内存）、`BUG-070`（空 loader） | `05-training.md`、`training-semantics.md` |
+| 配置 | `BUG-062`（`training.ema` 未知子键）、`BUG-069`（`task` 段校验） | `01-config.md` `C-CFG-06`、`config-semantics.md` |
+| 推理 | `BUG-065`（`DetectionPredictor` 包装） | `07-inference.md` `C-INF-05/07` |
+| CLI/工具 | `BUG-072`（hparam 默认 `work_root="runs"`）、`BUG-073`（`benchmark` 零测试 / `tools` 覆盖率） | `09-tools-cli.md` `C-TOOL-07/08` |
+| 文档/发布/仓库 | `BUG-063`（release 条件）、`BUG-074`（`.gitignore`）、`BUG-075`（inventory 覆盖检查）、`BUG-079`（v2.1 标注）、`BUG-080`（示例/路径）、`BUG-081`（CI 基线数字）、`BUG-082`（ADR-0010 未标注被 ADR-0014 修订） | 由 A/C 路文档与发布流程处理；本目录在 `00-conventions.md` 与 §5 引用 `BUG-075` |
+
+> 引用规范：写「已知缺口/待修」时同时给出 `BUG-xxx`（open）与所属契约条目；`fixed@<commit>` 的记录只在对应契约写「已修复/行为变更」，不要与 open 项混写。数字（版本/测试数/覆盖率/组件数）仍统一见 [status.md](../todo/status.md)。
+
+## 7. 与 `00-conventions.md` 的关系
 
 [00-conventions.md](00-conventions.md) 是**所有模块契约的前置约束**：命名、类型/形状、异常族、副作用、设备/dtype、可选依赖降级、日志文案。各模块契约只能细化、不得违反；模块契约与 `00` 冲突时以 `00` + 代码为准并登记 BUG。阅读顺序：本页 → [00-conventions.md](00-conventions.md) → 对应模块契约 → [domain/](../domain/README.md)（规则）→ [status.md](../todo/status.md)（现状）。
