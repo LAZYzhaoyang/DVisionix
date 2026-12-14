@@ -9,7 +9,8 @@
 三种模式：
 
 - ``ratio``：按 ``rel_path`` 排序后，用 ``random.Random(seed)`` 在稳定顺序上打乱，
-  可按类别分层；同一输入多次调用结果完全一致。配置 ``splits.group_by`` 时改为
+  可按类别分层（分类按 label；检测按「主类 + 框数分箱」，``BUG-051``）；同一输入多次
+  调用结果完全一致。配置 ``splits.group_by`` 时改为
   **按 group/session 聚合后整组分配**（``BUG-013``）：同 group 不跨 split，比例尽量
   逼近目标，``stratify=class`` 时在 group 粒度按类别配额贪心分配。
 - ``dir``：按 ``dir_map``（相对 ``spec.root``，多任务时相对每个 ``task.path``）
@@ -19,6 +20,10 @@
   「同 group 跨 split」的审计结果写进 ``SplitResult.stats["groups"]`` 并产生 warning。
 
 所有模式最后都会做同一套硬校验：下标不重叠、且完整覆盖 ``[0, len(refs))``。
+
+``SplitResult`` 落盘时写入样本指纹 ``fingerprint``（按 ``refs`` 顺序对 ``rel_path``
+求 sha256）与 ``sample_count``；``DVXDataset`` 使用外部切分结果前会校验样本指纹，
+数据集增删/改名后旧切分不再静默错位（``BUG-051``）。
 
 用法::
 
@@ -37,12 +42,13 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
 import posixpath
 import random
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -68,6 +74,16 @@ SPLIT_MODES = ("ratio", "dir", "list")
 #: ratio 之和容差（与 schema 保持一致）
 RATIO_SUM_TOLERANCE = 1e-6
 
+#: 样本指纹算法与前缀：``sha256:<64 位十六进制>``（对按序 ``rel_path`` 以换行拼接求哈希）
+FINGERPRINT_ALGORITHM = "sha256"
+FINGERPRINT_PREFIX = f"{FINGERPRINT_ALGORITHM}:"
+
+#: 检测分层：框数分箱上限（0 / 1 / 2 / 3 / 4+）
+_DETECTION_BOX_BIN_CAP = 4
+
+#: 检测分层：空标注（负样本）单独成组的键
+_DETECTION_EMPTY_GROUP = "__empty__"
+
 
 @dataclass
 class SplitResult:
@@ -78,12 +94,17 @@ class SplitResult:
         stats: 统计信息，结构为 ``{total, splits: {name: {count, per_class}}, warnings}``。
         mode: 切分模式（ratio / dir / list）。
         seed: ratio 模式使用的随机种子；dir/list 模式为 None。
+        fingerprint: 样本指纹 ``sha256:<hex>``（按 ``refs`` 顺序对 ``rel_path`` 求哈希）；
+            ``build_splits`` 自动填充；旧版文件/手工构造的切分结果可为 None（``BUG-051``）。
+        sample_count: 生成切分时的样本总数；旧版文件可为 None。
     """
 
     splits: dict[str, list[int]]
     stats: dict
     mode: str
     seed: int | None
+    fingerprint: str | None = None
+    sample_count: int | None = None
 
     def save(self, path: str) -> None:
         """把切分结果保存为 JSON 文件。
@@ -101,6 +122,9 @@ class SplitResult:
             "stats": self.stats,
             "mode": self.mode,
             "seed": self.seed,
+            # BUG-051：样本指纹与样本数；旧读取方会忽略未知字段，新读取方据此校验
+            "fingerprint": self.fingerprint,
+            "sample_count": self.sample_count,
         }
         try:
             if parent:
@@ -196,7 +220,29 @@ class SplitResult:
                 f"切分结果中的 seed 必须是整数或 null（当前为 {seed!r}）",
                 hint="请用 SplitResult.save() 重新生成",
             )
-        return cls(splits=splits, stats=dict(stats), mode=mode, seed=seed)
+        # BUG-051：fingerprint/sample_count 为可选字段（旧版文件没有，兼容读取）
+        fingerprint = payload.get("fingerprint")
+        if fingerprint is not None and not _is_valid_fingerprint(fingerprint):
+            raise SplitError(
+                f"切分结果中的 fingerprint 非法: {fingerprint!r}（{source}）",
+                hint="期望 'sha256:<64 位十六进制>'；请用 SplitResult.save() 重新生成，不要手工编辑",
+            )
+        sample_count = payload.get("sample_count")
+        if sample_count is not None and (
+            isinstance(sample_count, bool) or not isinstance(sample_count, int) or sample_count < 0
+        ):
+            raise SplitError(
+                f"切分结果中的 sample_count 必须是非负整数或 null（当前为 {sample_count!r}）",
+                hint="请用 SplitResult.save() 重新生成",
+            )
+        return cls(
+            splits=splits,
+            stats=dict(stats),
+            mode=mode,
+            seed=seed,
+            fingerprint=fingerprint,
+            sample_count=sample_count,
+        )
 
     def summary(self) -> str:
         """返回人类可读的多行摘要（模式、样本数、每类分布、warning）。"""
@@ -302,10 +348,12 @@ def _build_ratio(
     assignment: dict[int, str] = {}
 
     if config.stratify == "class":
+        strat_keys: dict[int, Any] = {index: _stratify_key(refs[index]) for index in order}
         groups: dict[Any, list[int]] = {}
         for index in order:
-            groups.setdefault(_stratify_key(refs[index]), []).append(index)
+            groups.setdefault(strat_keys[index], []).append(index)
         group_keys: list[Any] = sorted(groups, key=_group_sort_key)
+        warnings.extend(_unlabeled_stratify_warnings(strat_keys.values(), spec))
     else:
         groups = {None: list(order)}
         group_keys = [None]
@@ -415,6 +463,8 @@ def _build_ratio_grouped(
         splits[name].append(sample_index)
 
     warnings: list[str] = []
+    if config.stratify == "class":
+        warnings.extend(_unlabeled_stratify_warnings(strat_keys.values(), spec))
     if not splits["train"]:
         donors = [name for name in names if name != "train" and splits[name]]
         if not donors:
@@ -796,14 +846,129 @@ def _allocate_quotas(size: int, names: Sequence[str], ratio: Mapping[str, float]
 
 
 def _stratify_key(ref: "SampleRef") -> Any:
-    """分层键：label；多任务为 (task, label)；无 label 的样本单独成组。"""
+    """分层键：分类 label；多任务 (task, label)；检测「主类 + 框数分箱」；其它归组。
+
+    ``BUG-051``：检测样本没有分类 ``label``，旧实现退化为常量 ``__unlabeled__``，
+    使 ``stratify: class`` 与 ``none`` 完全相同且无提示；现在按主类与框数分箱分层，
+    空标注（负样本）单独成组。检测样本缺少 ``labels``（无标注信息）或分割样本无类别
+    标签时仍归入 ``__unlabeled__``，并由 :func:`_unlabeled_stratify_warnings` 明确告警。
+    """
     label = _label_of(ref)
     task = getattr(ref, "task", None)
     if label is None:
+        det_key = _detection_stratify_key(ref)
+        if det_key is not None:
+            return det_key if task is None else (task, det_key)
         return "__unlabeled__" if task is None else (task, "__unlabeled__")
     if task is None:
         return label
     return (task, label)
+
+
+def _detection_stratify_key(ref: "SampleRef") -> Any | None:
+    """检测分层键 ``("det", 主类, 框数分箱)``；返回 None 表示样本没有检测标注信息。"""
+    labels = getattr(ref, "labels", None)
+    if labels is None:
+        return None
+    try:
+        values = [int(value) for value in labels]
+    except (TypeError, ValueError):
+        return None
+    if not values:
+        return ("det", _DETECTION_EMPTY_GROUP, 0)
+    counts: dict[int, int] = {}
+    for value in values:
+        counts[value] = counts.get(value, 0) + 1
+    # 主类 = 出现次数最多的类别；同票取较小 class id（保证键稳定）
+    primary = min(counts, key=lambda cls: (-counts[cls], cls))
+    return ("det", primary, min(len(values), _DETECTION_BOX_BIN_CAP))
+
+
+def _is_unlabeled_key(key: Any) -> bool:
+    """判断分层键是否落入 ``__unlabeled__`` 回退组。"""
+    return key == "__unlabeled__" or (isinstance(key, tuple) and "__unlabeled__" in key)
+
+
+def _unlabeled_stratify_warnings(keys: Iterable[Any], spec: "DVXDatasetSpec") -> list[str]:
+    """检测/分割样本在 ``stratify: class`` 下落入 ``__unlabeled__`` 组时给出明确告警。"""
+    data_type = getattr(spec, "data_type", "")
+    if data_type not in ("detection", "segmentation"):
+        return []
+    unlabeled = sum(1 for key in keys if _is_unlabeled_key(key))
+    if unlabeled == 0:
+        return []
+    if data_type == "detection":
+        detail = "缺少 boxes/labels（无法按主类/框数分层）"
+    else:
+        detail = "没有分类标签（无法按类别分层）"
+    return [
+        f"data_type={data_type} 的 {unlabeled} 个样本{detail}；stratify: class 将它们归入 "
+        "__unlabeled__ 单组，对这部分样本等价于随机切分（BUG-051）；"
+        "请补全标注，或改用 splits.group_by 做整组分配"
+    ]
+
+
+def _is_valid_fingerprint(value: Any) -> bool:
+    """校验指纹格式：``sha256:<64 位小写十六进制>``。"""
+    if not isinstance(value, str) or not value.startswith(FINGERPRINT_PREFIX):
+        return False
+    digest = value[len(FINGERPRINT_PREFIX) :]
+    return len(digest) == 64 and all(ch in "0123456789abcdef" for ch in digest)
+
+
+def _split_fingerprint(refs: Sequence[Any]) -> str:
+    """按 ``refs`` 顺序对 ``rel_path`` 列表求 sha256，返回 ``sha256:<hex>``。"""
+    paths = [_rel_path(ref) for ref in refs]
+    digest = hashlib.sha256("\n".join(paths).encode("utf-8")).hexdigest()
+    return f"{FINGERPRINT_PREFIX}{digest}"
+
+
+def _check_split_result_against_refs(result: SplitResult, refs: Sequence[Any]) -> list[str]:
+    """校验切分结果与当前扫描样本是否对应，返回兼容告警；身份不符抛 ``SplitError``。
+
+    规则（``BUG-051``）：
+
+    - 新格式（带 ``sample_count`` / ``fingerprint``）：样本数不符或 rel_path 指纹不符
+      → 抛 ``SplitError``（旧下标可能指向错误样本）；
+    - 旧格式（无指纹）：``sample_count`` 或 ``stats["total"]`` 与当前样本数不符 → 报错；
+      数量一致 → 放行并返回一条 warning（无法确认下标仍指向原样本）；
+    - 旧格式且没有任何样本数信息：保留原有越界/重复校验，并返回 warning。
+    """
+    total = len(refs)
+    if result.sample_count is not None and result.sample_count != total:
+        raise SplitError(
+            f"切分结果记录的样本数 {result.sample_count} 与当前扫描到的 {total} 个样本不一致",
+            hint="数据集增删样本后旧切分下标可能指向错误样本；请重新生成切分："
+            "build_splits(refs, spec.splits, spec).save(path)，或先运行 tools/init_dataset.py "
+            "检查数据后再生成；不要手工编辑 split JSON",
+        )
+    if result.fingerprint is not None:
+        expected = _split_fingerprint(refs)
+        if result.fingerprint != expected:
+            raise SplitError(
+                f"切分结果与当前数据集样本不一致：样本指纹不匹配（当前 {total} 个样本）",
+                hint="数据集增删/改名/换序后旧切分下标会静默指向错误样本；请重新生成切分："
+                "build_splits(refs, spec.splits, spec).save(path)，或先运行 tools/init_dataset.py "
+                "检查数据后再生成；不要手工编辑 split JSON",
+            )
+        return []
+    legacy_total = result.sample_count
+    if legacy_total is None and isinstance(result.stats, Mapping):
+        raw_total = result.stats.get("total")
+        if isinstance(raw_total, int) and not isinstance(raw_total, bool):
+            legacy_total = raw_total
+    if legacy_total is not None and legacy_total != total:
+        raise SplitError(
+            f"切分结果记录的样本数 {legacy_total} 与当前扫描到的 {total} 个样本不一致"
+            "（旧版切分结果无样本指纹）",
+            hint="数据集增删样本后旧切分下标可能指向错误样本；请重新生成切分："
+            "build_splits(refs, spec.splits, spec).save(path)，或先运行 tools/init_dataset.py "
+            "检查数据后再生成；不要手工编辑 split JSON",
+        )
+    return [
+        f"旧版切分结果缺少样本指纹（rel_path 哈希）：仅按样本数（{total}）校验通过，"
+        "无法确认下标仍指向原样本；建议重新 build_splits 并 save() 生成带指纹的切分结果"
+    ]
 
 
 def _group_sort_key(key: Any) -> str:
@@ -1007,7 +1172,15 @@ def _finalize(
     }
     if group_stats is not None:
         stats["groups"] = group_stats
-    return SplitResult(splits=splits, stats=stats, mode=mode, seed=seed)
+    return SplitResult(
+        splits=splits,
+        stats=stats,
+        mode=mode,
+        seed=seed,
+        # BUG-051：指纹绑定本次切分所依据的样本列表（rel_path 顺序），供加载时校验
+        fingerprint=_split_fingerprint(refs),
+        sample_count=total,
+    )
 
 
 def _per_class_counts(

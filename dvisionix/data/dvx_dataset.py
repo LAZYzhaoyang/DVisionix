@@ -62,6 +62,7 @@ from .base import BaseDataset
 from .collate import detection_collate, segmentation_collate
 from .parsers.rasterize import polygons_to_mask
 from .spec import DVXDatasetSpec, SampleRef, SplitResult, build_splits, load_spec, scan_samples
+from .spec.split import _check_split_result_against_refs
 
 __all__ = ["DVXDataset"]
 
@@ -88,7 +89,9 @@ class DVXDataset(BaseDataset):
         DatasetSpecError: ``spec`` 类型非法、spec 校验失败、``task`` 用错数据集
             或任务名不存在。
         AnnotationError: 扫描期数据问题（缺标注、未知类别、扩展名冲突等）。
-        SplitError: 缺少切分配置、``split`` 不在切分结果中、``split_result`` 下标越界。
+        SplitError: 缺少切分配置、``split`` 不在切分结果中、``split_result`` 下标越界，
+            或 ``split_result`` 的样本指纹/样本数与当前扫描结果不一致（`BUG-051`：数据集
+            增删/改名后旧切分不再静默错位）。
     """
 
     def __init__(
@@ -115,6 +118,10 @@ class DVXDataset(BaseDataset):
                 f"split_result 必须是 SplitResult（当前为 {type(result).__name__}）",
                 hint="用 build_splits(...) 或 SplitResult.load(path) 得到切分结果",
             )
+        # `BUG-051`：校验切分结果与当前扫描样本对应（样本指纹/样本数）；旧版无指纹的
+        # split 在数量一致时放行并告警，数量不符/越界仍报错。
+        for message in _check_split_result_against_refs(result, all_refs):
+            warnings.warn(message, UserWarning, stacklevel=2)
         indices = _split_indices(result, split, len(all_refs))
 
         refs = [all_refs[index] for index in indices]

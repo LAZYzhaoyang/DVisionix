@@ -32,6 +32,7 @@ from dvisionix.data import DVXDataset, DVXDatasetSpec, SplitResult, load_spec
 from dvisionix.data.base import BaseDataset
 from dvisionix.data.sample import Sample
 from dvisionix.data.spec import ParseConfig, SplitConfig, TaskSpec, build_splits, scan_samples
+from dvisionix.data.spec.split import _split_fingerprint
 from dvisionix.data.transforms import BoxesToTensor, LabelToTensor, ToTensor, TransformPipeline
 from dvisionix.errors import DatasetSpecError, SplitError
 
@@ -117,17 +118,13 @@ def _ratio_config(stratify="class"):
     )
 
 
-def _all_in_split(count, split="train"):
-    """把 ``count`` 个样本全部放进同一个 split（便于确定性断言每条样本）。"""
-    return SplitResult(
-        splits={split: list(range(count))},
-        stats={
-            "total": count,
-            "splits": {split: {"count": count, "per_class": {}}},
-            "warnings": [],
-        },
-        mode="list",
-        seed=None,
+def _all_in_split(spec):
+    """把全部样本放进 train（经 ``build_splits`` 生成，带样本指纹；便于确定性断言每条样本）。"""
+    refs = scan_samples(spec)
+    return build_splits(
+        refs,
+        SplitConfig(mode="ratio", ratio={"train": 1.0}, seed=0, stratify="none"),
+        spec,
     )
 
 
@@ -366,11 +363,16 @@ class TestSplits:
 
     def test_explicit_split_result_is_used_directly(self, classification_spec):
         all_refs = scan_samples(classification_spec)
+        # BUG-051：显式 split_result 可以只覆盖子集，但样本指纹/样本数必须与当前扫描结果
+        # 一致（否则视为陈旧切分直接报错）；这里用全量样本的指纹。
+        built = build_splits(all_refs, classification_spec.splits, classification_spec)
         result = SplitResult(
             splits={"train": [0, 2], "val": [1]},
-            stats={"total": 3, "splits": {}, "warnings": []},
+            stats={"total": len(all_refs), "splits": {}, "warnings": []},
             mode="list",
             seed=None,
+            fingerprint=built.fingerprint,
+            sample_count=built.sample_count,
         )
 
         dataset = DVXDataset(classification_spec, split="train", split_result=result)
@@ -385,7 +387,15 @@ class TestSplits:
     def test_build_splits_is_not_called_when_split_result_given(
         self, classification_spec, monkeypatch
     ):
-        result = SplitResult(splits={"train": [0]}, stats={}, mode="list", seed=None)
+        all_refs = scan_samples(classification_spec)
+        result = SplitResult(
+            splits={"train": [0]},
+            stats={"total": len(all_refs), "splits": {}, "warnings": []},
+            mode="list",
+            seed=None,
+            fingerprint=_split_fingerprint(all_refs),
+            sample_count=len(all_refs),
+        )
         monkeypatch.setattr(
             "dvisionix.data.dvx_dataset.build_splits",
             lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("不应构建切分")),
@@ -451,7 +461,7 @@ class TestSplits:
 class TestSampleContent:
     def test_classification_sample(self, classification_spec):
         all_refs = scan_samples(classification_spec)
-        dataset = DVXDataset(classification_spec, split_result=_all_in_split(10))
+        dataset = DVXDataset(classification_spec, split_result=_all_in_split(classification_spec))
 
         for index, ref in enumerate(dataset.refs):
             sample = dataset[index]
@@ -465,7 +475,7 @@ class TestSampleContent:
             assert Sample(sample).unknown_keys() == []
 
     def test_multitask_sample(self, multitask_spec):
-        dataset = DVXDataset(multitask_spec, split_result=_all_in_split(12))
+        dataset = DVXDataset(multitask_spec, split_result=_all_in_split(multitask_spec))
 
         tasks = set()
         for index, ref in enumerate(dataset.refs):
@@ -483,7 +493,7 @@ class TestSampleContent:
 
     def test_detection_sample(self, detection_spec):
         all_refs = scan_samples(detection_spec)
-        dataset = DVXDataset(detection_spec, split_result=_all_in_split(4))
+        dataset = DVXDataset(detection_spec, split_result=_all_in_split(detection_spec))
 
         for index, ref in enumerate(dataset.refs):
             sample = dataset[index]
@@ -498,7 +508,7 @@ class TestSampleContent:
             np.testing.assert_array_equal(sample["labels"], all_refs[index].labels)
 
     def test_detection_boxes_values(self, detection_spec):
-        dataset = DVXDataset(detection_spec, split_result=_all_in_split(4))
+        dataset = DVXDataset(detection_spec, split_result=_all_in_split(detection_spec))
 
         np.testing.assert_allclose(
             _sample_by_rel_path(dataset, "A/a.jpg")["boxes"],
@@ -506,7 +516,7 @@ class TestSampleContent:
         )
 
     def test_detection_empty_annotation_is_negative_sample(self, detection_spec):
-        dataset = DVXDataset(detection_spec, split_result=_all_in_split(4))
+        dataset = DVXDataset(detection_spec, split_result=_all_in_split(detection_spec))
         sample = _sample_by_rel_path(dataset, "A/c.jpg")
 
         assert sample["boxes"].shape == (0, 4)
@@ -515,7 +525,7 @@ class TestSampleContent:
         assert sample["labels"].dtype == np.int64
 
     def test_segmentation_mask_shape_and_dtype(self, segmentation_spec):
-        dataset = DVXDataset(segmentation_spec, split_result=_all_in_split(4))
+        dataset = DVXDataset(segmentation_spec, split_result=_all_in_split(segmentation_spec))
 
         for index in range(len(dataset)):
             sample = dataset[index]
@@ -526,7 +536,7 @@ class TestSampleContent:
             assert sample["mask"].dtype == np.int64
 
     def test_segmentation_mask_values(self, segmentation_spec):
-        dataset = DVXDataset(segmentation_spec, split_result=_all_in_split(4))
+        dataset = DVXDataset(segmentation_spec, split_result=_all_in_split(segmentation_spec))
 
         sample = _sample_by_rel_path(dataset, "A/a.jpg")
         # 类别表 [__background__, cat, dog] -> cat=1, dog=2；背景 0
@@ -535,7 +545,7 @@ class TestSampleContent:
         assert sample["mask"][3, 3] == 2  # 后写的 dog 覆盖先写的 cat
 
     def test_segmentation_empty_annotation_is_background(self, segmentation_spec):
-        dataset = DVXDataset(segmentation_spec, split_result=_all_in_split(4))
+        dataset = DVXDataset(segmentation_spec, split_result=_all_in_split(segmentation_spec))
 
         empty = _sample_by_rel_path(dataset, "A/c.jpg")
         assert np.all(empty["mask"] == 0)
@@ -545,7 +555,7 @@ class TestSampleContent:
         assert np.all(skipped["mask"] == 0)
 
     def test_segmentation_full_image_polygon(self, segmentation_spec):
-        dataset = DVXDataset(segmentation_spec, split_result=_all_in_split(4))
+        dataset = DVXDataset(segmentation_spec, split_result=_all_in_split(segmentation_spec))
         sample = _sample_by_rel_path(dataset, "A/b.jpg")
 
         assert np.all(sample["mask"] == 1)
@@ -564,7 +574,7 @@ class TestTaskFilter:
     def test_task_filters_samples(self, multitask_spec):
         dataset = DVXDataset(
             multitask_spec,
-            split_result=_all_in_split(12),
+            split_result=_all_in_split(multitask_spec),
             task="licence",
         )
 
@@ -602,7 +612,7 @@ class TestBaseFlow:
 
         dataset = DVXDataset(
             classification_spec,
-            split_result=_all_in_split(10),
+            split_result=_all_in_split(classification_spec),
             transforms=recorder,
         )
         sample = dataset[0]
@@ -614,7 +624,7 @@ class TestBaseFlow:
         pipeline = TransformPipeline([ToTensor(keys=("image",)), LabelToTensor()])
         dataset = DVXDataset(
             classification_spec,
-            split_result=_all_in_split(10),
+            split_result=_all_in_split(classification_spec),
             transforms=pipeline,
         )
         sample = dataset[0]
@@ -624,7 +634,7 @@ class TestBaseFlow:
         assert sample["label"].dtype.__str__() == "torch.int64"
 
     def test_repeated_access_returns_fresh_mask(self, segmentation_spec):
-        dataset = DVXDataset(segmentation_spec, split_result=_all_in_split(4))
+        dataset = DVXDataset(segmentation_spec, split_result=_all_in_split(segmentation_spec))
 
         first = _sample_by_rel_path(dataset, "A/a.jpg")["mask"]
         second = _sample_by_rel_path(dataset, "A/a.jpg")["mask"]

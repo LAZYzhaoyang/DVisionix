@@ -721,9 +721,22 @@ class TestSplitResult:
 
         assert target.is_file()
         payload = json.loads(target.read_text(encoding="utf-8"))
-        assert set(payload) == {"splits", "stats", "mode", "seed"}
+        assert set(payload) == {
+            "splits",
+            "stats",
+            "mode",
+            "seed",
+            "fingerprint",
+            "sample_count",
+        }
+        # BUG-051：落盘包含样本指纹与样本数
+        assert payload["fingerprint"] == result.fingerprint
+        assert payload["fingerprint"].startswith("sha256:")
+        assert payload["sample_count"] == len(refs) == 20
         loaded = SplitResult.load(str(target))
         assert loaded == result
+        assert loaded.fingerprint == result.fingerprint
+        assert loaded.sample_count == 20
         assert "train" in loaded.summary()
 
     def test_save_creates_parent_directory(self, tmp_path):
