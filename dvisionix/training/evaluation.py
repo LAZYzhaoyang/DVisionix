@@ -125,18 +125,24 @@ def panoptic_decode(
     """MaskFormerHead full 模式 -> 每张图的全景 id 图列表（(H, W) int64）。
 
     id 编码：category_id * id_scale + instance_id；实例掩码覆盖语义预测（实例优先）。
+
+    ``semantic_logits`` 按 `BUG-027` 是语义概率图（MaskFormer/Mask2Former 统一口径，
+    每像素类别和为 1），这里只取 ``argmax``；缺失时用同一公式
+    ``maskformer_semantic_probs`` 重建（官方语义分数按像素类别归一化，argmax 与
+    未归一化分数等价），两条路径结果一致。
     """
     logits = preds["pred_logits"]
     masks = preds["pred_masks"].sigmoid()
     semantic = preds.get("semantic_logits")
+    if semantic is None:
+        from ..models.postprocess import maskformer_semantic_probs
+
+        semantic = maskformer_semantic_probs(logits, preds["pred_masks"])
     probs = torch.softmax(logits, dim=-1)[..., :-1]  # (B, Q, C)
     scores, labels = probs.max(dim=-1)
     pan_list = []
     for b in range(logits.shape[0]):
-        if semantic is not None:
-            sem = semantic[b].argmax(0)
-        else:
-            sem = torch.einsum("qc,qhw->chw", probs[b], masks[b]).argmax(0)
+        sem = semantic[b].argmax(0)
         pan = sem * id_scale
         keep = scores[b] >= score_threshold
         idx = scores[b][keep].argsort(descending=True)

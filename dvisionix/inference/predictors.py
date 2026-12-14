@@ -218,30 +218,39 @@ def _inverse_region(
 
 
 def _semantic_mask(
-    semantic_logits: torch.Tensor,
+    semantic_map: torch.Tensor,
     meta: PreprocessMeta,
     processed_hw: tuple[int, int],
 ) -> np.ndarray:
-    """``(B,C,h,w)`` 语义 logits -> 原图 ``(H,W)`` int64 类别图（先 argmax 再上采样）。"""
+    """``(B,C,h,w)`` 语义概率图 -> 原图 ``(H,W)`` int64 类别图（先 argmax 再上采样）。
+
+    输入是语义概率图（值域 ``[0,1]``、每像素类别和为 1，见 ``_full_semantic_logits``
+    与 `BUG-027`）；按像素类别归一化不改变 argmax，语义类别图与官方未归一化分数一致。
+    """
     # 先 argmax 再上采样：nearest 插值只复制类别索引，不会产生类别间的混合值。
     # 转 float 是因为 F.interpolate 不支持整型输入的多数后端组合。
-    mask = semantic_logits.argmax(dim=1, keepdim=True).float()
+    mask = semantic_map.argmax(dim=1, keepdim=True).float()
     mask = _inverse_region(mask, meta, processed_hw, mode="nearest")
     return mask[0, 0].detach().cpu().to(torch.int64).numpy()
 
 
 def _full_semantic_logits(preds: dict) -> torch.Tensor:
-    """MaskFormer/Mask2Former full 模式 dict -> 语义 logits ``(B,C,h,w)``。
+    """MaskFormer/Mask2Former full 模式 dict -> 语义概率图 ``(B,C,h,w)``。
 
-    优先使用头自带的 ``semantic_logits``；缺失时按 ``sum_q P(query=c) * mask_q``
-    重建（与 ``panoptic_decode`` 的语义兜底口径一致）。
+    输出键名虽为 ``semantic_logits``，但按 `BUG-027` 统一为**语义概率图**：官方语义
+    分数 ``sum_q softmax(pred_logits)[..., :C]_q * sigmoid(pred_masks[q])`` 按像素
+    类别归一化，值域 ``[0,1]``、同一像素各类之和为 1（见
+    ``models.postprocess.maskformer_semantic_probs``）；不是原始 logits。
+
+    优先使用头自带的 ``semantic_logits``；缺失时用同一公式重建（与 ``panoptic_decode``
+    的语义兜底口径一致）。
     """
     semantic = preds.get("semantic_logits")
     if semantic is not None:
         return semantic
-    probs = torch.softmax(preds["pred_logits"], dim=-1)[..., :-1]
-    masks = preds["pred_masks"].sigmoid()
-    return torch.einsum("bqc,bqhw->bchw", probs, masks)
+    from ..models.postprocess import maskformer_semantic_probs
+
+    return maskformer_semantic_probs(preds["pred_logits"], preds["pred_masks"])
 
 
 def _instances_to_results(
@@ -628,8 +637,10 @@ class SegmentationPredictor(BasePredictor):
       的自定义模型退回共享契约解码器 ``maskformer_decode``。
 
     Args:
-        return_probs: 为 ``True`` 时把 softmax 概率（原图尺寸 ``(C, H, W)``
-            float32）写入 ``Results.meta["probs"]``（插值为双线性，各类概率和仍为 1）。
+        return_probs: 为 ``True`` 时把类别概率分布（原图尺寸 ``(C, H, W)`` float32）写入
+            ``Results.meta["probs"]``（插值为双线性，各类概率和仍为 1）：张量语义路径对
+            logits 做 ``softmax``；full 模式直接使用语义概率图（`BUG-027` 统一口径，
+            值域 [0,1]、每像素类别和为 1；若自定义模型给的是未归一化分数则按类别维归一化）。
         score_threshold: full 模式 dict 输出时的实例置信度阈值（透传 ``decode``）。
         mask_threshold: full 模式实例掩码阈值（透传 ``decode``）。
         max_detections: full 模式每图最多实例数（透传 ``decode``）。
@@ -722,13 +733,18 @@ class SegmentationPredictor(BasePredictor):
             meta,
             processed_hw,
         )
-        semantic_logits = _full_semantic_logits(preds)
+        # 语义输出是概率图（`BUG-027`）：mask 直接取 argmax；return_probs 直接使用
+        # 该类别概率分布（缺失时重建已归一化；显式传入的旧模型分数再兜底归一化），
+        # 不能把它当 logits 再做 softmax。
+        semantic_map = _full_semantic_logits(preds)
         extra: dict[str, Any] = {}
         if self.return_probs:
-            probs = torch.softmax(semantic_logits.float(), dim=1)
+            from ..models.postprocess import normalize_semantic_probs
+
+            probs = normalize_semantic_probs(semantic_map.float())
             probs = _inverse_region(probs, meta, processed_hw, mode="bilinear")
             extra["probs"] = probs[0].detach().cpu().numpy().astype(np.float32)
-        mask = _semantic_mask(semantic_logits.float(), meta, processed_hw)
+        mask = _semantic_mask(semantic_map.float(), meta, processed_hw)
         return self._make_results(
             meta, boxes=boxes, scores=scores, labels=labels, mask=mask, meta=extra
         )

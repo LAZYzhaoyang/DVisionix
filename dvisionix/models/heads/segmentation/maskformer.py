@@ -9,16 +9,21 @@ import torch.nn.functional as F
 
 from ....registry import HEADS
 from ...base import BaseModel
-from ...postprocess import maskformer_decode
+from ...postprocess import maskformer_decode, maskformer_semantic_probs
 
 
 @HEADS.register()
 @HEADS.register(name="maskformer_head")
 class MaskFormerHead(BaseModel):
-    """MaskFormer-lite：query 解码器 + 像素解码器，输出逐类语义 logits。
+    """MaskFormer-lite：query 解码器 + 像素解码器，输出逐类语义概率图。
 
     像素解码器把多级特征上采样并融合；query 经 transformer 解码得到类别概率与掩码嵌入；
-    语义 logits = sum_q P(query=c) * mask_q。可直接用 SegmentationTask 训练。
+    语义概率图 = 官方语义分数 ``sum_q P(query=c) * sigmoid(mask_q)`` 按像素类别归一化
+    （值域 [0,1]、每像素类别和为 1，`BUG-027`）。
+
+    输出键名保持 ``semantic_logits``（公开输出契约），但语义是**概率图**，与
+    ``Mask2FormerHead`` 及官方 MaskFormer 语义输出口径一致；``pred_logits`` /
+    ``pred_masks`` 仍保持原始 logits 语义。可直接用 SegmentationTask 训练。
 
     注意：这是紧凑实现（静态 query，无 mask-attention 与匈牙利 mask 监督）；
     完整 Mask2Former（mask 分类损失 + 实例/全景评估）列为后续计划。
@@ -76,8 +81,10 @@ class MaskFormerHead(BaseModel):
         mask_embeds = self.mask_embed(hs)  # (B, Q, d)
         masks = torch.einsum("bqd,bdhw->bqhw", mask_embeds, pixel_feat)  # (B, Q, H, W)
 
-        probs = torch.softmax(class_logits, dim=-1)[:, :, : self.num_classes]  # (B, Q, C)
-        semantic = torch.einsum("bqc,bqhw->bchw", probs, masks)
+        # 语义概率图：官方语义分数 sum_q P(query=c) * sigmoid(mask_q) 按像素类别归一化
+        # （值域 [0,1]、每像素各类和为 1；与 Mask2FormerHead 统一口径，BUG-027）。
+        # pred_masks 仍是未 sigmoid 的 logits（供 MaskFormerLoss / maskformer_decode 消费）。
+        semantic = maskformer_semantic_probs(class_logits, masks, self.num_classes)
         if self.output_mode == "full":
             return {"pred_logits": class_logits, "pred_masks": masks, "semantic_logits": semantic}
         return semantic

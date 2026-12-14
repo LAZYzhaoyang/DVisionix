@@ -9,6 +9,8 @@
 模型专属解码逻辑与其 head/detector 同文件（见各 detectors/*.py 与 heads/*）。
 """
 
+from typing import Optional
+
 import torch
 
 
@@ -61,6 +63,57 @@ def nms(boxes: torch.Tensor, scores: torch.Tensor, iou_threshold: float = 0.5) -
         remain = (ious <= iou_threshold).nonzero(as_tuple=False).squeeze(1)
         order = order[remain + 1]
     return torch.tensor(keep, dtype=torch.long, device=boxes.device)
+
+
+def normalize_semantic_probs(semantic_map: torch.Tensor) -> torch.Tensor:
+    """语义分数图 -> 逐像素类别概率分布（值域 ``[0,1]``、各类之和为 1）。
+
+    MaskFormer/Mask2Former 的官方语义分数是
+    ``sum_q softmax(pred_logits)[..., :C]_q * sigmoid(pred_masks[q])``：多个 query
+    预测同一类时单类分数可超过 1，逐像素各类之和也一般不为 1。为得到「每类概率图」
+    语义，这里按像素做类别维归一化（``p_c / sum_c p_c``）；argmax 与官方未归一化
+    分数完全等价（`BUG-027`）。
+
+    全零像素（极端 logits 下前景概率全部下溢）回退为均匀分布，保证始终是合法概率
+    分布且不产生除 0 的 NaN；计算在 float32 上进行，输出 dtype 与输入一致。
+    """
+    dtype = semantic_map.dtype
+    weights = semantic_map.float()
+    total = weights.sum(dim=1, keepdim=True)
+    tiny = torch.finfo(weights.dtype).tiny
+    normalized = weights / total.clamp_min(tiny)
+    uniform = torch.full_like(weights, 1.0 / max(weights.shape[1], 1))
+    return torch.where(total > 0, normalized, uniform).to(dtype)
+
+
+def maskformer_semantic_probs(
+    pred_logits: torch.Tensor,
+    pred_masks: torch.Tensor,
+    num_classes: Optional[int] = None,
+) -> torch.Tensor:
+    """MaskFormer/Mask2Former 语义概率图 ``(B, C, h, w)``（`BUG-027` 统一口径）。
+
+    官方 MaskFormer/Mask2Former 语义分数为
+    ``sum_q softmax(pred_logits)[..., :C]_q * sigmoid(pred_masks[q])``；本函数返回其
+    逐像素类别归一化后的概率分布：每个元素值域 ``[0,1]``、同一像素各类之和为 1，
+    且 argmax 与官方未归一化分数一致（见 :func:`normalize_semantic_probs`）。
+
+    Args:
+        pred_logits: ``(B, Q, C+1)`` 原始类别 logits（最后一维为背景）。
+        pred_masks: ``(B, Q, h, w)`` 原始 mask logits（内部做 ``sigmoid``）。
+        num_classes: 前景类别数 ``C``；缺省取 ``pred_logits.shape[-1] - 1``。
+
+    Returns:
+        语义概率图 ``(B, C, h, w)``；``pred_logits`` / ``pred_masks`` 本身的 logits
+        语义不变。
+    """
+    probs = torch.softmax(pred_logits, dim=-1)
+    if num_classes is None:
+        num_classes = int(probs.shape[-1]) - 1
+    probs = probs[..., : int(num_classes)]
+    masks = pred_masks.sigmoid()
+    raw = torch.einsum("bqc,bqhw->bchw", probs, masks)
+    return normalize_semantic_probs(raw)
 
 
 def maskformer_decode(

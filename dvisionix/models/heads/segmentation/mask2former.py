@@ -9,7 +9,7 @@ import torch.nn.functional as F
 
 from ....registry import HEADS, NECKS
 from ...base import BaseModel
-from ...postprocess import maskformer_decode
+from ...postprocess import maskformer_decode, maskformer_semantic_probs
 
 
 @HEADS.register()
@@ -29,6 +29,9 @@ class Mask2FormerHead(BaseModel):
 
     输出契约与 MaskFormerHead full 模式一致（pred_logits / pred_masks / semantic_logits），
     可复用 MaskFormerLoss（支持真实实例 GT）与 maskformer_decode / panoptic_decode。
+    ``semantic_logits`` 是语义概率图：官方语义分数 ``sum_q P(class=q) * sigmoid(mask_q)``
+    按像素类别归一化（值域 [0,1]、每像素类别和为 1），与 MaskFormerHead 统一口径
+    （`BUG-027`）；``pred_logits`` / ``pred_masks`` 仍是 logits。
     """
 
     input_style = "multi_scale"  # 多尺度输入（装配器注入 in_channels_list）
@@ -71,7 +74,7 @@ class Mask2FormerHead(BaseModel):
         self.mask_embed = nn.Linear(d_model, d_model)
 
     def forward(self, feats):
-        """Mask2FormerHead 前向：特征 -> full 模式返回 {pred_logits, pred_masks, semantic_logits}，否则返回语义 logits (B,C,H,W)。"""
+        """Mask2FormerHead 前向：特征 -> full 模式返回 {pred_logits, pred_masks, semantic_logits}，否则返回语义概率图 (B,C,H,W)。"""
         if not isinstance(feats, (list, tuple)):
             feats = [feats]
         feats_ms = self.pixel_decoder(feats)  # 多尺度，最精细在前
@@ -103,8 +106,9 @@ class Mask2FormerHead(BaseModel):
             mask_embeds = self.mask_embed(tgt)
             mask_logits = self._predict_masks(mask_embeds, feats_ms)
 
-        probs = torch.softmax(class_logits, dim=-1)[:, :, : self.num_classes]  # (B, Q, C)
-        semantic = torch.einsum("bqc,bqhw->bchw", probs, mask_logits.sigmoid())
+        # 语义概率图：官方语义分数按像素类别归一化（值域 [0,1]、每像素各类和为 1），
+        # 与 MaskFormerHead 及 predictor/panoptic_decode 的消费口径统一（BUG-027）。
+        semantic = maskformer_semantic_probs(class_logits, mask_logits, self.num_classes)
         if self.output_mode == "full":
             return {
                 "pred_logits": class_logits,

@@ -19,7 +19,9 @@ class MaskFormerTask(BaseTask):
     """实例分割任务（Mask2Former 风格）。
 
     要求模型输出 full 模式 dict（MaskFormerHead output_mode="full"，或 SegmentationModel 透传）：
-    {"pred_logits": (B, Q, C+1), "pred_masks": (B, Q, H, W), "semantic_logits": (B, C, H, W)}。
+    {"pred_logits": (B, Q, C+1), "pred_masks": (B, Q, H, W), "semantic_logits": (B, C, H, W)}；
+    其中 ``pred_logits`` / ``pred_masks`` 为原始 logits，``semantic_logits`` 为语义概率图
+    （值域 [0,1]，`BUG-027`）。
 
     默认损失：MaskFormerLoss（匈牙利匹配 + CE + mask BCE + Dice）；默认指标：MaskAveragePrecision（mask mAP）。
     """
