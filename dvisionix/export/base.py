@@ -31,7 +31,7 @@ import os
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING, Any, ClassVar, Dict, List, Optional
 
-from ..errors import ConfigError
+from ..errors import ConfigError, ExportError
 from ..registry import Registry
 
 if TYPE_CHECKING:  # pragma: no cover - 仅用于类型检查，避免导出层在导入期拉起推理依赖
@@ -147,11 +147,20 @@ class ExportResult:
 
         Args:
             path: sidecar 输出路径；父目录不存在时自动创建。
+
+        Raises:
+            ExportError: 目录创建或写盘失败（``BUG-053``：导出产物错误统一为领域异常）。
         """
         parent = os.path.dirname(os.path.abspath(path))
-        os.makedirs(parent, exist_ok=True)
-        with open(path, "w", encoding="utf-8") as handle:
-            json.dump(self.to_dict(), handle, indent=2, ensure_ascii=False)
+        try:
+            os.makedirs(parent, exist_ok=True)
+            with open(path, "w", encoding="utf-8") as handle:
+                json.dump(self.to_dict(), handle, indent=2, ensure_ascii=False)
+        except OSError as exc:
+            raise ExportError(
+                f"导出 sidecar 写入失败: {path}（{exc}）",
+                hint="请检查输出目录写权限与磁盘空间，或换一个 --output 路径",
+            ) from exc
 
     @classmethod
     def load(cls, path: str) -> "ExportResult":
@@ -162,9 +171,38 @@ class ExportResult:
 
         Returns:
             还原后的导出结果。
+
+        Raises:
+            ExportError: 文件不存在/不可读、不是合法 JSON，或 sidecar 结构非法
+                （``BUG-053``：导出产物错误统一为领域异常；``from_dict`` 本身仍保持
+                ``TypeError``/``KeyError`` 文档契约）。
         """
-        with open(path, "r", encoding="utf-8") as handle:
-            return cls.from_dict(json.load(handle))
+        try:
+            with open(path, "r", encoding="utf-8") as handle:
+                data = json.load(handle)
+        except FileNotFoundError as exc:
+            raise ExportError(
+                f"导出 sidecar 不存在: {path}",
+                hint="确认导出产物路径；sidecar 默认写在 <model>.json（如 model.onnx.json）",
+            ) from exc
+        except OSError as exc:
+            raise ExportError(
+                f"导出 sidecar 读取失败: {path}（{exc}）",
+                hint="请检查文件权限与编码（要求 UTF-8）",
+            ) from exc
+        except json.JSONDecodeError as exc:
+            raise ExportError(
+                f"导出 sidecar 不是合法 JSON: {path}（{exc.msg}，第 {exc.lineno} 行）",
+                hint="请重新导出生成 sidecar，不要手工编辑",
+            ) from exc
+        try:
+            return cls.from_dict(data)
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ExportError(
+                f"导出 sidecar 结构非法: {path}（{type(exc).__name__}: {exc}）",
+                hint="sidecar 应由 ExportResult.save 生成（至少含 path/format/"
+                "input_names/input_shapes/output_names）；请重新导出",
+            ) from exc
 
     def __str__(self) -> str:
         """返回导出文件路径，兼容把结果直接当字符串使用的旧代码。"""

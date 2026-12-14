@@ -16,6 +16,7 @@ import pytest
 import dvisionix.metrics  # noqa: F401
 import dvisionix.models  # noqa: F401
 import dvisionix.training  # noqa: F401
+from dvisionix.errors import RegistryError
 from dvisionix.registry import LOSSES, METRICS, MODELS, TASKS, Registry, build_from_cfg
 
 
@@ -43,16 +44,17 @@ def test_register_with_alias():
 
 
 def test_missing_key_raises():
+    """BUG-053：未注册键改抛领域异常 RegistryError（不再抛裸 KeyError）。"""
     reg = Registry("t")
-    with pytest.raises(KeyError):
+    with pytest.raises(RegistryError):
         reg.get("nope")
-    with pytest.raises(KeyError):
+    with pytest.raises(RegistryError):
         reg.build({"type": "nope"})
 
 
 def test_build_requires_type():
     reg = Registry("t")
-    with pytest.raises(KeyError):
+    with pytest.raises(RegistryError):
         reg.build({"a": 1})
 
 
@@ -63,7 +65,7 @@ def test_duplicate_register_raises():
         pass
 
     reg.register(Baz)
-    with pytest.raises(KeyError):
+    with pytest.raises(RegistryError):
         reg.register(Baz)
 
 
@@ -160,7 +162,7 @@ def test_unregistered_name_is_not_consumed_as_selector():
 
     reg.register(NeedsName, name="needs_name")
     # 只有构造参数 name、没有 type：必须报「缺少 type」，而不是猜注册名
-    with pytest.raises(KeyError, match="type"):
+    with pytest.raises(RegistryError, match="type"):
         reg.build({"name": "resnet18"})
     # 显式给出 type 后，name 正常透传
     assert reg.build({"type": "needs_name", "name": "resnet18"}).name == "resnet18"

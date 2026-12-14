@@ -18,8 +18,32 @@
     model = MODELS.build({"type": "MyModel", "num_classes": 10})
 """
 
+import difflib
 import warnings
 from typing import Any, Callable, Dict, Iterable, Optional
+
+from dvisionix import errors as _errors
+
+# 说明：``registry`` 与 ``errors`` 同属基础设施层，``errors`` 是所有层的共同底座；
+# 注册表抛 ``RegistryError`` 才能让调用方用 ``except DVisionixError`` 统一捕获（BUG-053）。
+# 别名让 ``raise RegistryError(...)`` 保持可静态识别（tools/gen_docs_inventory.py 按
+# ``raise <Name>`` 统计异常使用次数），同时避免同层 import 的 R2 误报。
+RegistryError = _errors.RegistryError
+
+
+def _closest_name(key: str, candidates: Iterable[str]) -> Optional[str]:
+    """返回与 ``key`` 拼写最接近的已注册名（报错 hint 用）；无相近项返回 None。"""
+    matches = difflib.get_close_matches(str(key), sorted(set(candidates)), n=1, cutoff=0.6)
+    return matches[0] if matches else None
+
+
+def _format_available(names: Iterable[str], limit: int = 60) -> str:
+    """把已注册名格式化为可读列表（过长时截断并加省略号；空表返回 ``<无>``）。"""
+    ordered = sorted(set(names))
+    if not ordered:
+        return "<无>"
+    shown = ", ".join(ordered[:limit])
+    return shown + (" ..." if len(ordered) > limit else "")
 
 
 class Registry:
@@ -49,11 +73,17 @@ class Registry:
         return self._registry.keys()
 
     def get(self, key: str) -> Callable[..., Any]:
-        """按名称获取已注册组件；未注册时抛出 KeyError。"""
+        """按名称获取已注册组件；未注册时抛出 ``RegistryError``（含可用名与拼写建议）。"""
         if key not in self._registry:
-            raise KeyError(
-                f'"{key}" is not registered in registry "{self._name}". '
-                f"Available: {sorted(self._registry.keys())}"
+            available = sorted(self._registry.keys())
+            hint = f"registry {self._name!r} 已注册: {_format_available(available)}"
+            suggestion = _closest_name(str(key), available)
+            if suggestion:
+                hint = f"是否想用 {suggestion!r}？" + hint
+            hint += "；请检查配置里的 type 拼写，或先 import 对应子模块完成注册"
+            raise RegistryError(
+                f'"{key}" is not registered in registry "{self._name}". ' f"Available: {available}",
+                hint=hint,
             )
         return self._registry[key]
 
@@ -75,11 +105,20 @@ class Registry:
         """
 
         def _do_register(target: Callable[..., Any]) -> Callable[..., Any]:
-            key = name or getattr(target, "__name__", None)
-            if key is None:
-                raise ValueError("Cannot infer a name for the registered object.")
+            key = name if name is not None else getattr(target, "__name__", None)
+            if not isinstance(key, str) or not key.strip():
+                raise RegistryError(
+                    f"Cannot infer a valid name for the registered object "
+                    f"(name={name!r}, registry={self._name!r}).",
+                    hint="请显式传 name：@REG.register(name='my_component')；"
+                    "或确保被注册类/函数有非空 __name__",
+                )
             if key in self._registry and not force:
-                raise KeyError(f'"{key}" is already registered in registry "{self._name}".')
+                raise RegistryError(
+                    f'"{key}" is already registered in registry "{self._name}".',
+                    hint=f"registry {self._name!r} 已有同名注册 {key!r}；请换一个 name，"
+                    "或确认可安全覆盖时传 force=True",
+                )
             self._registry[key] = target
             return target
 
@@ -106,7 +145,11 @@ class Registry:
         ``default_kwargs`` 会被配置覆盖。
         """
         if not isinstance(cfg, dict):
-            raise TypeError(f"cfg must be a dict, got {type(cfg)}")
+            raise RegistryError(
+                f"cfg must be a dict, got {type(cfg)}",
+                hint=f"registry {self._name!r}.build 需要配置字典，"
+                "例如 {'type': '<已注册名>', ...}（或 build_from_cfg(cfg, registry)）",
+            )
         cfg = dict(cfg)
 
         obj_type = cfg.pop("type", None)
@@ -126,16 +169,22 @@ class Registry:
                     stacklevel=2,
                 )
         if obj_type is None:
-            raise KeyError(
+            raise RegistryError(
                 'cfg must contain a "type" field '
-                '(legacy "name" and explicit "_name_" are also accepted)'
+                '(legacy "name" and explicit "_name_" are also accepted)',
+                hint=f"registry {self._name!r} 的配置必须写 type（旧写法 _name_ 或"
+                "已注册名形式的 name 仍兼容）；例如 {type: <已注册名>, ...}。"
+                f"已注册: {_format_available(self._registry.keys())}",
             )
         if isinstance(obj_type, str):
             builder = self.get(obj_type)
         elif callable(obj_type):
             builder = obj_type
         else:
-            raise TypeError(f"cfg[type] must be str or callable, got {type(obj_type)}")
+            raise RegistryError(
+                f"cfg[type] must be str or callable, got {type(obj_type)}",
+                hint="type 需为已注册名字符串，或可直接调用的类/函数对象（例如 type: simple_cnn）",
+            )
 
         kwargs = dict(default_kwargs)
         kwargs.update(cfg)

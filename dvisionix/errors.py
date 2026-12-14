@@ -96,5 +96,11 @@ class InferenceError(DVisionixError):
     """
 
 
-class ExportError(DVisionixError):
-    """模型导出（ONNX 等）失败或导出产物校验不通过。"""
+class ExportError(DVisionixError, RuntimeError):
+    """模型导出（ONNX 等）失败或导出产物校验不通过。
+
+    同时继承 ``RuntimeError``：``BUG-053`` 之前导出/校验执行失败以 torch /
+    onnxruntime 的 ``RuntimeError`` 形式抛出，既有调用方与测试按 ``RuntimeError``
+    捕获；保留该兼容性，同时可用 ``except ExportError`` 或 ``except DVisionixError``
+    精确/统一捕获。
+    """

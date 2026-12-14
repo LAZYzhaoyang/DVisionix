@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 import torch
 import torch.nn as nn
 
+from ..errors import ExportError
 from ..utils import get_logger
 from .base import EXPORTERS, BaseExporter, ExportResult, VerifyReport
 
@@ -266,30 +267,55 @@ class ONNXExporter(BaseExporter):
             # BatchNorm / Dropout 会被写进 ONNX，导出结果与 PyTorch eval 不一致
             # （`BUG-042`）。`_temporary_eval` 在 finally 中恢复原设备与 train/eval
             # 状态，因此异常路径也不会把调用方模型留在 eval（`DR-MODEL-02`）。
-            with self._temporary_eval():
-                torch.onnx.export(
-                    self.model,
-                    args,
-                    output_path,
-                    opset_version=opset_version,
-                    input_names=input_names,
-                    output_names=output_names,
-                    dynamo=True,
-                )
+            try:
+                with self._temporary_eval():
+                    torch.onnx.export(
+                        self.model,
+                        args,
+                        output_path,
+                        opset_version=opset_version,
+                        input_names=input_names,
+                        output_names=output_names,
+                        dynamo=True,
+                    )
+            except ImportError:
+                raise
+            except Exception as exc:
+                # BUG-053：导出执行失败统一为 ExportError（保留原始原因链；
+                # ExportError 同时继承 RuntimeError，兼容既有按 RuntimeError 捕获的调用方）。
+                raise ExportError(
+                    f"ONNX 导出失败（backend='dynamo'，输出 {output_path}）: "
+                    f"{type(exc).__name__}: {exc}",
+                    hint="请检查模型 forward 是否可被 torch.export 追踪（避免动态控制流/非张量输出）、"
+                    "确认 opset 与输入形状，并确认已安装 onnxscript；也可改用 backend='trace'",
+                ) from exc
         else:
-            with self._temporary_eval():
-                torch.onnx.export(
-                    self.model,
-                    args,
-                    output_path,
-                    export_params=True,
-                    opset_version=opset_version,
-                    do_constant_folding=True,
-                    input_names=input_names,
-                    output_names=output_names,
-                    dynamic_axes=dynamic_axes if dynamic_axes else None,
-                    dynamo=False,
-                )
+            try:
+                with self._temporary_eval():
+                    torch.onnx.export(
+                        self.model,
+                        args,
+                        output_path,
+                        export_params=True,
+                        opset_version=opset_version,
+                        do_constant_folding=True,
+                        input_names=input_names,
+                        output_names=output_names,
+                        dynamic_axes=dynamic_axes if dynamic_axes else None,
+                        dynamo=False,
+                    )
+            except ImportError:
+                raise
+            except Exception as exc:
+                # BUG-053：同上；trace 后端失败通常来自不可追踪的 forward、非法 opset
+                # 或缺失 onnx 依赖（ImportError 已单独放行）。
+                raise ExportError(
+                    f"ONNX 导出失败（backend='trace'，输出 {output_path}）: "
+                    f"{type(exc).__name__}: {exc}",
+                    hint="请检查模型 forward 是否可被 torch.onnx 追踪（避免动态控制流/非张量输出）、"
+                    "确认 opset/输入形状/输出名与 dynamic_axes 配置，并确认已安装 onnx"
+                    "（pip install onnx）；dynamo 后端还需 onnxscript",
+                ) from exc
 
         dummy_input_shapes = [list(t.shape) for t in self.dummy_inputs]
         result = ExportResult(
@@ -444,6 +470,9 @@ class ONNXExporter(BaseExporter):
             ValueError: ``num_samples`` 不是正整数（``< 1``、bool、浮点、字符串、
                 ``None`` 等）。``BUG-046``：0 样本曾跳过循环并返回 ``passed=True``
                 假通过，现在在入口直接拒绝。
+            ExportError: 校验执行失败（ONNX 文件无法加载、onnxruntime 推理报错、
+                PyTorch 与 ONNX 输出数量不一致；``BUG-053``）。``ExportError`` 同时
+                继承 ``RuntimeError``，既有按 ``RuntimeError`` 捕获的调用方保持兼容。
         """
         # 入口先校验参数（早于 onnxruntime 惰性导入）：`BUG-046` 修复前
         # num_samples=0 时 `range(0)` 不执行、all_passed 保持 True → 假通过。
@@ -472,7 +501,15 @@ class ONNXExporter(BaseExporter):
 
         import numpy as np
 
-        session = ort.InferenceSession(onnx_path, providers=["CPUExecutionProvider"])
+        try:
+            session = ort.InferenceSession(onnx_path, providers=["CPUExecutionProvider"])
+        except Exception as exc:
+            # BUG-053：校验阶段加载 ONNX 失败统一为 ExportError
+            raise ExportError(
+                f"ONNX 校验失败：无法加载 ONNX 文件 {onnx_path}" f"（{type(exc).__name__}: {exc}）",
+                hint="确认导出产物已生成且未损坏（可重新 export）；检查 opset 与 onnxruntime "
+                "版本是否兼容；如只需导出可跳过 verify",
+            ) from exc
         onnx_input_names = [inp.name for inp in session.get_inputs()]
         onnx_output_names = [out.name for out in session.get_outputs()]
 
@@ -488,12 +525,23 @@ class ONNXExporter(BaseExporter):
 
                 # CUDA / 需要梯度的张量必须 detach 且搬到 CPU 才能转 numpy
                 feed = {name: t.detach().cpu().numpy() for name, t in zip(onnx_input_names, dummy)}
-                onnx_outs = session.run(None, feed)
+                try:
+                    onnx_outs = session.run(None, feed)
+                except Exception as exc:
+                    raise ExportError(
+                        f"ONNX 校验失败：onnxruntime 推理出错（{type(exc).__name__}: {exc}）",
+                        hint="确认导出输入名/形状与 dummy 输入一致，且 onnxruntime 与 opset 兼容；"
+                        "可重新 export 后再 verify",
+                    ) from exc
 
                 if len(torch_outs) != len(onnx_outs):
-                    raise ValueError(
-                        f"输出数量不一致：PyTorch {len(torch_outs)} 个，ONNX {len(onnx_outs)} 个。"
-                        f"（zip 会静默截断，因此这里直接报错）"
+                    # BUG-053：PyTorch 与 ONNX 输出数量不一致属于校验失败 → ExportError
+                    raise ExportError(
+                        f"ONNX 校验失败：输出数量不一致：PyTorch {len(torch_outs)} 个，"
+                        f"ONNX {len(onnx_outs)} 个。"
+                        f"（zip 会静默截断，因此这里直接报错）",
+                        hint="确认导出时的 output_names 与模型输出结构一致，重新导出后再 verify；"
+                        "若模型输出数量随输入变化，请改用固定输出结构的模型或跳过 verify",
                     )
 
                 for out_idx, (torch_out, onnx_out) in enumerate(zip(torch_outs, onnx_outs)):
