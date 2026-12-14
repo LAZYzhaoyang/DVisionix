@@ -61,7 +61,7 @@ sequenceDiagram
 |---|---|---|---|---|
 | `ProgressBar` | Trainer 默认 | `on_epoch_begin`、`on_batch_end`、`on_epoch_end` | console 进度与 batch/epoch 摘要 | — |
 | `ModelCheckpoint` | `build_callbacks`（总是构建） | `on_epoch_end` | 按 `checkpoint.monitor`/`mode` 写 `best.pt`；`save_last` 写 `last.pt`；可选 `filename` 模板与 `save_every_n_epochs`/`max_epoch_checkpoints` | monitor 键不存在则 best 永不产出（`DR-TRAIN-03`） |
-| `EarlyStopping` | `training.early_stopping.enabled` | `on_epoch_end` | patience/min_delta 判定；`restore_best_weights` 从磁盘恢复 best | 仅 rank0 决策并广播；DDP/compile 下从磁盘恢复会静默失败（`BUG-029`） |
+| `EarlyStopping` | `training.early_stopping.enabled` | `on_epoch_end` | patience/min_delta 判定；`restore_best_weights` 优先内存快照，resume 后回退磁盘 `best.pt` | 仅 rank0 决策并广播；恢复作用在**未包装**模型（自动剥 `module.`/`_orig_mod.` 前缀，覆盖率过低明确报错），rank0 恢复后 `on_train_end` 广播完整 state_dict（`BUG-029` fixed@440e43a） |
 | `EMA` | `training.ema.enabled` | `on_train_begin`、`on_batch_end`、`on_validation_begin/end`、`on_train_end` | 只为浮点参数/buffer 建影子；验证期换入 EMA、结束恢复；warmup decay；影子随模型设备重建（resume/搬设备自愈）；可选 `ema_last.pt`（恒 CPU float） | 按 micro-batch 更新（`BUG-034`）；`ema_last.pt` 无 rank0 守卫（`BUG-055`）；GPU+resume 设备不匹配已修（`BUG-004` fixed@3ffe6cc） |
 | `DistillCallback` | **仅编程式**（需教师权重实例，配置不支持） | `on_train_begin`、`on_batch_begin`、`on_epoch_end` | logits/特征蒸馏，把教师输出挂到 `trainer.teacher_logits` | 无配置入口（`TD-009`）、无测试覆盖 = 文档能力与配置路径脱节 |
 
@@ -86,9 +86,9 @@ sequenceDiagram
 |---|---|---|---|
 | AMP | `training.amp` | 仅 CUDA 生效：`torch.autocast(device_type=cuda)` + `GradScaler`；裁剪前 `unscale_` | CPU 上永远关闭；`test_amp_numerics` 的 CUDA 用例在 CPU-only CI 被 skip，AMP 数值链路零 CI 验证 |
 | 梯度累积 | `training.accumulate_grad_batches` | 每 micro-batch loss / **所在窗口实际长度** 后 backward；窗口满或最后一个 batch 时 step | 分母不是固定累积步数（`DR-TRAIN-06`）；EMA 按 micro-batch 更新（`BUG-034`） |
-| 梯度裁剪 | `training.gradient_clip_val` | `clip_grad_norm_`；配合 scaler 时先 unscale | `gradient_clip_value` 虽被 `Trainer` 接受但**未从配置接线**（`BUG-054`、`BUG-050`） |
+| 梯度裁剪 | `training.gradient_clip_val` | `clip_grad_norm_`；配合 scaler 时先 unscale | 值裁剪是**编程式**参数 `Trainer(gradient_clip_value=…)`（已校验确有该形参），**不是配置键**；`training.gradient_clip_value` 写了无效（`BUG-054`） |
 | 梯度累积 + DDP | — | 每 micro-batch 仍会触发 DDP 梯度同步（`no_sync` 未使用） | 通信量随累积步数线性增长，属性能债不是正确性问题 |
-| `torch.compile` | `training.compile` | DDP 包装前编译；失败告警降级为普通模型 | 承诺只覆盖构造期（`BUG-035`）；与 EMA/早停恢复组合有坑（`BUG-029`） |
+| `torch.compile` | `training.compile` | DDP 包装前编译；失败告警降级为普通模型 | 降级承诺只覆盖构造期（`BUG-035`，P2 open）；早停恢复已会剥 `_orig_mod.` 前缀（`BUG-029` fixed@440e43a）；与 EMA 的交互仍需真机验证（`TD-040`） |
 | channels_last | `training.channels_last` | `model.to(memory_format=channels_last)`，失败告警忽略 | 与部分自定义算子组合可能无收益 |
 | 非阻塞搬运 | `training.non_blocking` | 写入 `task.non_blocking`，Task 搬 batch 时透传 | 仅配合 `training.pin_memory=true` 才有收益；CPU 上无副作用 |
 
@@ -103,14 +103,16 @@ sequenceDiagram
 | `optimizer_state_dict` / `scheduler_state_dict` / `scaler_state_dict` | 训练状态 | scheduler 无 `state_dict` 时省略 |
 | `rng_state` | Python/NumPy/Torch（CPU/各 GPU）RNG | resume 的随机性一致；worker RNG 未保存（`BUG-033`） |
 | `callbacks_state_dict` / `task_state_dict` | 回调与任务状态 | 仅实现 `state_dict` 的回调/任务会进盘 |
-| `schema_version` / `task_type` / `model_type` / `config_hash` | 兼容性元信息 | 加载时校验 |
+| `history` / `history_epochs` | 训练历史与每行对应的**绝对 epoch** | schema v2 新增（`BUG-028` fixed@b4a046f）；resume 写回「前 + 后」完整 history、`best_epoch` 用绝对 epoch |
+| `schema_version` / `task_type` / `model_type` / `config_hash` | 兼容性元信息 | 加载时校验；当前 `CHECKPOINT_SCHEMA_VERSION = 2` |
 
 加载语义（`Trainer.load_checkpoint`，`DR-TRAIN-11`）：
 
 - 一律先 `torch.load(map_location="cpu")`——RNG 状态必须在 CPU，若整份搬到 GPU，`set_rng_state` 会抛 "RNG state must be a torch.ByteTensor"。
 - 默认 `trusted=True`（断点续训必须 pickle 优化器/RNG）；只读权重请用 `load_backbone`（默认 `weights_only=True`）。
 - 拒绝：schema 版本高于当前、`task_type`/`model_type` 不匹配、`config_hash` 不匹配（可用 `allow_config_mismatch=True` 显式放行）、`model_state_dict` 含非张量、纯 `state_dict` 当完整 checkpoint。
-- 顺序：校验 → 挂模型 → 加载 model/optimizer/scheduler/scaler/callbacks/task/RNG → 更新 epoch/step。
+- **schema v2（v2.0.2 起）**：新增 `history`/`history_epochs`；v1 旧文件缺少这些字段时按空历史加载（并推断续训起始绝对 epoch），**向后兼容**；外部工具/旧加载器读取 v2 checkpoint 需按 `schema_version` 升级。
+- 顺序：校验 → 挂模型 → 加载 model/optimizer/scheduler/scaler/callbacks/task/RNG/history → 更新 epoch/step。
 
 ### 2.6 工作目录命名
 
@@ -125,7 +127,7 @@ sequenceDiagram
 | 产物 | 位置 | 归属 | 要点 |
 |---|---|---|---|
 | `history.csv` | `work_dir/` | rank0 | 无 epoch 列，**行序即 epoch**；列是各 epoch 键的并集；epoch 指标带 `train_`/`val_` 前缀（`DR-ART-02`） |
-| `best_metrics.csv` | `work_dir/` | rank0 | 单行 + `best_epoch`（**history 内相对下标**）；monitor 键缺失时不写（`DR-ART-03`） |
+| `best_metrics.csv` | `work_dir/` | rank0 | 单行 + `best_epoch`（**绝对 epoch**，v2.0.2 起；monitor 键缺失时不写，`DR-ART-03`） |
 | `events.jsonl` | `work_dir/logs/` | rank0 | 事件流：`metrics`/`train_end` 等（`DR-ART-04`） |
 | 文本日志 | `work_dir/logs/<logger>_<timestamp>.log` | 各 rank 本地 | console 摘要 + 文件 |
 | TensorBoard | `work_dir/tb/` | rank0 | tag 形如 `epoch/<metric>`（`DR-ART-05`） |
@@ -148,7 +150,7 @@ sequenceDiagram
 | DDP sampler | `DR-TRAIN-07` | train/val 都换 `DistributedSampler`；`drop_last=True`；val 每 rank 0 batch 直接 raise；`set_epoch` |
 | seed 策略 | `DR-TRAIN-08` | 入口 seed 保证各 rank 模型初始化一致；`fit` 内 `seed+rank` |
 | workdir 命名 | `DR-TRAIN-09` | 时间戳-哈希 / torchrun 确定性哈希；工作目录在库外 |
-| checkpoint schema | `DR-TRAIN-10`、`DR-TRAIN-11`、`DR-TRAIN-12` | 字段固定、版本/类型/哈希校验、包装前缀剥离 |
+| checkpoint schema | `DR-TRAIN-10`、`DR-TRAIN-11`、`DR-TRAIN-12` | `schema_version=2`、版本/类型/哈希校验、包装前缀剥离；v2 新增 history 持久化与绝对 epoch |
 | DDP 指标与调度语义 | `DR-TRAIN-13` | 验证标量按样本数加权全局化、各 rank 一致；scheduler 仅 rank0 step 并广播 LR/状态（`BUG-002/003` fixed）；`train_*` 标量仍本地分片（`TD-034`） |
 | 契约校验时机 | `DR-TRAIN-14` | 训练前（模型/数据）与首个训练 batch（字段）；顺序在 wrap 之前 |
 
@@ -161,24 +163,26 @@ sequenceDiagram
 
 ## 5. 已知缺口：多卡缺陷清单
 
-下表只列**仍未修**的 P1/P2 缺陷（P0 批次 `BUG-001`…`BUG-010` 已修复，见 `ADR-0012` 与
-[bugs.md](../todo/bugs.md) 的 `fixed` 记录）；严重度、证据行号与目标版本见 `docs/todo/bugs.md`。
+**v2.0.2 / v2.1 已修复（行为变更，见 `ADR-0012` 与 [bugs.md](../todo/bugs.md) 的 `fixed` 记录）**：
 
-| BUG | 严重度 | 影响 |
+- `BUG-001`（DDP 验证 decode 自动 unwrap）、`BUG-002`（验证标量全局加权）、`BUG-003`（scheduler 仅 rank0 step + 广播）、`BUG-004`（EMA resume 设备）、`BUG-010`（DDP 下 `best.onnx` 仅 rank0）。
+- `BUG-028`（checkpoint schema v2：history 持久化、resume 合并写入、`best_epoch` 绝对 epoch）、`BUG-029`（EarlyStopping unwrap 恢复 + rank0 广播）、`BUG-024`（Mask2Former 全层，DDP 可默认 `find_unused_parameters=false`）。
+
+**仍未修的 DDP / 训练工程项**（严重度、证据行号与目标版本见 `docs/todo/bugs.md` / `tech-debt.md`）：
+
+| ID | 严重度 | 影响 |
 |---|---|---|
-| `BUG-028` | P1 | resume 后 `history.csv`/`best_metrics.csv` 被覆盖；`best_epoch` 变相对下标 |
-| `BUG-029` | P1 | EarlyStopping 从磁盘恢复 best 在 DDP/compile 下静默不加载；非 rank0 不恢复 |
 | `BUG-032` | P2 | `DistributedSampler` 未 `drop_last`：padding 复制样本、val 指标口径偏移 |
 | `BUG-033` | P2 | resume RNG：rank0 状态广播所有 rank、worker RNG 未保存 |
 | `BUG-034` | P2 | EMA 在累积窗口内按 micro-batch 更新，等效 decay 被幂次化 |
+| `BUG-035` | P2 | one_cycle 语义/compile 降级承诺只覆盖构造期/scheduler monitor 静默不 step |
 | `BUG-055` | P2 | `ema_last.pt` 无 rank0 守卫，DDP 多 rank 竞争写 |
+| `TD-034` | — | `train_*` epoch 标量仍为各 rank 本地分片（验证标量已全局） |
+| `TD-037` | — | Mask2Former 多尺度融合的 CPU 训练开销增加**已获用户接受**，GPU 相对开销待补测 |
+| `TD-040` | — | P1 新增 DDP 语义（schema v2 history 合并、早停广播、Mask2Former 全层）仅 CPU gloo 2 rank 验证，NCCL/多机未覆盖 |
+| `TD-041` | — | PANet 同 stride 组合下 `downsample_convs` 成为未使用参数 |
 
-已修复（v2.0.2 P0 批次，`ADR-0012`）：`BUG-001`（DDP 验证 decode）、`BUG-002`（验证标量
-全局化）、`BUG-003`（scheduler rank0+广播）、`BUG-004`（EMA resume 设备）、`BUG-010`
-（DDP 下 `best.onnx` 仅 rank0）。仍待处理的相邻缺口：`TD-034`（`train_*` 标量仍分片）、
-`BUG-035`（one_cycle 语义/compile 降级承诺/scheduler monitor 静默不 step）、
-`BUG-036`（`LinearEvalTask` 无默认指标 + monitor 失效导致永不产出 best）、
-`BUG-050`（配置键未接线/误告警）。**在 GPU/DDP 上做结论前先查 `docs/todo/bugs.md` 的状态列。**
+**在 GPU/DDP 上做结论前先查 `docs/todo/bugs.md` 的状态列。**
 
 ## 6. 相关文档
 

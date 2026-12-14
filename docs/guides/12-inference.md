@@ -17,13 +17,16 @@
 | 结果 JSON / 可视化 | `Results.to_json` / `Results.visualize` / `--save-json` / `--save-vis` | 每个任务统一字段 |
 | 只复用预处理 | `PreprocessPipeline.from_task(task_type, image_size)` | 不构建模型、不加载权重 |
 
-**不适用**：多任务分类与 SimCLR（`build_predictor` 抛 `ConfigError`，LIM-002）；MaskFormer/Mask2Former full/实例/全景分割经 CLI 推理（BUG-044）；ONNX/TensorRT 推理与批量吞吐（LIM-004、LIM-017）；letterbox/padding 输入（BUG-043）。
+**不适用**：多任务分类与 SimCLR（`build_predictor` 抛 `ConfigError`，LIM-002）；ONNX/TensorRT 运行时推理与批量吞吐（LIM-004、LIM-017）。
+
+**v2.1 起已支持**：MaskFormer/Mask2Former full/实例/全景分割经 CLI/`SegmentationPredictor` 推理（`BUG-044` fixed）；letterbox/padding 输入的反变换（`BUG-043` fixed，`PreprocessMeta` 记录 `pad_left`/`pad_top`）。
 
 ## 2. 前置条件
 
 - 项目 conda 环境（`conda activate dvisionix`）；需要 `cv2`、`PIL`、`numpy`、`torch`（推理必需；未做缺失降级）。
 - **checkpoint**：`tools/train.py` 的 `checkpoints/best.pt` / `last.pt` 是完整 Trainer checkpoint（含优化器/RNG 等非张量状态），推理**必须加 `--trusted`**；纯 state_dict（如 `ema_last.pt`）可不加（DR-ART-08，C-INF-05）。
 - **配置一致**：`--config` 必须与训练时一致（模型结构 / `model.num_classes` / `data.image_size`），否则 `load_state_dict(strict=True)` 抛 `CheckpointError`。
+- **checkpoint schema v2（v2.0.2 起）**：完整 Trainer checkpoint 带 `schema_version=2`（新增 `history`/`history_epochs`）；推理侧 `from_checkpoint` 取 `model_state_dict`，不消费 history 字段。若你的外部工具直接解析 checkpoint，请按 `schema_version` 升级——v1 旧文件仍可被 Trainer 读取（历史视为空），但 v2 字段在旧加载器中不可见。
 - **训练入口与产物**见 [05-training.md](05-training.md)；产物布局见 [domain/artifact-contract.md](../domain/artifact-contract.md)。
 
 ## 3. 快速步骤
@@ -61,7 +64,7 @@ Results（boxes/mask 已反变换回原图坐标/尺寸；meta.scale 记录几�
 ```
 
 - `PreprocessSpec`：**静态规格**（`task_type` / `image_size` / `mean` / `std` / `scale`），可 `to_dict`/`from_dict`，也是导出 sidecar 的契约（C-INF-01、C-EXP-08）。
-- `PreprocessMeta`：**单次**元信息（`original_size` / `processed_size` / `scale=(sh,sw)` / `image_path`），反变换只依赖它（C-INF-02）。
+- `PreprocessMeta`：**单次**元信息（`original_size` / `processed_size` / `scale=(sh,sw)` / `pad_left` / `pad_top` / `image_path`），反变换只依赖它（C-INF-02）；`pad_left`/`pad_top` 是 letterbox 在左/上补的像素数，默认 0。
 - 后处理归属：阈值筛选/NMS 全部由**模型自己的 `decode`** 完成（DR-MODEL-03），预测器只做反变换与字段组装。
 
 ### 4.2 CLI 参数（`tools/infer.py`）
@@ -149,7 +152,7 @@ print(meta.original_size, meta.processed_size, meta.scale)
 | `topk` | `list[(class_id, prob)] \| None` | 分类 top-k，概率降序 |
 | `boxes` | `(N,4) float32 \| None` | 检测框 **原图坐标** xyxy，已 clip |
 | `scores` / `labels` | `(N,) float32` / `(N,) int64` | 检测置信度 / 类别 id |
-| `mask` | `(H,W) int64 \| None` | 分割类别图，**原图尺寸** |
+| `mask` | `(H,W) int64 \| None` | 分割类别图，**原图尺寸**（full 模式为语义类别图；实例框/分数/标签写入 `boxes`/`scores`/`labels`） |
 | `meta` | `dict` | `class_names`（预测器给了才有）、分割 `return_probs=True` 的 `probs` |
 
 - 序列化：`to_dict()`（numpy→list，不含原图）、`to_json(path=None)`、`save(path)`（等价 `to_json(path)`）、`Results.load(path)`；**没有** `from_dict` / `save_json`。JSON 不保留 dtype：`load` 后 `probs`/`boxes`/`scores` 为 `float64`，`labels`/`mask` 仍 `int64`（C-INF-04）。
@@ -190,7 +193,15 @@ sw = processed_width  / original_width
 - 分割：先 `argmax(dim=1)` 得到处理分辨率类别图，再 `nearest` 插值到 `meta.original_size`（先 argmax 再上采样，不是先插值 logits）；`return_probs=True` 时另算 `softmax` 双线性上采样写 `meta["probs"]`，其 `argmax(0)` 边界处可能与 `mask` 不一致，类别图以 `mask` 为准。
 - 分类：无几何反变换。
 - `meta.scale` 缺失/非法时退回 `processed_size / original_size` 计算，避免除 0。
-- **预设检测/分割变换是「直接拉伸到正方形」，无 letterbox/padding**，所以 `sh != sw` 必须按轴分别除；自定义 pipeline 若引入补边，`PreprocessMeta` 无 offset 字段 → **无法正确反变换**（BUG-043）。
+- **letterbox/padding 反变换（v2.1 起，`BUG-043` fixed）**：
+
+```text
+检测：x_orig = clip((x_processed - pad_left) / sw, 0, W-1)
+      y_orig = clip((y_processed - pad_top)  / sh, 0, H-1)
+```
+
+  `BoxSyncPad` 会把实际 padding 偏移与 scale 写回 `sample["meta"]`，`PreprocessMeta` 据此还原；无 padding 时 `pad_left=pad_top=0`，与历史结果一致。**自定义 preprocessing 不经过 `BoxSyncPad`/`PreprocessMeta` 时，仍需自己把 offset 填进 meta**，否则无法反变换。
+- 预设检测/分割变换默认是「直接拉伸到正方形」，所以 `sh != sw` 必须按轴分别除；引入补边时按上一行公式。
 
 ### 4.6 颜色约定（容易踩）
 
@@ -213,9 +224,9 @@ CLI 产物（由 `--output` 决定，不写仓库内）：
 | 现象 | 原因 | 处理 |
 |---|---|---|
 | `CheckpointError：... weights_only=True ...` | 完整 Trainer checkpoint 含非张量状态 | 加 `--trusted` / `trusted=True`；或改用纯 state_dict（DR-ART-08） |
-| 检测框整体偏移/缩放错 | 自定义 pipeline 引入 letterbox/padding，meta 无 offset（BUG-043） | 推理与训练都只用预设的拉伸 resize；不要自行加 pad |
-| 递归目录结果互相覆盖 | 输出按 `<stem>` 平铺，同名图片后者覆盖前者（BUG-047） | 保证文件名唯一或分批输入 |
-| MaskFormer/Mask2Former full 模式 CLI 崩溃 | dict 输出被当 tensor `argmax`（BUG-044） | 暂用编程式 `maskformer_decode` 自行处理 |
+| 检测框整体偏移/缩放错 | 自定义 pipeline 引入 letterbox/padding，但没把实际 offset 写进 `PreprocessMeta`/`data["meta"]` | 用 `BoxSyncPad` 自动写回；自定义 padding 时手动填 `pad_left`/`pad_top`（`BUG-043` fixed） |
+| 递归目录结果互相覆盖 | 输出按 `<stem>` 平铺，同名图片后者覆盖前者（BUG-047，P2 未修） | 保证文件名唯一或分批输入 |
+| MaskFormer/Mask2Former full 模式推理报错 | v2.1 前 dict 输出被当 tensor `argmax`（`BUG-044`）；现在按输出类型分派，报错时先看模型是否暴露 `decode`/`pred_logits`+`pred_masks` | 直接走 CLI 或 `SegmentationPredictor`；自定义输出需含 `pred_logits`/`pred_masks` |
 | `ConfigError：不支持的推理任务类型` | 多任务/SimCLR 没有 predictor（LIM-002） | 编程式 `model(images)` 自处理；多任务输出是 `{任务: logits}` |
 | 结果里的类别名不对/没有 | 类别名来源单一：只用 `data.classes` 显式传入，不读 checkpoint/DVX spec（ADR-0007） | 保证配置有 `data.classes`，或 `visualize(class_names=...)` 显式传 |
 | 阈值改不动 | CLI 不暴露阈值、不读 `cfg.task`（BUG-047），检测固定用预测器默认 `0.3/0.5/100` | 需要自定义阈值时用 Python API 构造 `DetectionPredictor(score_threshold=...)` |

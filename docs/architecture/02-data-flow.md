@@ -52,23 +52,24 @@ flowchart TD
 | 检测 `DetectionTask` | `detection`；`image` + `boxes(float32 xyxy 像素)` + `labels(int64)`；空标注是合法负样本 | `DetectionTransforms`：`BoxSyncResize(1.1×)`→`BoxSyncRandomHorizontalFlip`→`BoxSyncRandomCrop`→Normalize→ToTensor/BoxesToTensor（几何同步更新 image/boxes） | `detection_collate`：image stack，boxes/labels 保留 **list** | `GridDetectionLoss`（可配置） | `model.decode(preds, image_hw, score_threshold, iou_threshold, max_detections)` → 内置 COCO 风格 mAP（`DR-BOX-04`、`DR-MODEL-03`） |
 | 分割 `SegmentationTask` | `segmentation`；`image` + `mask(int64 H,W)`；DVX 栅格化背景=0 | `SegmentationTransforms`：`BoxSyncResize(image_size)`（训练 hflip/ColorJitter）→Normalize→ToTensor/MaskToTensor | `segmentation_collate`：image 与 mask 一起 stack | `CrossEntropy(ignore_index=255)` | 无 decode；`logits.argmax(1)` → 预设分割指标（mIoU/pixel acc） |
 | 多任务分类 `MultiTaskClassificationTask` | `multi_task_classification`；`image` + `label(int)` + `task(str)`；每任务独立类别表 | 复用 `ClassificationTransforms` | 默认 collate（`task` 被拼成 `list[str]`） | 每任务 `CrossEntropy`，按 `task_loss_weights` 加权求和 | 无 decode；按任务路由到各自分类头，`{任务: MetricCollection}` 惰性创建；epoch 指标名 `<task>_<metric>` 再带 `val_` 前缀 |
-| SimCLR / 线性评估 | `simclr`（仅自定义/合成数据声明该 `data_type`，DVX 枚举不含；`image1`/`image2` + `SimCLRTransforms` 双视角）/ `classification`（`LinearEvalTask` 冻结骨干） | `SimCLRTask.build_transforms` / `ClassificationTransforms` | 默认 collate | `InfoNCELoss` / `CrossEntropy`（线性头） | 指标同 SimCLR/分类；`LinearEvalTask` 的 monitor 缺口见 `BUG-036` |
+| SimCLR / 线性评估 | `simclr`（仅自定义/合成数据声明该 `data_type`，DVX 枚举不含；`image1`/`image2` + `SimCLRTransforms` 双视角）/ `classification`（`LinearEvalTask` 冻结骨干） | `SimCLRTask.build_transforms` / `ClassificationTransforms` | 默认 collate | `InfoNCELoss` / `CrossEntropy`（线性头） | 指标同 SimCLR/分类；`LinearEvalTask` 默认指标与分类预设一致（`BUG-036` fixed@5036eb9，`val_accuracy` 可产出 best） |
 | 多标签 / MaskFormer | 多标签：`accepted_data_types=("multi_label",)`，但 **DVX 的 `data_type` 枚举不含它**，只能用于自定义/预设数据集；MaskFormer：DVX `segmentation`（`instance_segmentation`/`panoptic_segmentation` 仅自定义数据集可声明） | 分类 / `SegmentationTransforms` | 默认 collate / `segmentation_collate` | `BCE` / `MaskFormerLoss` | 多标签指标见 `BUG-041`；MaskFormer 输出 dict → `decode` → MaskAP 或 PQ |
 
 补充事实：
 
 - `DVXDataset` 只在**检测/分割**时挂 `collate_fn`（`detection_collate`/`segmentation_collate`），分类与多任务返回 `None`；`tools/train.py` 用 `getattr(dataset, "collate_fn", None)` 显式传给 `DataLoader`。**不要依赖默认 collate 处理变长 boxes**。
-- 检测/分割预设的真实数据链路已修复 collate 遮蔽（`BUG-008` fixed@b0dd1ee）与 val==train 泄漏（`BUG-007` fixed@6b45ae8）；类别 id 仍未重映射（`BUG-048`）；官方合成数据链路不受影响。
+- 检测/分割预设的真实数据链路已修复 collate 遮蔽（`BUG-008` fixed@b0dd1ee）、val==train 泄漏（`BUG-007` fixed@6b45ae8）与类别 id 重映射（`BUG-048` fixed@76215ed：原生 id → 连续 0-based label，暴露 `id2label`/`label2id`，`check_dataset --preset*` 可审计）；真实下载链路仍无联网 E2E（`TD-036`）；官方合成数据链路不受影响。
+- 真实数据侧 v2.1 新增：labelme 伪标签阈值过滤（`spec.parse.labelme.pred_score_min`，默认 `None` = 不过滤，`BUG-012` fixed@41fed1d）与 group/session 感知切分（`splits.group_by`/`group_regex`，默认 `None` = 旧 ratio 行为，`BUG-013` fixed@7498318）。**默认不启用**，风险仍取决于配置。
 
 ### 2.3 数据层内部流（DVX）
 
 ```mermaid
 flowchart TD
   YAML["dvx_dataset.yaml"] --> LOAD["load_spec：YAML 解析 + validate（data_type/layout/classes/tasks/splits）"]
-  LOAD --> SCAN["scan_samples：按 layout 扫描 → SampleRef 列表（路径/boxes/labels/segments/label/task/image_size）"]
-  SCAN --> SPLIT["build_splits：ratio / dir / list 三种非破坏切分"]
+  LOAD --> SCAN["scan_samples：按 layout 扫描 → SampleRef 列表（路径/boxes/labels/segments/ignore_segments/label/task）"]
+  SCAN --> SPLIT["build_splits：ratio / dir / list 三种非破坏切分；ratio 可按 group/session 整组分配"]
   SPLIT --> DS["DVXDataset(split=...)：取该 split 下标；多任务可按 task 过滤"]
-  DS --> ITEM["__getitem__：组 Sample（检测转数组；分割 mask 按 image_size 栅格化 background=0）"]
+  DS --> ITEM["__getitem__：组 Sample（检测转数组；分割 mask 按 image_size 栅格化 background=0，void 多边形写 spec.ignore_index）"]
   ITEM --> IMG["load_image：cv2 读图 → RGB uint8"]
   IMG --> CHECK["Sample 未知字段告警（每个字段名一次）"]
   CHECK --> PIPELINE["TransformPipeline：几何同步 image/boxes/mask（DR-BOX-02）"]
@@ -80,8 +81,9 @@ flowchart TD
 
 - **DVX 的 `data_type` 只有四种**：`classification` / `multi_task_classification` / `detection` / `segmentation`（`data/spec/schema.py`），其它任务类型的数据只能通过自定义数据集或公开数据集预设接入。
 - **扫描不落盘**：`scan_samples` 只产出内存中的 `SampleRef`，切分也不移动/改名磁盘文件（`ADR-0004`）；`SplitResult.splits` 是 `{split: [下标]}`，`DVXDataset` 构造时按当前 split 取子集。切分结果可以外部生成后传入，但下标必须与当前扫描顺序一致（陈旧下标只查越界，见 `BUG-051`）。
-- **切分三不变量**：不重叠、完整覆盖、train 非空（`DR-DATA-03`）；`ratio` 用 `rel_path` 排序 + seed 保证确定性（`DR-DATA-04`）；`dir`/`list` 模式做映射与全覆盖/重复校验（`DR-DATA-06`）。
-- **按需栅格化**：分割 mask 在 `__getitem__` 才由 polygons 生成（背景=0，int64），避免整个 split 的掩码常驻内存（`DR-BOX-07`）。
+- **切分三不变量**：不重叠、完整覆盖、train 非空（`DR-DATA-03`）；`ratio` 用 `rel_path` 排序 + seed 保证确定性（`DR-DATA-04`）；`dir`/`list` 模式做映射与全覆盖/重复校验（`DR-DATA-06`）。配置 `splits.group_by` 时，ratio 模式改为按 group/session **整组分配**（同 group 不跨 split），`SplitResult.stats["groups"]` 记录 `cross_split`；dir/list 模式只审计告警（`BUG-013` fixed）。
+- **按需栅格化**：分割 mask 在 `__getitem__` 才由 polygons 生成（背景=0、int64；`parse.labelme.void_labels` 命中的多边形最后写 `spec.ignore_index`，无 void 标注时不出现该值），避免整个 split 的掩码常驻内存（`DR-BOX-07`、`BUG-014` fixed@971fa13）。
+- **公开预设类别映射**：预设扫描时把原生类别 id 通过 `raw_id_to_label` LUT 映射成连续 0-based label（COCO 1..90、Cityscapes labelIds、ADE20K 偏移、VOC 名称序），未登记原生 id 抛 `AnnotationError`（`BUG-048` fixed）。
 - **两套坐标/掩码语义不可混**：数据层 boxes 是像素 xyxy（`DR-BOX-01`），模型内部头格式各异（`DR-BOX-05`），`decode` 输出回像素 xyxy；分割 `ignore_index=255` 与分类 `-100` 是不同语义（`DR-BOX-06`），DVX 背景=0 又是第三套。
 - **类别顺序即标签 id**：`classes` 的顺序决定 label id，重名/未知 label 报错（`DR-DATA-01`），分割 spec 还强制 0 号背景类；训练/验证不得共享样本（`DR-DATA-10`，已生效：预设由 `train` 推导 split，显式 `data.split`/`data.image_set` 被拒绝）。
 
@@ -104,7 +106,7 @@ flowchart TD
 - **run-id 规则**：单进程为 `<时间戳>-<配置哈希>`；`torchrun` 下改为确定性的 `<配置哈希>`（所有 rank 无需通信即落在同一目录，`DR-TRAIN-09`）。`--work-dir` 只是**工作根**，实际目录还会拼 `<experiment>/<run-id>`。
 - **默认在代码库外**：`~/dvisionix_runs/`，可用 `--work-dir` 或 `DVISIONIX_WORK_DIR` 覆盖（`DR-CFG-06`）；合成数据缓存也放在 `work_dir/.cache/`，不污染仓库。
 - **rank0 归属**：`history.csv`/`best_metrics.csv`/JSONL/TensorBoard 只由 rank0 写；`best.pt`/`last.pt` 经 `save_checkpoint` 的 rank0 守卫。`best.onnx` 已在 v2.0.2 加 rank0 守卫（`BUG-010` fixed@5c3b316），`ema_last.pt` 仍**没有**（`BUG-055` open）。
-- **resume 定位**：`resume: auto|latest` 在 work_dir 下找 `checkpoints/last.pt`；`resume: true` 归一成 `auto`；resume 的已知问题见 `BUG-028`/`BUG-029`/`BUG-033`（`DR-TRAIN-11`）。
+- **resume 定位**：`resume: auto|latest` 在 work_dir 下找 `checkpoints/last.pt`；`resume: true` 归一成 `auto`。checkpoint **schema v2** 持久化 history：续训后 `history.csv` 合并写入、`best_epoch` 为绝对 epoch；早停从磁盘恢复会 unwrap 包装模型并在 DDP rank0 恢复后广播（`BUG-028`/`BUG-029` fixed）；RNG 恢复仍有缺口（`BUG-033` open，`DR-TRAIN-11`）。
 - **推理/导出产物**：`tools/infer.py --output <dir>` 每图写 `<stem>.json`（`--save-vis` 另写 `<stem>_vis.jpg`）；`tools/export.py --output <path>.onnx` 写模型与 `<path>.onnx.json` sidecar。产物格式的权威定义在 [artifact-contract.md](../domain/artifact-contract.md)。
 
 ## 3. 关键约束
@@ -119,35 +121,38 @@ flowchart TD
 | decode 契约 | `DR-MODEL-03` | 位置参数 `(preds, image_hw)` + 三个关键字；输出像素 xyxy；DDP/compile 下消费端必须先从**未包装**模型读取（任务侧 `_unwrap_model`，`BUG-001` fixed@6668fe4） |
 | 首 batch 字段校验 | `DR-TRAIN-14` | 契约校验在 `_wrap_model` 前；`check_batch_fields` 只在首个训练 batch 做一次 |
 | 配置哈希稳定 | `DR-CFG-05` | 参与 work_dir 与 resume 校验；在配置里新增键会改变哈希 |
+| 配置子键校验 | `DR-CFG-03`、`BUG-049` | `model`/`data`/`loss`/`metrics` 子键非法抛 `ConfigError`（`data` 为封闭白名单，`loss`/`metrics` 按目标组件构造签名）；`optimizer`/`scheduler` 仍透传 |
 
 ### 3.1 关键失败点
 
 | 失败点 | 发生时点 | 行为 | 依据 |
 |---|---|---|---|
-| 配置未知键 / schema 越界 | `main()` 最早，构建任何组件前 | 未知键与别名冲突只**告警不阻断**；已知键类型/取值错误抛 `ValueError`；`model`/`data`/`loss`/`optimizer`/`metrics` 子键不校验（拼错静默失效） | `BUG-049`、`BUG-050` |
+| 配置未知键 / schema 越界 | `main()` 最早，构建任何组件前 | 顶层/`training`/`checkpoint` 未知键只**告警不阻断**，已知键类型/取值错误抛 `ValueError`；`model`/`data`/`loss`/`metrics` 子键校验失败抛 `ConfigError`（`BUG-049` fixed@34dd785；`training.pretrained_backbone` 仍误告警，`BUG-050` open） | `BUG-049`、`BUG-050`、`DR-CFG-03` |
 | 入口必填键缺失 | 同上 | `cfg.validate([...])` 抛 `ValueError`（`task_type`、`model.num_classes`、`training.num_epochs`；多任务分类免 `num_classes`） | `DR-CFG-07` |
 | 任务↔模型能力 / 类别数 | `Trainer.fit` 开始处（wrap 前） | 无交集或 `num_classes` 不一致抛领域异常并给修复提示；自定义任务未声明能力时跳过 | `DR-TRAIN-14`、`ADR-0005` |
 | 任务↔数据 `data_type` | 同上 | 不匹配抛 `TaskDataMismatchError`；无 `data_type` 属性的数据集放行 | `DR-TRAIN-14` |
 | 首个 batch 缺字段 | 第一个训练 batch 前向/反向之前 | 缺 `label`/`boxes`/`mask`/`image1,image2` 等抛错；只校验一次 | `DR-TRAIN-14` |
 | decode 签名不兼容 | 首次验证步 | `DetectionTask.validation_step` 无条件传三个关键字，签名不符即 `TypeError` | `DR-MODEL-03`、`tests/test_model_contracts.py` |
 | 切分结果陈旧 | `DVXDataset` 构造 | 只校验越界/类型/重复，**不校验与当前扫描的一致性**；样本数变化可能静默错位 | `BUG-051` |
-| letterbox/padding 反变换 | 推理后处理 | 预处理 meta 无 offset，padding 类变换无法还原到原图坐标 | `BUG-043` |
+| 分割 spec 背景类 | `load_spec` | `data_type: segmentation` 的 `classes[0]` 必须是 `__background__`，否则抛 `DatasetSpecError`（防背景像素当前景类） | `BUG-009` fixed、`DR-BOX-06` |
+| letterbox/padding 反变换 | 推理后处理 | ✅ 已修复（`BUG-043` fixed@b73e63f）：`PreprocessMeta` 带 `pad_left`/`pad_top`，反变换为 `(x-pad)/scale`；不使用该 meta 的自定义管线仍需自填 offset | `BUG-043` |
 | 多任务推理/导出 | `build_predictor`/导出体系 | 只支持 classification/detection/segmentation；多任务无 Predictor/导出路径 | `docs/todo/unimplemented.md` |
 
 ## 4. 扩展点与修改指南
 
 - **新增任务路径**：新 Task 必须实现 `build_transforms` 并对 `required_batch_fields` 声明 batch 契约；同时更新 `tools/train.py` 的 `_TASK_MAPPING`、`schema.TASK_TYPES`、`configs/` 官方配置与本页「四条任务路径」表。
-- **新增数据源**：遵守 `Sample` 字段契约，dataset 自带 `collate_fn`（若变长）；若有 `data_type`，同步 `accepted_data_types`；新增公开数据集预设必须实现 `train`/`split` 推导（`_resolve_split`）并提供连续类别 id，才能纳入官方配置（`BUG-007` 的根因是参数被吞掉）。
+- **新增数据源**：遵守 `Sample` 字段契约，dataset 自带 `collate_fn`（若变长）；若有 `data_type`，同步 `accepted_data_types`；新增公开数据集预设必须实现 `train`/`split` 推导（`_resolve_split`）、连续类别 id（`raw_id_to_label` + `_set_class_metadata`）与非法 id 的明确异常，才能纳入官方配置（`BUG-007`/`BUG-048`）。
 - **新增产物**：先更新 `docs/domain/artifact-contract.md` 再改 `Trainer`/回调；产物默认必须落在 `work_dir`、由 rank0 写、可被 `resume` 语义正确处理。
 - **修改本链路时检查**：`pytest tests/test_e2e_configs.py tests/test_model_contracts.py -q`；产物变化跑 `pytest tests/test_training tests/test_export tests/test_inference -q`；同步 `docs/contracts/03-data.md`/`05-training.md` 与 `CHANGELOG`。
 
 ## 5. 已知缺口
 
-- **公开数据集预设（P0 已修）**：val==train 泄漏与 collate 遮蔽已修复（`BUG-007`/`BUG-008` fixed@6b45ae8/b0dd1ee，回归见 `tests/test_data/test_preset_splits.py`、`test_preset_collate.py`）；仍存：类别 id 未重映射（`BUG-048`）、真实下载链路无 CI E2E（`TD-036`）；`configs/examples/*.yaml` 的 `data.spec` 是占位路径，需外部真实数据。
-- **真实数据风险**：det 数据集 GT 含自动标注（`BUG-012`）、跨 split 近重复（`BUG-013`）、分割背景类计入 mIoU（`BUG-014`）；这些是数据方法论问题，链路能跑但指标口径不可直接用于结论。真实数据验收用例在 CI 恒 skip（`TD-029`）。
-- **推理/导出的几何缺口**：letterbox/padding 反变换不可表达（`BUG-043`）；`infer.py` 输出按 stem 平铺会覆盖同名文件、不读任务阈值（`BUG-047`）；MaskFormer 实例/全景走 `infer.py` 崩溃（`BUG-044`）；sidecar 的 preprocess 可能来自未被训练消费的 `data.mean/std`（`BUG-045`）。
+- **公开数据集预设（P0/P1 已修）**：val==train 泄漏、collate 遮蔽、类别 id 未重映射、split/collate 参数失效均已修复（`BUG-007`/`BUG-008`/`BUG-048` fixed@6b45ae8/b0dd1ee/76215ed，回归见 `tests/test_data/test_preset_splits.py`、`test_preset_collate.py`、`test_preset_class_mapping.py`）；仍存：真实下载链路无 CI E2E（`TD-036`）；`configs/examples/*.yaml` 的 `data.spec` 是占位路径，需外部真实数据。
+- **真实数据风险（能力已提供，默认关闭）**：det 数据集 GT 含自动标注（`pred_score_min` 默认 `None` 仍会训练伪标签，`BUG-012` fixed）、跨 split 近重复（`group_by` 默认 `None` 仍按旧 ratio 切分，`BUG-013` fixed）、分割指标默认含背景类（需显式 `exclude_background`，`BUG-014` fixed）；这些是数据方法论问题——链路能跑但指标口径不可直接用于结论。真实数据验收用例在 CI 恒 skip（`TD-029`）。
+- **推理/导出的残留缺口**：`infer.py` 输出按 stem 平铺会覆盖同名文件、不读任务阈值（`BUG-047` open，P2）；sidecar 的 preprocess 可能来自未被训练消费的 `data.mean/std`（`BUG-045` open）；导出图不含 decode/NMS（`LIM-012`）与 mask 生成（`TD-039`）。letterbox 反变换与 full 模式 dict 推理已修复（`BUG-043`/`BUG-044` fixed）。
 - **DVX 未注册 `DATASETS`**：只能显式构造 `DVXDataset`（`DR-DATA-11`），配置驱动的 `data.dataset: dvx` 由 `tools/train.py` 特判。
 - **多任务推理/导出缺失**：`build_predictor` 无多任务分支，导出体系无多任务任务类型；见 `docs/todo/unimplemented.md`。
+- **陈旧切分结果无指纹校验**：`SplitResult` 只查越界/重复，数据增删后复用旧结果可能静默错位（`BUG-051` open）；图像与 labelme JSON 尺寸不一致也无校验（`BUG-052` open）。
 
 ## 6. 相关文档
 

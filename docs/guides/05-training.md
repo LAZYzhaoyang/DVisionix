@@ -3,7 +3,7 @@
 > 状态: 生效
 > 受众: user
 > 更新触发: `tools/train.py` 参数、任务类型、训练配置键、DDP/AMP/累积/EMA/早停行为、checkpoint 或产物布局变化时
-> 相关: [../contracts/05-training.md](../contracts/05-training.md)、[../domain/training-semantics.md](../domain/training-semantics.md)、[../domain/artifact-contract.md](../domain/artifact-contract.md)、[../todo/bugs.md](../todo/bugs.md)
+> 相关: [../contracts/05-training.md](../contracts/05-training.md)、[../domain/training-semantics.md](../domain/training-semantics.md)、[../domain/artifact-contract.md](../domain/artifact-contract.md)、`BUG-028`、`BUG-029`、`BUG-030`、`BUG-036`、`BUG-054`、[../todo/bugs.md](../todo/bugs.md)
 
 ## 1. 你能做什么
 
@@ -60,7 +60,7 @@ python tools/train.py --config configs/classification/demo_synthetic.yaml --work
 | `multi_task_classification` | DVX `multi_task_classification` | 路由式多任务；**没有全局 `model.num_classes`**，类别数写在 `model.heads`，DDP 需 `find_unused_parameters: true` |
 | `simclr` | `CustomDataset` / 合成（DVX 枚举不含，契约校验跳过） | 自监督对比学习 |
 
-- `multi_label` / `maskformer` / `linear_eval` 三类任务类存在，但**只有编程式/模板入口**，未接入 `tools/train.py`（`LIM-015`）。
+- `multi_label` / `maskformer` / `linear_eval` 三类任务类存在，但**只有编程式/模板入口**，未接入 `tools/train.py`（`LIM-015`）；其中 `linear_eval` 模板的默认指标自 v2.0.2 起与分类预设一致（`monitor: val_accuracy` 能产出 best，`BUG-036` fixed）。
 - 数据源由 `data.dataset` 决定：`dvx`（需 `data.spec`）/ `custom` / `synthetic` / 公开预设名；`synthetic` 不支持多任务（`LIM-016`）。
 
 ### 4.3 训练配置（真实存在的键）
@@ -72,17 +72,17 @@ python tools/train.py --config configs/classification/demo_synthetic.yaml --work
 | 调度器 | `training.scheduler: {type, monitor, ...}` | `cosine`/`cosine_annealing`、`reduce_on_plateau`/`plateau`、`step`、`multi_step`、`one_cycle`、`linear_warmup`/`warmup`；每 **epoch** step 一次 |
 | AMP | `training.amp: true` | 仅 CUDA 生效；CPU/MPS 静默关闭 |
 | 梯度累积 | `training.accumulate_grad_batches: N` | 分母是当前累积窗口的**实际长度**（尾窗不按 N 除） |
-| 梯度裁剪 | `training.gradient_clip_val: 1.0` | 范数裁剪（`clip_grad_norm_`）；**没有** `gradient_clip_value`（`BUG-054`） |
+| 梯度裁剪 | `training.gradient_clip_val: 1.0` | 范数裁剪（`clip_grad_norm_`）；值裁剪是**编程式**参数 `Trainer(gradient_clip_value=…)`，不是配置键——YAML 写 `training.gradient_clip_value` 无效（`BUG-054`） |
 | EMA | `training.ema: {enabled, decay, decay_warmup_epochs, swap_for_validation, save_final}` | 验证期换入 EMA 权重；`save_final: true` 导出 `ema_last.pt`。**不是** `training.callbacks`。GPU + `--resume` 的设备不匹配已修复（`BUG-004`），恢复后的影子随模型设备、`ema_last.pt` 恒为 CPU float |
-| 早停 | `training.early_stopping: {enabled, monitor, mode, patience, min_delta, restore_best_weights}` | 配置驱动的 patience 默认 10；`restore_best_weights` 当前版本起真正生效 |
+| 早停 | `training.early_stopping: {enabled, monitor, mode, patience, min_delta, restore_best_weights}` | 配置驱动的 patience 默认 10；`restore_best_weights` 从内存快照或磁盘 `best.pt` 恢复，自动剥 DDP/compile 包装前缀，DDP 下 rank0 恢复后广播（`BUG-029` fixed） |
 | checkpoint | `checkpoint: {save_dir, monitor, mode, save_best_only, save_last}` | `best.pt` 由 `monitor`/`mode` 选出 |
 | 性能开关 | `training.compile` / `channels_last` / `log_interval` / `export_best_onnx` | compile 失败降级；channels_last 失败忽略；`export_best_onnx` 训练后导出 `best.onnx`+sidecar（DDP 下**仅 rank0** 写盘，产物唯一） |
 | 数据加载 | `training.num_workers` / `pin_memory` / `persistent_workers` / `prefetch_factor` / `non_blocking` | `persistent_workers` / `prefetch_factor` 仅在 `num_workers>0` 时传入；`non_blocking` 写入 Task 搬运 |
 | 多任务 DDP | `training.find_unused_parameters: true` | 路由式多任务一个 batch 未必覆盖全部 head，必须开启 |
 
 - **monitor 键必须真实存在**：`checkpoint.monitor` / `early_stopping.monitor` / scheduler 的 `monitor` 要写成 epoch 日志里的键（如 `val_loss`、`val_accuracy`；多任务为 `<task>_<metric>` 再带 `val_` 前缀）。键不存在时 best/早停/plateau **静默失效**（`DR-TRAIN-03`）。
-- `loss` 必须写 mapping；写 YAML 列表会让入口 `dict(list)` 崩溃（`BUG-030`）。
-- **配置驱动自定义 `metrics:` 当前不可用**（`BUG-030`）：list 形式抛 `ValueError`、单 dict（`{type: ...}`）抛 `KeyError`，不要照旧文档写。替代路径：① 不写 `metrics`，用任务默认指标；② 编程式把 `MetricCollection([...])` 传给 Task；③ 等 `BUG-030` 修复后再用配置形式（详见 [14-metrics-and-logging.md](14-metrics-and-logging.md) §4.5）。
+- **`loss` 支持单 dict / 注册名字符串 / YAML list 多损失组合**（每项按 `weight` 加权求和；空 list 抛 `ConfigError`）；**`metrics` 支持 YAML list / 单 dict / `{指标名: 参数}` 映射 / 字符串**，不写 = 任务默认预设，空 list = 显式不启用任何指标（`BUG-030` fixed，示例见 [03-configuration.md](03-configuration.md) §4.5 与 [14-metrics-and-logging.md](14-metrics-and-logging.md) §4.5）。
+- 检测任务里 `loss.num_classes` 缺失时入口会自动注入 `model.num_classes`；多损失 list 只注入构造签名真正接受该参数的子损失。
 - 检测 loss 的 `use_giou` 已移除，改用 `giou_weight` / `l1_weight`（详见 [../../CHANGELOG.md](../../CHANGELOG.md)）。
 - 完整键表与默认值见 [03-configuration.md](03-configuration.md)；训练侧消费点见 [../contracts/05-training.md](../contracts/05-training.md)。
 
@@ -103,7 +103,8 @@ torchrun --nproc_per_node=2 tools/train.py --config <cfg> --devices 0,1
 - **检测 / MaskFormer 的 DDP 验证可用**：任务在调用 `decode` / 读取 `needs_batch` 前会自动剥掉 DDP / `torch.compile` 包装（`BUG-001` 已修复），单卡行为不变。
 - **训练结束自动导出仅 rank0 写盘**（`training.export_best_onnx`，`BUG-010` 已修复），不会再多 rank 竞争写同一 ONNX/sidecar。
 - 每个 rank 分不到任何 val batch 时直接 `RuntimeError`（val 数据量太小），需增大数据或减小 batch。
-- 仍未修的 DDP 工程项（影响复现/口径，不影响「能跑」）：`DistributedSampler` 未 `drop_last`（`BUG-032`）、resume RNG（`BUG-033`）、EMA 按 micro-batch 更新（`BUG-034`）、`train_*` 仍为各 rank 本地分片（`TD-034`）、EarlyStopping 磁盘恢复（`BUG-029`）。**多卡训练前先读 [../todo/bugs.md](../todo/bugs.md)。**
+- **P1 批次新增的 DDP 语义**（checkpoint v2 history 合并、EarlyStopping rank0 恢复广播、Mask2Former 全层）已在 CPU gloo 2 rank 用例覆盖；NCCL 多卡/多机仍靠人工验证（`TD-040`，多机本身未实现见 `LIM-010`）。
+- 仍未修的 DDP 工程项（影响复现/口径，不影响「能跑」）：`DistributedSampler` 未 `drop_last`（`BUG-032`）、resume RNG（`BUG-033`）、EMA 按 micro-batch 更新（`BUG-034`）、`train_*` 仍为各 rank 本地分片（`TD-034`）、scheduler/compile 边界（`BUG-035`）、`ema_last.pt` 无 rank0 守卫（`BUG-055`）。**多卡训练前先读 [../todo/bugs.md](../todo/bugs.md)。**
 
 ### 4.5 resume 与 checkpoint 契约
 
@@ -116,7 +117,9 @@ python tools/train.py --config <cfg> --force                             # 忽�
 - 配置内 `resume: true/auto/latest/<path>` 也能用，但 `resume` 参与配置哈希，写进 YAML 会让续训被 `config_hash` 校验拒绝；**推荐命令行**。
 - 续训会校验 `schema_version` / `task_type` / `model_type` / `config_hash`，不一致默认拒绝（需显式 `allow_config_mismatch` 才能放行，仅库 API）。
 - `checkpoints/best.pt`、`last.pt` 是**完整 Trainer checkpoint**（含优化器/RNG/回调状态等非张量对象），推理/导出必须显式 `--trusted`；只读权重可用 `load_backbone`（默认安全模式）。
-- 已知问题：续训后 `history.csv` / `best_metrics.csv` 覆盖、`best_epoch` 变相对下标（`BUG-028`）；早停磁盘恢复在 DDP/compile 下不完整（`BUG-029`）；resume RNG 不完整（`BUG-033`）。checkpoint 字段与加载语义见 [../contracts/05-training.md](../contracts/05-training.md) 的 `C-TRAIN-07`。
+- **checkpoint schema v2（v2.0.2 起）**：checkpoint 新增 `history` / `history_epochs` 字段。续训后 `history.csv` 是「续训前 + 续训后」合并写入（不再覆盖），`best_metrics.csv` 的 `best_epoch` 是**绝对 epoch**（`BUG-028` fixed）；v1 旧 checkpoint 可读（历史视为空，续训最后一行按 `saved_epoch` 推绝对 epoch）。外部工具/旧加载器读完整 checkpoint 时请按 `schema_version` 升级。
+- **早停 best 恢复已修复**（`BUG-029`）：一律作用在未包装模型上，DDP 下 rank0 恢复后广播完整 state_dict；覆盖率过低会明确报错。
+- 仍存在的 resume 边界：RNG 恢复不完整（`BUG-033`，P2），续训后数据顺序/增广不保证逐位复现。checkpoint 字段与加载语义见 [../contracts/05-training.md](../contracts/05-training.md) 的 `C-TRAIN-07`。
 
 ### 4.6 编程式入口（补充）
 
@@ -130,7 +133,7 @@ python tools/train.py --config <cfg> --force                             # 忽�
 |---|---|---|
 | `config.resolved.yaml` | 总是 | 最终生效配置，复现唯一依据 |
 | `history.csv` | 有 epoch | 每 epoch 一行，**无 epoch 列**（行序即 epoch），列是各 epoch 键并集，仅 rank0 写 |
-| `best_metrics.csv` | 能按 monitor 选出 best | 表头 + 1 行，`best_epoch` 是 history 内相对下标 |
+| `best_metrics.csv` | 能按 monitor 选出 best | 表头 + 1 行，`best_epoch` 是**绝对 epoch**（v2.0.2 起；续训合并 history 后仍指真实 epoch） |
 | `checkpoints/best.pt` | monitor 键存在且至少改善一次 | 完整 Trainer checkpoint |
 | `checkpoints/last.pt` | `checkpoint.save_last: true`（默认） | resume auto 的默认目标 |
 | `logs/` | 总是 | 文本日志 `<logger>_<timestamp>.log` + `events.jsonl` |
@@ -144,9 +147,9 @@ python tools/train.py --config <cfg> --force                             # 忽�
 
 - **best.pt 不产出**：monitor 键写错或不存在（如写 `accuracy` 而非 `val_accuracy`），best/早停/plateau 全部静默失效；先查 `history.csv` 列名。
 - **训练能跑但多卡结论要谨慎**：验证标量已全局加权（`val_loss` 与单卡同口径，`BUG-002` 已修复），但 sampler 未 `drop_last`（`BUG-032`）、`train_*` 仍是本地分片（`TD-034`）、resume RNG 不完整（`BUG-033`）等仍会影响口径与复现；历史多卡曲线与当前实现不可比。
-- **EMA 相关**：必须配 `training.ema`；GPU + resume 设备不匹配已修复（`BUG-004`），累积窗口内仍按 micro-batch 更新（`BUG-034`），`ema_last.pt` 无 rank0 守卫（`BUG-055`）。
-- **续训后指标/历史不连续**：`BUG-028` 已知，重要实验建议从 checkpoint 重新评估而不是直接续训。
-- **调度器语义**：`one_cycle` 内部按 per-batch 语义构造但 Trainer 每 epoch 才 step，曲线不符合预期（`BUG-035`）；plateau 的 monitor 缺失会静默不 step。
+- **EMA 相关**：必须配 `training.ema`；GPU + resume 设备不匹配已修复（`BUG-004`），累积窗口内仍按 micro-batch 更新（`BUG-034`），`ema_last.pt` 无 rank0 守卫（`BUG-055`，P2）。
+- **续训后 history / best_epoch**：已改为合并写入与绝对 epoch（`BUG-028` fixed）；但 RNG 不完整（`BUG-033`）仍可能让续训数据顺序变化，重要实验建议从 `best.pt` 重新评估。
+- **调度器语义**：`one_cycle` 内部按 per-batch 语义构造但 Trainer 每 epoch 才 step，曲线不符合预期（`BUG-035`，P2）；plateau 的 monitor 缺失会静默不 step。
 - **CPU 上 AMP 无效**：AMP 仅 CUDA 生效，CPU 训练保持 `amp: false` 即可。
 - 其他限制与能力缺口见 [../todo/unimplemented.md](../todo/unimplemented.md)，常见报错见 [15-troubleshooting.md](15-troubleshooting.md)。
 

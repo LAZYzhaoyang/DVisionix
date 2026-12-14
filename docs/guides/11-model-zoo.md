@@ -3,7 +3,7 @@
 > 状态: 生效
 > 受众: user
 > 更新触发: 任一注册表新增/删除/改名组件、组件能力或已知缺陷变化、`input_style`/`needs_batch`/`out_channels` 契约变化时（改 `dvisionix/models/**`、`dvisionix/data/{datasets,transforms}`、`dvisionix/metrics/`、`dvisionix/training/**` 必须同步本页；全量清单由 `contracts/_inventory.md` 重新生成）
-> 相关: [contracts/04-models.md](../contracts/04-models.md)、[contracts/02-registry.md](../contracts/02-registry.md)、[architecture/01-module-map.md](../architecture/01-module-map.md)、[domain/model-dev-rules.md](../domain/model-dev-rules.md)、BUG-018、BUG-021、BUG-022、BUG-023、BUG-024、LIM-001、LIM-003、LIM-008、LIM-012、`contracts/_inventory.md`（自动生成：`tools/gen_docs_inventory.py`）、[todo/status.md](../todo/status.md)
+> 相关: [contracts/04-models.md](../contracts/04-models.md)、[contracts/02-registry.md](../contracts/02-registry.md)、[architecture/01-module-map.md](../architecture/01-module-map.md)、[domain/model-dev-rules.md](../domain/model-dev-rules.md)、BUG-005、BUG-006、BUG-011、BUG-015、BUG-016、BUG-017、BUG-018、BUG-020、BUG-021、BUG-022、BUG-023、BUG-024、BUG-026、BUG-027、BUG-044、BUG-048、TD-037、TD-041、LIM-001、LIM-003、LIM-012、`contracts/_inventory.md`（自动生成：`tools/gen_docs_inventory.py`）、[todo/status.md](../todo/status.md)
 
 本页是「有哪些组件、怎么选、哪些只是 lite/未验证」的选型地图。**全量注册键与公开导出清单**以自动生成的 `contracts/_inventory.md` 为准（数量等现状数字见 [todo/status.md](../todo/status.md)），本页只给类别与代表项，不复制计数。
 
@@ -58,14 +58,14 @@ loss: {type: "yolo_detection"}      # LOSSES
 |---|---|
 | `sequential_backbone` | 用 `LAYERS` 配置列表拼装的 CNN；教学、快速验证、自定义小骨干 |
 | `convnext_backbone` | ConvNeXt（stem stride 4 + 4 stage，输出 stride 4/8/16/32），通用检测/分割 |
-| `convnextv2_backbone` | ConvNeXtV2（GRN 替代 LayerScale）；GRN 实现有缺陷 → BUG-017 |
+| `convnextv2_backbone` | ConvNeXtV2（GRN 替代 LayerScale）；GRN 已按官方公式实现（含 identity、`beta` 加性、零初始化恒等；`BUG-017` fixed）→ 历史 ConvNeXtV2 训练曲线/权重不可比 |
 | `cspdarknet_backbone` | YOLOv5 风格 CSPDarknet（输出 stride 8/16/32/64），YOLO 系检测 |
 | `mobilenetv3_backbone` | MobileNetV3-lite（MBConv + SE），轻量分类/检测/分割 |
 | `efficientnet_lite_backbone` | EfficientNet-Lite（B0 缩放），轻量部署 |
 | `mit_backbone` | SegFormer MiT 编码器（overlap patch embed + MixFFN），分割首选 |
-| `vit_backbone` | ViT（单尺度网格特征 + 正弦位置编码），可配 FPN/单尺度头；非方形输入有缺陷 → BUG-021 |
-| `swin_backbone` | Swin-lite（window/shifted-window + PatchMerging）；语义为 lite → BUG-018 |
-| `swinv2_backbone` | SwinV2-lite（cosine attention + 连续相对位置偏置）；同上 → BUG-018 |
+| `vit_backbone` | ViT（单尺度网格特征 + 正弦位置编码），可配 FPN/单尺度头；**支持任意非方形输入**（`BUG-021` fixed，H/W 不能被 `patch_size` 整除时抛 `ConfigError`） |
+| `swin_backbone` | Swin-lite：shift region mask + 相对位置偏置已对齐官方语义（`BUG-018` fixed）；整体仍是 4x4 patch embed + stage 级 PatchMerging 的 compact 堆叠，**权重不能与官方 Swin 互导**；旧本项目 checkpoint 因新增 RPB 参数 key 不兼容（需重训或权重迁移） |
+| `swinv2_backbone` | SwinV2-lite：复用同一 mask/RPB 语义（`BUG-018` fixed），另有 cosine attention + 连续相对位置偏置；仍缺 LayerScale 与 learnable logit scale（`TD-017`），权重不与官方互导 |
 | `timm_backbone` | timm 任意模型的特征提取封装（`name=resnet50` 等，`pretrained=True` 联网加载） |
 | `timm_classifier` | **不是骨干**：骨干 + 线性分类头的完整分类模型，历史原因注册在 `BACKBONES` 表，仅编程式使用（见 §6.1） |
 | `feature_backbone_base` | 内置骨干基类（给定 stage 列表）；一般自定义骨干时继承，不直接在配置里选 |
@@ -75,7 +75,7 @@ loss: {type: "yolo_detection"}      # LOSSES
 | 注册名 | 说明 |
 |---|---|
 | `fpn` | 自顶向下特征融合，统一通道；输出层数可多于输入（额外层用 stride-2 卷积生成） |
-| `panet` | FPN + 自底向上路径增强；**要求相邻层 stride 不同**，与同 stride 特征组合会崩（BUG-022） |
+| `panet` | FPN + 自底向上路径增强；自底向上按相邻层实际 shape 自适应（同 stride 直连 / 2:1 stride-2 卷积 / 其它比例插值，`BUG-022` fixed）。同 stride 组合下对应 `downsample_convs` 成为未使用参数，DDP 需 `find_unused_parameters: true`（`TD-041`） |
 | `pixel_decoder` | MaskFormer/Mask2Former 的轻量像素解码器，输出多尺度 mask 特征 |
 
 ### 4.3 分类头（`HEADS`）
@@ -86,7 +86,7 @@ loss: {type: "yolo_detection"}      # LOSSES
 | `multi_label_head` | 多标签逐标签 logits（配 BCE） |
 | `arcface` / `cosface` / `sphereface` / `adaface` / `curricularface` / `normface` | 度量学习头；训练需传 `labels` 才施加 margin（见 [10-task-classification-multitask.md](10-task-classification-multitask.md)） |
 | `partial_fc` | 大规模类别采样 softmax（采样分支需自定义训练逻辑） |
-| `circle_loss` | 归一化余弦头，配 `loss: {type: circle_loss}` |
+| `circle_loss` | 归一化余弦头（输出 `s*cos`），配 `loss: {type: circle_loss, scale: <head.s>}`；非 cos 输入且无 `scale` 抛 `ValueError`（`BUG-020` fixed） |
 | `simclr_head` | SimCLR 投影头（配 `info_nce` 损失） |
 
 ### 4.4 检测头（`HEADS`，多尺度头输出含 stride 归一化信息）
@@ -99,7 +99,7 @@ loss: {type: "yolo_detection"}      # LOSSES
 | `retinanet_head` | RetinaNet anchor-based（`num_anchors`） |
 | `centernet_head` | CenterNet 热图 + wh/offset |
 | `detr_head` | DETR（单尺度特征 + transformer） |
-| `deformable_detr_head` | Deformable DETR-lite（多尺度可变形编码器 + query 解码器） |
+| `deformable_detr_head` | Deformable DETR-lite（多尺度可变形编码器 + query 解码器）；v2.1 起注意力在 `(level,point)` 联合 softmax（`BUG-016` fixed）→ 历史 RT-DETR/DeformableDETR 结果不可比 |
 | `rtdetr_head` / `rtdetr_full_head` | RT-DETR-lite / 增强版（混合编码器 + query 选择；均为 compact 实现） |
 | `dino_head` | DINO-lite（可变形编码器 + 去噪分支；对应检测器 `dino` 声明 `needs_batch=True`）；去噪目标/负样本/注意力隔离已修复（P0，`BUG-005`）→ **训练语义变化、历史 DINO 结果不可比**、推理契约不变（[ADR-0012](../decisions/0012-v2.0.2-correctness-fixes.md)） |
 
@@ -115,7 +115,7 @@ loss: {type: "yolo_detection"}      # LOSSES
 | `bisenet_head` | BiSeNet-lite（细节 + 全局上下文双分支） |
 | `segformer_head` / `segformer_v2_head` / `segformer_v3_head` | SegFormer 系 MLP 解码（v2/v3 为变体 lite 实现） |
 | `unet_decoder` / `swin_unet_decoder` | U-Net / Swin-UNet 风格解码器（多尺度上采样 + 跳连） |
-| `maskformer_head` / `mask2former_head` | full 模式（实例/全景分割 + 语义 logits），输出 dict；Mask2Former 有死参数/NaN 问题（BUG-024、BUG-026） |
+| `maskformer_head` / `mask2former_head` | full 模式（实例/全景分割 + 语义 logits），输出 dict；Mask2Former 已用全部 PixelDecoder 层、全背景 mask 有回退（`BUG-024`/`BUG-026` fixed；多尺度带来 CPU 开销，`TD-037` 已接受）；两者 `semantic_logits` 语义仍不一致（`BUG-027` open） |
 
 ### 4.6 检测器（`MODELS`，各带 `decode`）
 
@@ -124,10 +124,10 @@ loss: {type: "yolo_detection"}      # LOSSES
 | `fcos` | FCOS detector（配 `fcos_head` + `fcos_detection`）；assigner `scales` 已改为**边长**语义（P0，`BUG-006`）→ 配置数值不变、**历史 FCOS 结果不可比** |
 | `retinanet` | RetinaNet detector（构造期校验 head/anchor 层数） |
 | `yolo` | YOLOv8 风格 detector；**YOLOv5/7/11 也用它** + 对应骨干层（`csp_layer`/`eelan_layer`/`c3k2_block`/`psa_block`）复现，官方配置见 `configs/detection/yolov{5,7,11}_synthetic.yaml` |
-| `yolo_v9` | YOLOv9-lite（E-ELAN/可逆骨干 + PGI 辅助头）；辅助头 stride 有缺陷 → BUG-011 |
+| `yolo_v9` | YOLOv9-lite（E-ELAN/可逆骨干 + PGI 辅助头）；辅助头按 `aux_stage_index` 真实 stride 监督、装配期校验损失端 `aux_strides`（`BUG-011` fixed）→ 历史 PGI 辅助损失曲线不可比 |
 | `yolo_v10` | YOLOv10-lite（一对一匹配 + 免 NMS 解码） |
 | `centernet` | CenterNet（热图峰值解码） |
-| `detr` / `deformable_detr` / `dino` / `rtdetr` / `rtdetr_full` | DETR 家族；均为简化/lite 实现（结构与官方实现不等价），`dino` 声明 `needs_batch=True` |
+| `detr` / `deformable_detr` / `dino` / `rtdetr` / `rtdetr_full` | DETR 家族；均为简化/lite 实现（结构与官方实现不等价），`dino` 声明 `needs_batch=True`；损失已按 batch 归一化（`BUG-015` fixed），DINO 去噪目标已修（`BUG-005` fixed）→ 历史 loss 曲线/结果不可比；`rtdetr_full`/`dino` 框细化仍在概率空间累加（`TD-035`） |
 
 ### 4.7 组合器与模型（`MODELS`）
 
@@ -162,7 +162,7 @@ loss: {type: "yolo_detection"}      # LOSSES
 
 ### 4.10 数据集（`DATASETS`）与变换（`TRANSFORMS`）
 
-- 数据集注册代表项：`base_dataset`、`custom`、`imagefolder`，以及公开预设（`cifar10`/`cifar100`/`imagenet`/`coco`/`voc_detection`/`cityscapes`/`ade20k`/`voc_segmentation` 等）。公开预设的 **split/collate 已修复**（`BUG-007`/`BUG-008` fixed），**仅剩类别 id 未重映射**（`BUG-048`，`LIM-008`）→ 真实训练仍建议统一转 DVX；DVX 数据只能经 `data.dataset: dvx` + `data.spec` 构建（`DVXDataset` 未注册 `DATASETS`，LIM-001）。
+- 数据集注册代表项：`base_dataset`、`custom`、`imagefolder`，以及公开预设（`cifar10`/`cifar100`/`imagenet`/`coco`/`voc_detection`/`cityscapes`/`ade20k`/`voc_segmentation` 等）。公开预设的 **split/collate 已修复**（`BUG-007`/`BUG-008` fixed），**类别 id 也已重映射为连续 0-based**（`BUG-048` fixed：COCO 80 / Cityscapes 19 / ADE20K 150 / VOC det 20 / VOC seg 21 含背景，暴露 `id2label`/`label2id`；历史预设标签映射不可比）→ 预设可用于最小训练/评估，完整训练仍建议统一转 DVX；DVX 数据只能经 `data.dataset: dvx` + `data.spec` 构建（`DVXDataset` 未注册 `DATASETS`，LIM-001）。
 - 变换注册代表项：原子图像变换（`image_resize`、`random_hflip`、`random_crop`、`center_crop`、`color_jitter`、`normalize`、`to_tensor`）、几何同步（`box_sync_resize`、`box_sync_random_hflip`、`box_sync_random_crop`、`box_sync_pad`）、标签张量化（`label_to_tensor`/`boxes_to_tensor`/`mask_to_tensor`）、任务预设（`classification_transforms`/`detection_transforms`/`segmentation_transforms`/`simclr_transforms`）、第三方适配（`albumentations`）。
 
 ### 4.11 任务 / 回调 / 优化器 / 调度器
@@ -180,7 +180,7 @@ loss: {type: "yolo_detection"}      # LOSSES
 | 检测（官方合成配置基线） | `yolo` + `timm_backbone`/`cspdarknet_backbone` + `fpn` + `yolo_head` | `configs/detection/yolo_synthetic.yaml` 等 E2E 覆盖 |
 | 检测（anchor-free / DETR 系） | `fcos`+`fpn`+`fcos_head`；`detr`/`rtdetr` 家族 | DETR 家族为 lite 实现；FCOS `scales` 边长语义已修复（P0），历史 FCOS 结果不可比 |
 | 分割（语义） | `mit_backbone` + `segformer_head`；`convnext_backbone` + `upernet_head`/`unet_decoder` | SegFormer 系是主流路径（官方 `segformer_mit_synthetic.yaml`） |
-| 分割（full/实例/全景） | `segmentation_model` + `maskformer_head`/`mask2former_head` | full 模式推理经 `tools/infer.py` 会崩（BUG-044）；Mask2Former 有死参数（BUG-024） |
+| 分割（full/实例/全景） | `segmentation_model` + `maskformer_head`/`mask2former_head` | full 模式推理已支持（`BUG-044` fixed）；Mask2Former 多尺度已修（`BUG-024` fixed，CPU 开销见 `TD-037`）；`semantic_logits` 语义未统一（`BUG-027` open） |
 | 部署/低算力 | `mobilenetv3_backbone`、`efficientnet_lite_backbone`；导出 forward 见 13 指南 | 无量化/FP16；导出图不含 decode/NMS（LIM-012、LIM-018） |
 
 ## 6. 常见问题与限制
@@ -190,28 +190,30 @@ loss: {type: "yolo_detection"}      # LOSSES
 | 组件 | 状态 | 说明 / 关联 |
 |---|---|---|
 | `mit_backbone` | lite | 只有 overlap patch embed + MixFFN（**无 self-attention**），是 SegFormer 编码器的简化实现 |
-| `swin_backbone` / `swinv2_backbone` | 语义不正确 | shifted-window 无 attention mask、WindowAttention 无相对位置偏置 → BUG-018 |
-| `vit_backbone` | 有缺陷 | 非方形输入崩溃或静默打乱 token 空间（`int(sqrt(N))` 推网格）→ BUG-021 |
-| `mobilenetv3_backbone` / `efficientnet_lite_backbone` | 结构特殊 | **每个 block 是一个 stage**（不是常规 4~5 stage），stride 与层数需按 `out_indices` 选；与 FPN/PANet/检测头的 strides 对齐更易踩 BUG-023 |
+| `convnextv2_backbone` | lite | GRN 已按官方公式（`BUG-017` fixed），但整体仍是 compact 实现、权重不与官方互导 |
+| `swin_backbone` / `swinv2_backbone` | lite（语义已对齐） | shift mask 已实现（`BUG-018` fixed），compact 堆叠 ≠ 官方 Swin、权重不能互导；`swin_backbone` 旧 checkpoint 因新增 RPB 参数不兼容（`swinv2_backbone` 用连续 RPB、不新增参数，但 mask 使数值语义变化，旧结果不可比）；SwinV2 仍缺 LayerScale/logit scale（`TD-017`） |
+| `vit_backbone` | 可用（lite） | 非方形输入已支持（`BUG-021` fixed）；FFN 仍用默认 ReLU 而非 GELU（`TD-013`） |
+| `mobilenetv3_backbone` / `efficientnet_lite_backbone` | 结构特殊 | **每个 block 是一个 stage**（不是常规 4~5 stage），stride 与层数需按 `out_indices` 选；与 FPN/PANet/检测头的 strides 对齐需手工核对（层数不一致自 v2.1 起会在构建期报 `ConfigError`，`BUG-023` fixed） |
 | `feature_backbone_base` | 内部基类 | 供自定义骨干继承，不建议在配置里直接选 |
 | `timm_classifier` | 放错注册表 | 是「骨干 + 线性头」的完整分类模型（输出 logits），**不能当 backbone** 塞进检测器/分割组合器；且只注册在 `BACKBONES`，`build_model` 的 `MODELS` 表取不到，配置驱动不可用，只可编程式 `from dvisionix.models import TimmClassifier` |
-| RT-DETR / DINO / Deformable-DETR / DETR 家族 | lite/compact | 命名带 `-lite`/`compact`，与官方实现不等价（DINO 去噪已修复（P0，`BUG-005`），训练语义变化、历史不可比；多尺度可变形注意力权重 `BUG-016` 仍 open） |
-| MaskFormer / Mask2Former full | 部分不可用 | `semantic_logits` 语义不一致（BUG-027）、全背景 mask NaN（BUG-026）；推理崩溃见 BUG-044 |
+| RT-DETR / DINO / Deformable-DETR / DETR 家族 | lite/compact | 命名带 `-lite`/`compact`，与官方实现不等价；DINO 去噪（`BUG-005`）、可变形注意力（`BUG-016`）、loss batch 归一（`BUG-015`）均已修，训练语义变化、历史不可比；框细化概率空间累加仍待修（`TD-035`） |
+| MaskFormer / Mask2Former full | 可用（有语义待统一项） | `semantic_logits` 语义不一致（`BUG-027` open）；Mask2Former 全层融合与 NaN 回退已修（`BUG-024`/`BUG-026` fixed）；full 模式推理已支持（`BUG-044` fixed） |
 
 ### 6.2 组合性约束（建模前先查）
 
-- **多尺度头必须自声明 `input_style="multi_scale"`**：装配器只按该属性注入 `in_channels_list`，不认硬编码名单（DR-MODEL-04、C-MOD-08）。FCOS / RetinaNet / YOLO 系等多尺度检测头**未声明**，装配器按单尺度注入最后一层通道数 → 通道不匹配即崩（BUG-023）。
-- **`strides` 与特征层数必须一致**：多尺度检测头的 `strides` 与输入特征层数不匹配时，多则索引越界崩溃、少则静默丢层（BUG-023）；`retinanet` 的 `AnchorGenerator` 会校验层数，FCOS/YOLO 不会。
+- **多尺度头必须自声明 `input_style="multi_scale"`**：装配器只按该属性注入 `in_channels_list`，不认硬编码名单（DR-MODEL-04、C-MOD-08）。官方 FCOS / RetinaNet / YOLO 系 / DETR 系多尺度检测头自 v2.1 起**已全部声明**（`BUG-023` fixed）；自研多尺度头不声明会按单尺度注入并报通道错配。
+- **`strides` 与特征层数必须一致**：多尺度检测头的 `strides` 与输入特征层数不匹配时，构建期直接抛 `ConfigError`（`BUG-023` fixed），不再「多则崩溃、少则静默丢层」；`retinanet` 的 `AnchorGenerator` 另有独立层数校验（双份配置风险见 `TD-018`）。
 - **`needs_batch`**：需要额外 batch 上下文的模型自声明（当前 `DINODetrDetector` 为 `True`），训练/推理两侧统一用 `batch=` 传参（DR-MODEL-05）。
-- **PANet 与同 stride 特征不能组合**：自底向上路径做 stride-2 下采样，相邻层同 stride 时尺寸不匹配（BUG-022）；`mobilenetv3`/`efficientnet_lite` 选相邻 block、或 `out_indices` 选相邻层时尤其危险。
-- **Mask2Former 只消费 PixelDecoder 最细层**：其余 FPN 层是死参数（无梯度），DDP 未开 `find_unused_parameters` 时中断（BUG-024）。
-- **通道/层数没有 schema 级校验**：组件间只靠 dict 参数与 Duck Typing 组合，组合错误多数在构建或首个 batch 才暴露；新增组合前先查 [domain/model-dev-rules.md](../domain/model-dev-rules.md) 与相关 BUG。
+- **PANet 与同 stride 特征可组合（有代价）**：自底向上路径按实际 shape 自适应（`BUG-022` fixed）；`mobilenetv3`/`efficientnet_lite` 选相邻 block、或 `out_indices` 选相邻层时，同 stride 分支跳过 `downsample_convs` → 该卷积成为未使用参数，DDP 默认配置会中断，需 `training.find_unused_parameters: true`（`TD-041`）。
+- **Mask2Former 消费全部 PixelDecoder 层**：多尺度 memory/mask 融合，其余层不再是死参数、DDP 可默认 `find_unused_parameters=false`（`BUG-024` fixed）；代价是 CPU 训练开销增加（`TD-037`，已获用户接受）。
+- **组合仍以 Duck Typing 为主**：`input_style`/`strides` 层数已在构建期校验（`BUG-023` fixed），但通道数、neck 层数等组合错误多数仍在构建或首个 batch 才暴露；新增组合前先查 [domain/model-dev-rules.md](../domain/model-dev-rules.md) 与相关 BUG。
 
 ### 6.3 预训练权重加载
 
 - **timm 内置权重**：`timm_backbone` / `timm_classifier` 的 `pretrained=True` 在构造期联网加载（需 timm）。
 - **本项目骨干权重**：配置写 `model.pretrained_backbone: /path/weights.pt`（推荐）或 `training.pretrained_backbone`（未进 schema 白名单 → 误导告警 BUG-050），入口调用 `load_backbone(model, path)`：自动剥 `module.`/`_orig_mod.` 前缀、只取 `backbone.` 前缀键、`strict=False`（缺失/多余键只告警）。**默认 `weights_only=True`**，完整 Trainer checkpoint 会因含优化器/RNG 等非张量状态而失败——请用纯 state_dict（如 `ema_last.pt`）或另行导出权重。
 - **冻结/解冻**：`BaseModel.freeze()`/`unfreeze()` 只切 `requires_grad`，**不冻结 BN running stats**；要冻结统计量需 `model.eval()`（参考 `LinearEvalTask`，C-MOD-04）。`TimmBackbone`/`TimmClassifier` 另有 `freeze_backbone()`/`unfreeze_backbone()`。
+- **Swin 旧权重不兼容**：`BUG-018` 修复后 `WindowAttention` 新增相对位置偏置参数，旧本项目 `swin_backbone` checkpoint 的 state_dict key 对不上（加载会提示缺失/多余键）；需重训或用 `load_backbone` 的 `strict=False` 迁移可对应部分。`swinv2_backbone` 的 mask 修复不新增参数，旧权重可加载但结果不可比。
 
 ## 7. 相关文档
 

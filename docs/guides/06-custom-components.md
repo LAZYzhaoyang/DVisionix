@@ -3,7 +3,7 @@
 > 状态: 生效
 > 受众: user
 > 更新触发: 修改扩展点基类/注册机制/选择器优先级/组件装配契约/“成套交付”流程时（改 `dvisionix/registry.py`、`models/`、`data/`、`metrics/`、`training/callbacks/` 的公开基类必须同步本页）
-> 相关: [contracts/02-registry.md](../contracts/02-registry.md)、[contracts/04-models.md](../contracts/04-models.md)、[contracts/03-data.md](../contracts/03-data.md)、[contracts/05-training.md](../contracts/05-training.md)、[domain/model-dev-rules.md](../domain/model-dev-rules.md)、`DR-MODEL-02`、`DR-MODEL-04`、`DR-MODEL-10`、`DR-MODEL-11`、`BUG-023`、`BUG-030`、[todo/bugs.md](../todo/bugs.md)、[todo/status.md](../todo/status.md)
+> 相关: [contracts/02-registry.md](../contracts/02-registry.md)、[contracts/04-models.md](../contracts/04-models.md)、[contracts/03-data.md](../contracts/03-data.md)、[contracts/05-training.md](../contracts/05-training.md)、[domain/model-dev-rules.md](../domain/model-dev-rules.md)、`DR-MODEL-02`、`DR-MODEL-04`、`DR-MODEL-10`、`DR-MODEL-11`、`BUG-008`、`BUG-022`、`BUG-023`、`BUG-030`、[todo/bugs.md](../todo/bugs.md)、[todo/status.md](../todo/status.md)
 
 本页回答「我写了一个自研 layer / backbone / head / loss / metric / callback / transform / dataset / model，怎么注册、怎么在配置里选中、必须满足哪些契约、怎么证明它是活的」。注册与构建机制以 [contracts/02-registry.md](../contracts/02-registry.md) 为准，组件契约以 [contracts/04-models.md](../contracts/04-models.md) 为准；本页只给可执行的最小模板与踩坑清单。
 
@@ -64,7 +64,7 @@ layer = LAYERS.build({"type": "residual_block", "channels": 16})   # 推荐
 
 - backbone 被自动置 `features_only=True`；`neck.in_channels = backbone.out_channels`。
 - head 的类属性 `input_style`：`"multi_scale"` → 注入 `in_channels_list`；否则注入 `in_channels`（有 neck 取 neck 输出通道，无 neck 取 `backbone.out_channels[-1]`）。
-- **未声明 `input_style` 的多尺度头会被按单尺度构建**：官方配置都带 FPN/PANet（统一通道）所以能跑，一旦去掉 neck 就会通道错配（`BUG-023`）。自研多尺度头必须声明该属性。
+- **多尺度头必须自声明 `input_style="multi_scale"`**：装配器只按该属性注入 `in_channels_list`，不认硬编码名单（`DR-MODEL-04`）；未声明时按单尺度注入 `in_channels`，去掉 neck 即通道错配。官方多尺度检测头（FCOS / RetinaNet / YOLO 系 / DETR 系）自 v2.1 起都已声明（`BUG-023` fixed）；自研多尺度头同样必须声明，且 `strides` 层数要与实际特征层数一致（构建期 `ConfigError`）。
 
 ## 4. 逐类最小模板
 
@@ -136,7 +136,7 @@ class MyNeck(BaseModel):
         return [self.smooth(conv(f)) for conv, f in zip(self.laterals, feats)]
 ```
 
-**配置引用**：`model.neck: {"type": "my_neck", "out_channels": 32}`（`in_channels` 由装配器注入）。**契约**（`DR-MODEL-06`）：`forward(list[Tensor]) -> list[Tensor]`；暴露 `out_channels: int | list[int]`，可选 `num_outs`；相邻层 stride 必须与骨干兼容（PANet 同 stride 组合会崩，`BUG-022`）。
+**配置引用**：`model.neck: {"type": "my_neck", "out_channels": 32}`（`in_channels` 由装配器注入）。**契约**（`DR-MODEL-06`）：`forward(list[Tensor]) -> list[Tensor]`；暴露 `out_channels: int | list[int]`，可选 `num_outs`。相邻层同 stride 已可组合（`BUG-022` fixed：PANet 按相邻层实际 shape 自适应，1:1 直连 / 2:1 stride-2 卷积 / 其它比例插值）；同 stride 组合下对应 `downsample_convs` 不参与前向，DDP 默认 `find_unused_parameters=false` 会报未使用参数，需打开 `training.find_unused_parameters: true`（`TD-041`）。
 
 ### 4.4 检测/分割 head（示例为最小形态）
 
@@ -178,7 +178,15 @@ class MyMSE(BaseLoss):
         return F.mse_loss(preds, targets)
 ```
 
-**配置引用**：`loss: {"type": "my_mse"}`。**契约**（`C-MOD-13`）：`forward(preds, targets, **kwargs)` 返回标量 `Tensor` **或** `{"loss": total, "<分项>_loss": sub, ...}`；消费方必须用 `compute_loss()` 解析，不能假设返回张量；检测损失会收到 `batch` 与 `image_hw`，空 GT 是合法输入；`BaseLoss.weight` 由 `LossComposer` 生效。
+**配置引用**：`loss: {"type": "my_mse"}`。自定义损失可与内置损失组成 **YAML list 多损失**：
+
+```yaml
+loss:
+  - {type: cross_entropy, weight: 1.0}
+  - {type: my_mse, weight: 0.2}    # 按 weight 加权求和（LossComposer）
+```
+
+**契约**（`C-MOD-13`）：`forward(preds, targets, **kwargs)` 返回标量 `Tensor` **或** `{"loss": total, "<分项>_loss": sub, ...}`；消费方必须用 `compute_loss()` 解析，不能假设返回张量；检测损失会收到 `batch` 与 `image_hw`，空 GT 是合法输入；`BaseLoss.weight` 由 `LossComposer` 生效。
 
 ### 4.6 metric（示例为最小形态）
 
@@ -200,7 +208,15 @@ class MyTop1(BaseMetric):
         return self.correct / max(self.total, 1)
 ```
 
-**配置引用**：编程式 `MetricCollection(metrics=[{"type": "my_top1"}])` 传给任务；**不要**在训练 YAML 写 `metrics`（list 会在 `tools/train.py` 的 `dict(list)` 崩 `BUG-030`，mapping 会被 `MetricCollection` 逐键构建而 `KeyError`）。**契约**（`C-MET-*`）：累积式 `reset/update/compute`，禁止“逐 batch 求平均”；`compute` 返回标量或 dict；`name` 在集合内必须唯一；需要 per-class/`ignore_index` 语义时按内置实现约定。
+**配置引用**：训练 YAML 现在可直接写 `metrics`（`BUG-030` fixed），支持 list / 单 dict / `{指标名: 参数}` 映射 / 注册名字符串：
+
+```yaml
+metrics:
+  - {type: my_top1}                # list：逐项构建
+  - {top_k_accuracy: {k: 3}}       # 映射：参数保留，与上一行等价于 MetricCollection
+```
+
+编程式仍可直接 `MetricCollection(metrics=[{"type": "my_top1"}])` 传给任务。**契约**（`C-MET-*`）：累积式 `reset/update/compute`，禁止“逐 batch 求平均”；`compute` 返回标量或 dict；`name` 在集合内必须唯一；需要 per-class/`ignore_index` 语义时按内置实现约定。
 
 ### 4.7 callback（示例为最小形态）
 
@@ -296,13 +312,14 @@ class MyCNN(BaseModel):
 
 - **`init_weights` 不会被自动执行**：全库只有 `BaseModel.init_weights` 的定义与 docstring，Trainer、构建入口、导出链路都没有调用它；`from_config` 同样只在显式调用时生效。自研组件请在 `__init__` 内完成初始化，或构建后手动调用。
 - **toy 与生产混注册**：`SimpleCNN` / `SimpleSegmentationModel` / `GridDetectionModel` 以 `simple_cnn` 等键注册进 `MODELS`，`toy` 隔离只有人工评审、没有机器门禁（`DR-MODEL-09`）；新组件不要放进 `models/toy/`，也不要在生产配置里引用 toy 键。
-- **`input_style` 未声明 = 按单尺度注入**：现有多尺度检测头（FCOS / RetinaNet / YOLO 系 / CenterNet / NMS-free YOLO）都**未**声明该属性，靠 FPN 统一通道兜底；自研多尺度头必须声明，否则无 neck 时通道错配（`BUG-023`）。已正确声明的多尺度头：全部多尺度分割头（`UNetDecoder`、`SegFormerHead`/V2/V3、`UPerNetHead`、`SwinUNetDecoder`、`DeepLabV3PlusHead`、`MaskFormerHead`、`Mask2FormerHead`）与 DETR 系检测头（`RTDETRHead`、`RTDETRFullHead`、`DINODetrHead`、`DeformableDETRHead`）——旧清单漏掉 `SegFormerV3` 且把“所有头都声明了”当现状，不成立。
+- **`input_style` 未声明 = 按单尺度注入**：装配器只认该属性（`DR-MODEL-04`）。官方多尺度检测头（`FCOSHead` / `RetinaNetHead` / `YOLOHead` / `DETR` 系头）自 v2.1 起已全部声明 `input_style="multi_scale"`（`BUG-023` fixed）；全部多尺度分割头（`UNetDecoder`、`SegFormerHead`/V2/V3、`UPerNetHead`、`SwinUNetDecoder`、`DeepLabV3PlusHead`、`MaskFormerHead`、`Mask2FormerHead`）也声明。自研多尺度头不声明就会按单尺度构建并报通道/形状错配；多尺度头的 `strides` 与特征层数不一致会在构建期抛 `ConfigError`（禁止静默丢层）。
 - **`_name_` / `name` 选择器**：`name` 只有在值恰好是本表注册键时才被消费并告警；`{"type": ..., "name": ...}` 里的 `name` 是构造参数。别把组件选择写成裸 `name`，也不要在新代码里新增第三种主键（`DR-MODEL-10`）。
 - **能力声明**：`task_type` 类属性**不会**被 `BaseModel.__init__` 的 `None` 覆盖（`DR-MODEL-11`）；网上/旧文档“只写类属性会被实例 None 覆盖”的说法与当前实现相反。多能力模型用 `supported_tasks`。
 - **注册表惰性**：不 `import dvisionix.models` / `data` / `training` 就拿到空表；`keys()` 是活视图且按插入序，遍历时不要注册。
 - **指标集合**：`MetricCollection` 构造时会 `reset()` 所有成员；成员 `name` 重复直接 `ValueError`。
 - **collate 缺省回退**：`BaseDataset` 子类用 `staticmethod` 挂 `collate_fn`，构造时不传 `collate_fn` 会回退到类级属性、显式传参优先（`BUG-008` 已修复）；但 `DataLoader` 侧仍必须显式 `collate_fn=ds.collate_fn`（框架不会自动读 dataset 属性）。
-- **YAML 里的 `loss`/`metrics` 列表**：`tools/train.py` 对二者做 `dict(...)`，YAML list 会 `TypeError`（`BUG-030`）；多损失请编程式 `LossComposer`。
+- **YAML 里的 `loss`/`metrics` 列表**：v2.0.2 起配置驱动可用（`BUG-030` fixed）——`loss` 写成 list 即多损失组合、`metrics` 写成 list 即多指标组合；空 list 有语义（`metrics: []` = 显式不启用），不要用空 list 表达「用默认」（省略或写 `null`）。
+- **同 stride neck 组合的 DDP 细节**：PANet 同 stride 组合可用，但对应 `downsample_convs` 是未使用参数；DDP 默认未开 `find_unused_parameters` 会中断，按 `TD-041` 处理。
 
 ## 7. 相关文档
 

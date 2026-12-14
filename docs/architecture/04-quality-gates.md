@@ -51,6 +51,7 @@ marker 注册在 `pyproject.toml` 的 `[tool.pytest.ini_options].markers`，并�
 | `tests/test_export/` | `dvisionix/export/` + `tools/export.py` |
 | `tests/test_registry/` | `dvisionix/registry.py` |
 | `tests/test_utils/` | `dvisionix/utils/`（logger/TrainingLogger） |
+| `tests/test_tools/` | `tools/` 文档工具：`check_docs.py` 的文档-实现口径规则自测 + 真实仓库 0 error 门禁 |
 | `tests/test_model_contracts.py` | 跨模块契约：所有已注册检测器的 `decode()` 统一签名 |
 | `tests/test_e2e_configs.py` | 装配层：`configs/` 下官方配置各跑 1 epoch |
 | `tests/test_packaging.py` | 打包契约：wheel 内容 + 干净安装后可用 |
@@ -74,6 +75,10 @@ marker 注册在 `pyproject.toml` 的 `[tool.pytest.ini_options].markers`，并�
 | `tests/test_models/test_dino_denoising_targets.py` | DINO 去噪监督语义 | 回归目标=干净 GT、负样本分类目标=背景类、主/DN 隔离 mask 生效、主分支不受 DN token 内容影响、梯度有限（`BUG-005` 回归） | 秒级 |
 | `tests/test_models/test_fcos_assigner_scales.py` | FCOS `scales` 边长语义 | 按边长做层级分配、`min_pos` 全局框内回退且不覆盖其它 GT、官方参数下各层正样本、center sampling（`BUG-006` 回归） | 秒级 |
 | `tests/test_training/test_ddp_smoke.py` | 真实多卡 DDP | 2 进程 NCCL 训练冒烟；**必须由 `torchrun` 启动**且需 2+ CUDA 卡，否则 skip | 高（当前无 CI 覆盖） |
+| **P1 回归闸（数据/config）** | P1 修复语义 | `test_config/test_subkey_validation.py`（`model`/`data`/`loss`/`metrics` 子键非法 `ConfigError`，`BUG-049`）；`test_data/test_pred_score_filter.py`（伪标签阈值，`BUG-012`）；`test_data/test_group_split.py`（group 整组分配/跨 split 审计，`BUG-013`）；`test_data/test_seg_ignore_index.py`（void 栅格化，`BUG-014`）；`test_data/test_preset_class_mapping.py`（连续 0-based 类别映射，`BUG-048`） | 秒级（tmp/monkeypatch） |
+| **P1 回归闸（指标/训练）** | P1 修复语义 | `test_metrics/test_classification_growing.py`（类空间动态扩展，`BUG-037`）；`test_metrics/test_seg_ignore_background.py`（`exclude_background`/`exclude_classes`，`BUG-014`）；`test_training/test_config_metric_forms.py`（metrics/loss list/dict 形态，`BUG-030`）；`test_training/test_linear_eval_metrics.py`（LinearEval 默认指标，`BUG-036`）；`test_training/test_resume_history.py`（schema v2 history 合并/绝对 epoch，`BUG-028`）；`test_training/test_early_stopping_restore.py`（unwrap 恢复 + gloo 2 rank 广播，`BUG-029`） | 秒级~中 |
+| **P1 回归闸（模型语义）** | P1 修复语义 | `test_models/test_loss_batch_norm.py`（DETR 系/CenterNet loss 归一，`BUG-015`/`BUG-019`）；`test_deformable_attention_norm.py`（联合 softmax，`BUG-016`）；`test_grn.py`（GRN 官方公式，`BUG-017`）；`test_swin_shift_mask.py`（shift mask + RPB，`BUG-018`）；`test_vit_non_square.py`（非方形输入，`BUG-021`）；`test_panet_same_stride.py`（同 stride 自适应，`BUG-022`）；`test_head_input_style.py`（`input_style` 声明 + strides 校验，`BUG-023`）；`test_yolov9_aux_stride.py`（辅助头真实 stride，`BUG-011`）；`test_mask2former_multiscale.py`/`test_mask2former_empty_mask.py`/`test_ddp_mask2former.py`（全层融合/回退/DDP，`BUG-024`/`BUG-026`）；`test_circle_loss.py`（输入契约，`BUG-020`）；`test_adaface_batch1.py`（batch=1 回退，`BUG-025`） | 秒级~中 |
+| **P1 回归闸（推理/导出/文档口径）** | P1 修复语义 | `test_inference/test_letterbox_inverse.py`（pad offset 反变换，`BUG-043`）；`test_inference/test_maskformer_full_predictor.py`（full dict 推理，`BUG-044`）；`test_export/test_dynamo_eval.py`（dynamo 切 eval，`BUG-042`）；`test_data/test_preset_collate.py` 与 `test_tools/test_check_docs_stale_claims.py`（文档-实现口径 5 类规则，`BUG-054`） | 秒级~中 |
 
 ### 2.4 E2E 门禁机制
 
@@ -185,10 +190,10 @@ flowchart LR
 
 ## 5. 已知缺口
 
-- **GPU / DDP / AMP 零 CI 覆盖**（`TD-023`）：CI 只安装 CPU 版 torch，`cuda` 用例全部 skip，`test_ddp_smoke.py` 需 2+ CUDA 卡（永不执行），AMP 的 CUDA 用例在 CPU-only CI 被 skip、只跑 CPU 精度无关用例，release 也无 GPU。v2.0.2 P0 批次已把 `BUG-001`/`BUG-002`/`BUG-003` 的回归放进 **CPU gloo 双进程**用例（`test_ddp_cpu.py`、`test_ddp_validation_decode.py`），使这些缺陷在 CI 可被捕获；但真实 NCCL 与 GPU 专属路径（如 `test_ema_cuda_resume.py`）仍只能人工验证。
-- **E2E 只覆盖合成数据与 `configs/{classification,detection,segmentation}`**：`configs/examples/` 的外部真实数据模板被排除；公开预设的 split/collate 修复已有 CPU 单测（`test_preset_splits.py`/`test_preset_collate.py`，`BUG-007/008` 回归），但 DVX 真实数据链路与预设的真实下载目录布局在 CI 中仍零覆盖（`BUG-048` 所在路径、`TD-029`/`TD-036`）。
+- **GPU / DDP / AMP 零 CI 覆盖**（`TD-023`）：CI 只安装 CPU 版 torch，`cuda` 用例全部 skip，`test_ddp_smoke.py` 需 2+ CUDA 卡（永不执行），AMP 的 CUDA 用例在 CPU-only CI 被 skip、只跑 CPU 精度无关用例，release 也无 GPU。P0 批次已把 `BUG-001`/`BUG-002`/`BUG-003` 的回归放进 **CPU gloo 双进程**用例（`test_ddp_cpu.py`、`test_ddp_validation_decode.py`）；P1 批次又把 `BUG-024`/`BUG-029` 的 DDP 语义（Mask2Former 全层、早停恢复广播）纳入 CPU gloo 用例，checkpoint schema v2 的 resume 合并有单进程门禁。但这些新 DDP 语义仍只验证 CPU gloo 2 rank（`TD-040`），真实 NCCL 与 GPU 专属路径（如 `test_ema_cuda_resume.py`）只能人工验证。
+- **E2E 只覆盖合成数据与 `configs/{classification,detection,segmentation}`**：`configs/examples/` 的外部真实数据模板被排除；公开预设的 split/collate/类别映射已有 CPU 单测（`test_preset_splits.py`/`test_preset_collate.py`/`test_preset_class_mapping.py`，`BUG-007`/`BUG-008`/`BUG-048` 回归）与 group 切分/伪标签/void 的构造级单测，但 DVX 真实数据链路与预设的真实下载目录布局在 CI 中仍零覆盖（`TD-029`/`TD-036`）。
 - **发布无测试门禁**（`TD-028`，见 [tech-debt.md](../todo/tech-debt.md)）：tag 直接发布、job 之间无 `needs`、无 tag-版本一致性校验、sdist 未校验内容；TestPyPI/PyPI environment 需人工预先登记。
-- **文档检查已接入 CI**（`quality` job 的 `check_docs.py` + `test` job 的 inventory 漂移检查）；提交前仍建议本地跑 `python tools/check_docs.py` 与 `python tools/gen_docs_inventory.py --check`。
+- **文档检查已接入 CI**（`quality` job 的 `check_docs.py` + `test` job 的 inventory 漂移检查）；`check_docs.py` 自 v2.1 起还含**文档-实现口径校验**（`stale_claim.*`：失效配置键、旧 DDP 卡数要求、DINO 去噪「未修复」残留、未限定「仅任务指标」的 rank0 `val_*` 口径、`ema_last.pt` 守卫正向声明，`BUG-054` fixed@5580b72），规则自测与真实仓库 0 error 由 `tests/test_tools/test_check_docs_stale_claims.py` 守护。提交前仍建议本地跑 `python tools/check_docs.py` 与 `python tools/gen_docs_inventory.py --check`。
 - **基线数字漂移风险**：`ci.yml` 注释、`pyproject.toml` 注释与根 `README.md` 都可能残留旧基线；唯一可信来源是 `docs/todo/status.md` 与 CI 产物，文档声称的历史数字不可复现时按 `BUG`/`TD` 处理。
 - **打包用例重复执行**：`test` job 全量已含 `test_packaging.py`，随后又单独执行一遍，属成本债。
 - **`skip` 不可见于绿色 CI**：CUDA/DDP/真实数据/可选依赖的 skip 让 CI 保持绿色，也掩盖了「这些路径从未在 CI 验证」的事实；新增 skip 必须写明原因并登记（`DR-TEST-08`）。

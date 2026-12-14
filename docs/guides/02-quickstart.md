@@ -143,8 +143,8 @@ history = trainer.fit(model)          # history["history"] 每 epoch 一行
 - **spec 占位路径**：`configs/examples/*.yaml` 的 `data.spec` 是占位值，不覆盖就跑不起来。
 - **`--trusted` 语义**：完整 Trainer checkpoint 必须显式加；推理/导出只读权重时也可先存纯 state_dict。
 - **别把 `resume` 写进 YAML**：`resume` 会进入配置哈希，导致续训被判「配置不一致」；用 `--resume auto`（见 [03-configuration.md](03-configuration.md)）。
-- **多卡先读缺陷清单**：v2.0.2 起 DDP 验证标量已全局加权、scheduler 仅 rank0 step、检测/MaskFormer 验证可用（`BUG-001`/`BUG-002`/`BUG-003` 已修复）；仍有 P1/P2 工程项（如 `BUG-032`/`BUG-033`/`BUG-034`），做结论前先看 [../todo/bugs.md](../todo/bugs.md)。
-- **别用真实数据做「跑通即可」的验收**：真实数据只做过短周期冒烟，指标口径有方法论风险（`BUG-012` / `BUG-013` / `BUG-014`）。
+- **多卡先读缺陷清单**：v2.0.2 起 DDP 验证标量已全局加权、scheduler 仅 rank0 step、检测/MaskFormer 验证可用（`BUG-001`/`BUG-002`/`BUG-003` 已修复）；仍有 P2 工程项（如 `BUG-032`/`BUG-033`/`BUG-034`），做结论前先看 [../todo/bugs.md](../todo/bugs.md)。
+- **真实数据不要「跑通即验收」**：伪标签过滤（`parse.labelme.pred_score_min`）、group 切分（`splits.group_by`）与分割排除背景（`exclude_background`）都是 v2.1 新增能力但**默认关闭**；不显式配置仍会在伪标签上训练、近重复跨 split、mIoU 含背景（见 [04-datasets.md](04-datasets.md) §4.7）。
 - 其他限制见 [../todo/unimplemented.md](../todo/unimplemented.md)。
 
 ## 7. 相关文档

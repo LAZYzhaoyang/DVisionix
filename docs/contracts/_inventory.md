@@ -5,7 +5,7 @@
 > 更新触发: 注册表 / 公开导出 / CLI / 异常 / 配置键变化后，运行 `python tools/gen_docs_inventory.py` 重新生成
 > 相关: `docs/contracts/README.md`、`docs/todo/status.md`
 > 生成: `python tools/gen_docs_inventory.py`
-> 基线: commit `47897fc`，生成于 2026-12-13 22:30:16
+> 基线: commit `8eb6b0b`，生成于 2026-12-14 09:11:54
 
 本文件是契约文档的**覆盖兜底**：契约按模块手写（`01-config.md`…`09-tools-cli.md`），本清单由代码自动生成，
 用于核对「代码里存在的公开 API 是否都在契约/inventory 中出现」。**不要手工编辑本文件**（末尾人工维护区除外）。
@@ -23,31 +23,31 @@
 | `ConvNeXtBackbone` / `convnext_backbone` | ConvNeXtBackbone | `dvisionix/models/backbones/convnext.py:15` | ConvNeXt 骨干：stem（4x4 stride4）+ 4 个 stage（2x2 stride2 下采样 + N 个 ConvNeXtBlock）。 |
 | `ConvNeXtV2Backbone` / `convnextv2_backbone` | ConvNeXtV2Backbone | `dvisionix/models/backbones/convnextv2.py:15` | ConvNeXtV2 骨干：stem（4x4 stride4）+ 4 个 stage（2x2 stride2 + ConvNeXtV2Block，GRN 替代 LayerScale）。 |
 | `EfficientNetLiteBackbone` / `efficientnet_lite_backbone` | EfficientNetLiteBackbone | `dvisionix/models/backbones/efficientnet_lite.py:15` | EfficientNet-lite（B0 缩放）骨干：stem（3x3 stride2）+ 7 个 MBConv 阶段（stride 2/4/8/16/32/32/32）。 |
-| `FeatureBackboneBase` / `feature_backbone_base` | FeatureBackboneBase | `dvisionix/models/backbones/feature.py:34` | 内置骨干通用实现：给定 stage 列表，自动推导 out_channels / num_features。 |
+| `FeatureBackboneBase` / `feature_backbone_base` | FeatureBackboneBase | `dvisionix/models/backbones/feature.py:60` | 内置骨干通用实现：给定 stage 列表，自动推导 out_channels / num_features。 |
 | `MiTBackbone` / `mit_backbone` | MiTBackbone | `dvisionix/models/backbones/mit.py:15` | SegFormer MiT 编码器：overlap patch embed（首层 7x7 stride4，后续 3x3 stride2）+ MixFFN 块。 |
 | `MobileNetV3Backbone` / `mobilenetv3_backbone` | MobileNetV3Backbone | `dvisionix/models/backbones/mobilenetv3.py:15` | MobileNetV3-lite 骨干：stem（3x3 stride2）+ 5 个 MBConv 阶段。 |
-| `SequentialBackbone` / `sequential_backbone` | SequentialBackbone | `dvisionix/models/backbones/sequential.py:29` | 用 layer 配置列表拼装的顺序骨干网络。 |
-| `SwinBackbone` / `swin_backbone` | SwinBackbone | `dvisionix/models/backbones/swin.py:18` | Swin-lite 骨干：patch embed（4x4 stride4）+ 4 个 stage（PatchMerging + N 个 SwinBlock）。 |
+| `SequentialBackbone` / `sequential_backbone` | SequentialBackbone | `dvisionix/models/backbones/sequential.py:31` | 用 layer 配置列表拼装的顺序骨干网络。 |
+| `SwinBackbone` / `swin_backbone` | SwinBackbone | `dvisionix/models/backbones/swin.py:22` | Swin-lite 骨干：patch embed（4x4 stride4）+ 4 个 stage（PatchMerging + N 个 SwinBlock）。 |
 | `SwinV2Backbone` / `swinv2_backbone` | SwinV2Backbone | `dvisionix/models/backbones/swinv2.py:15` | SwinV2-lite：patch embed（4x4 stride4）+ 4 个 stage（PatchMerging + SwinV2Block）。 |
 | `TimmBackbone` / `timm_backbone` | TimmBackbone | `dvisionix/models/backbones/timm_backbone.py:39` | timm 骨干网络封装（特征提取器）。 |
 | `TimmClassifier` / `timm_classifier` | TimmClassifier | `dvisionix/models/backbones/timm_backbone.py:111` | 基于 timm 骨干的分类模型（骨干 + 线性分类头），骨干与分类头解耦。 |
-| `ViTBackbone` / `vit_backbone` | ViTBackbone | `dvisionix/models/backbones/vit.py:16` | ViT 骨干：patch embed（4x4 stride4）-> Transformer encoder -> LayerNorm -> 网格特征。 |
+| `ViTBackbone` / `vit_backbone` | ViTBackbone | `dvisionix/models/backbones/vit.py:17` | ViT 骨干：patch embed（p x p stride p）-> Transformer encoder -> LayerNorm -> 网格特征。 |
 
 ### DATASETS（23 键）
 
 | 注册键 | 目标 | 位置 | docstring 首行 |
 |---|---|---|---|
-| `ADE20KDataset` / `ade20k` | ADE20KDataset | `dvisionix/data/presets.py:407` | ADE20K 分割数据集（ImageFolder 风格 ``images/{split}/ADE_train_*.jpg`` + ``annotations/{split}/ADE_train_*.png``）。 |
+| `ADE20KDataset` / `ade20k` | ADE20KDataset | `dvisionix/data/presets.py:717` | ADE20K 分割数据集（``images/{split}/ADE_train_*.jpg`` + ``annotations/{split}/ADE_train_*.png``）。 |
 | `BaseDataset` / `base_dataset` | BaseDataset | `dvisionix/data/base.py:39` | 所有数据集的基类。 |
-| `CIFAR100Dataset` / `cifar100` | CIFAR100Dataset | `dvisionix/data/presets.py:167` | CIFAR-100 分类数据集。 |
-| `CIFAR10Dataset` / `cifar10` | CIFAR10Dataset | `dvisionix/data/presets.py:129` | CIFAR-10 分类数据集（需 ``torchvision``，自动下载）。 |
-| `CityscapesDataset` / `cityscapes` | CityscapesDataset | `dvisionix/data/presets.py:387` | Cityscapes 分割数据集。 |
-| `CocoDetectionDataset` / `coco` / `coco_detection` | CocoDetectionDataset | `dvisionix/data/presets.py:252` | COCO 检测数据集（需 pycocotools）。 |
+| `CIFAR100Dataset` / `cifar100` | CIFAR100Dataset | `dvisionix/data/presets.py:462` | CIFAR-100 分类数据集。 |
+| `CIFAR10Dataset` / `cifar10` | CIFAR10Dataset | `dvisionix/data/presets.py:424` | CIFAR-10 分类数据集（需 ``torchvision``，自动下载）。 |
+| `CityscapesDataset` / `cityscapes` | CityscapesDataset | `dvisionix/data/presets.py:691` | Cityscapes 分割数据集（mask 的 labelIds 在取样本时重映射为 trainIds）。 |
+| `CocoDetectionDataset` / `coco` / `coco_detection` | CocoDetectionDataset | `dvisionix/data/presets.py:562` | COCO 检测数据集（需 pycocotools）。 |
 | `CustomDataset` / `custom` | CustomDataset | `dvisionix/data/datasets/custom.py:17` | 最简自定义数据集：传入 samples 列表 + transforms 即可。 |
-| `ImageFolderDataset` / `imagefolder` | ImageFolderDataset | `dvisionix/data/presets.py:123` | ImageFolder 分类数据集（``root/{class_name}/*.jpg``）。 |
-| `ImageNetDataset` / `imagenet` | ImageNetDataset | `dvisionix/data/presets.py:202` | ImageNet 分类数据集（用 ImageFolder 风格 ``root/{train,val}/{wnid}/*.JPEG``）。 |
-| `VOCDetectionDataset` / `voc_detection` | VOCDetectionDataset | `dvisionix/data/presets.py:283` | Pascal VOC 检测数据集（torchvision.datasets.VOCDetection 包装）。 |
-| `VOCSegmentationDataset` / `voc_segmentation` | VOCSegmentationDataset | `dvisionix/data/presets.py:440` | Pascal VOC 分割数据集。 |
+| `ImageFolderDataset` / `imagefolder` | ImageFolderDataset | `dvisionix/data/presets.py:418` | ImageFolder 分类数据集（``root/{class_name}/*.jpg``）。 |
+| `ImageNetDataset` / `imagenet` | ImageNetDataset | `dvisionix/data/presets.py:497` | ImageNet 分类数据集（用 ImageFolder 风格 ``root/{train,val}/{wnid}/*.JPEG``）。 |
+| `VOCDetectionDataset` / `voc_detection` | VOCDetectionDataset | `dvisionix/data/presets.py:596` | Pascal VOC 检测数据集（torchvision.datasets.VOCDetection 包装）。 |
+| `VOCSegmentationDataset` / `voc_segmentation` | VOCSegmentationDataset | `dvisionix/data/presets.py:759` | Pascal VOC 分割数据集（labelIds 0..20 已 0-based，255 为边界 ignore）。 |
 
 ### EXPORTERS（2 键）
 
@@ -75,8 +75,8 @@
 | `DeformableDETRHead` / `deformable_detr_head` | DeformableDETRHead | `dvisionix/models/heads/detection/deformable_detr.py:18` | Deformable DETR-lite：多尺度可变形编码器 + query 解码器（自注意力 + 可变形交叉注意力）。 |
 | `DetHead` / `det_head` | DetHead | `dvisionix/models/toy/detection_head.py:16` | 单阶段网格检测头：每像素输出 objectness(1) + box(4) + 类别(num_classes)。 |
 | `FCNHead` / `fcn_head` | FCNHead | `dvisionix/models/heads/segmentation/fcn.py:13` | FCN 风格分割头：conv3x3 + conv1x1 -> logits。 |
-| `FCOSHead` / `fcos_head` | FCOSHead | `dvisionix/models/heads/detection/fcos.py:13` | FCOS anchor-free 检测头（多尺度）。 |
-| `Mask2FormerHead` / `mask2former_head` | Mask2FormerHead | `dvisionix/models/heads/segmentation/mask2former.py:14` | Mask2Former-lite：FPN 像素解码器 + mask attention transformer 解码器。 |
+| `FCOSHead` / `fcos_head` | FCOSHead | `dvisionix/models/heads/detection/fcos.py:16` | FCOS anchor-free 检测头（多尺度）。 |
+| `Mask2FormerHead` / `mask2former_head` | Mask2FormerHead | `dvisionix/models/heads/segmentation/mask2former.py:15` | Mask2Former-lite：FPN 像素解码器 + mask attention transformer 解码器。 |
 | `MaskFormerHead` / `maskformer_head` | MaskFormerHead | `dvisionix/models/heads/segmentation/maskformer.py:15` | MaskFormer-lite：query 解码器 + 像素解码器，输出逐类语义 logits。 |
 | `MultiLabelHead` / `multi_label` / `multi_label_head` | MultiLabelHead | `dvisionix/models/heads/classification/multi_label.py:12` | 多标签分类头：逐标签 logits（配合 BCEWithLogits 损失）。 |
 | `NMSFreeYOLOHead` / `yolo_v10_head` | NMSFreeYOLOHead | `dvisionix/models/heads/detection/nmsfree_yolo.py:10` | YOLOv10 风格解耦头：结构与 YOLOHead 一致，但训练配合 one-to-one 匹配损失 |
@@ -85,7 +85,7 @@
 | `PartialFCHead` / `partial_fc` / `partial_fc_head` | PartialFCHead | `dvisionix/models/heads/classification/partial_fc.py:16` | PartialFC（compact）：每步仅对采样类别子集计算 logits，降低大规模类别显存/算力开销。 |
 | `RTDETRFullHead` / `rtdetr_full_head` | RTDETRFullHead | `dvisionix/models/heads/detection/rtdetr_full.py:18` | RT-DETR 增强版（compact）：多尺度可变形编码器 -> IoU-aware query selection -> transformer 解码器。 |
 | `RTDETRHead` / `rtdetr_head` | RTDETRHead | `dvisionix/models/heads/detection/rtdetr.py:14` | RT-DETR-lite：多尺度特征经混合编码器融合 -> 按类别分数选 top-k query -> |
-| `RetinaNetHead` / `retinanet_head` | RetinaNetHead | `dvisionix/models/heads/detection/retinanet.py:13` | RetinaNet anchor-based 检测头（多尺度，每位置 num_anchors 个 anchor）。 |
+| `RetinaNetHead` / `retinanet_head` | RetinaNetHead | `dvisionix/models/heads/detection/retinanet.py:16` | RetinaNet anchor-based 检测头（多尺度，每位置 num_anchors 个 anchor）。 |
 | `SegFormerHead` / `segformer_head` | SegFormerHead | `dvisionix/models/heads/segmentation/segformer.py:14` | SegFormer MLP 解码头：多级特征上采样到最高分辨率后 concat -> MLP -> logits。 |
 | `SegFormerV2Head` / `segformer_v2_head` | SegFormerV2Head | `dvisionix/models/heads/segmentation/segformer_v2.py:15` | SegFormer 变体解码头：每层 overlap patch embed（4x4 stride2）下采样后过 N 个 |
 | `SegFormerV3Head` / `segformer_v3_head` | SegFormerV3Head | `dvisionix/models/heads/segmentation/segformer_v3.py:15` | SegFormerV3-lite 解码头：每层 overlap patch embed（4x4 stride2）+ MixFFN 增强， |
@@ -95,7 +95,7 @@
 | `SwinUNetDecoder` / `swin_unet_decoder` | SwinUNetDecoder | `dvisionix/models/heads/segmentation/swin_unet.py:14` | Swin-UNet 风格解码器：多尺度特征统一通道后，从最深层 PatchExpand 上采样并与跳连特征相加。 |
 | `UNetDecoder` / `unet_decoder` | UNetDecoder | `dvisionix/models/heads/segmentation/unet.py:14` | U-Net 风格解码器：多尺度特征（高->低）上采样 + 跳跃连接 -> logits。 |
 | `UPerNetHead` / `upernet_head` | UPerNetHead | `dvisionix/models/heads/segmentation/upernet.py:14` | UPerNet 解码头：多尺度特征自顶向下融合（FPN 风格）+ 顶层 PPM，输出类别 logits。 |
-| `YOLOHead` / `yolo_head` | YOLOHead | `dvisionix/models/heads/detection/yolo.py:13` | YOLOv8 风格解耦头：cls 分支 + reg 分支（ltrb 距离，除以 stride 归一化）。 |
+| `YOLOHead` / `yolo_head` | YOLOHead | `dvisionix/models/heads/detection/yolo.py:16` | YOLOv8 风格解耦头：cls 分支 + reg 分支（ltrb 距离，除以 stride 归一化）。 |
 
 ### LAYERS（58 键）
 
@@ -113,21 +113,21 @@
 | `DropPath` / `drop_path` | DropPath | `dvisionix/models/layers/basic.py:138` | 随机深度（Stochastic Depth）——按样本随机丢弃残差分支。 |
 | `EELANLayer` / `eelan_layer` | EELANLayer | `dvisionix/models/layers/elan.py:54` | E-ELAN（YOLOv7 风格）层：双支路各自串行 3x3，支路 2 交叉接收支路 1 的中间输出。 |
 | `ELANLayer` / `elan_layer` | ELANLayer | `dvisionix/models/layers/elan.py:15` | ELAN 块：1x1 分双支路，一支串行 N 个 3x3，与另一支路及各中间输出 concat 后 1x1 输出。 |
-| `GRN` / `grn` | GRN | `dvisionix/models/layers/grn.py:12` | 全局响应归一化（ConvNeXtV2）：对每个 token 的特征响应做归一化后经可学习门控缩放。 |
+| `GRN` / `grn` | GRN | `dvisionix/models/layers/grn.py:12` | 全局响应归一化（ConvNeXtV2）：官方 ``out = x + gamma * (x * Nx) + beta``。 |
 | `LayerNorm2d` / `layer_norm2d` | LayerNorm2d | `dvisionix/models/layers/norm.py:12` | 逐通道 LayerNorm（channels_first，(B, C, H, W) 上对每个通道做 LN）。 |
 | `MBConvBlock` / `mbconv_block` | MBConvBlock | `dvisionix/models/layers/mbconv.py:13` | MBConv（MobileNetV2/V3 倒残差）块。 |
 | `MLP` / `mlp` | MLP | `dvisionix/models/layers/basic.py:74` | 两层 MLP（Linear -> Act -> Dropout -> Linear -> Dropout）。 |
 | `MixFFN` / `mix_ffn` | MixFFN | `dvisionix/models/layers/transformer.py:85` | MixFFN（SegFormer）：LN -> 3x3 深度卷积 -> MLP 扩展/收缩 -> 残差。 |
 | `MultiScaleDeformableAttention` / `multi_scale_deformable_attention` | MultiScaleDeformableAttention | `dvisionix/models/layers/deformable_attention.py:18` | 多尺度可变形注意力。 |
-| `MultiScaleDeformableAttentionV2` / `multi_scale_deformable_attention_v2` | MultiScaleDeformableAttentionV2 | `dvisionix/models/layers/deformable_attention.py:92` | 多尺度可变形注意力 V2：在 compact 版基础上增强——分层参考点 + 按层尺度归一采样偏移。 |
+| `MultiScaleDeformableAttentionV2` / `multi_scale_deformable_attention_v2` | MultiScaleDeformableAttentionV2 | `dvisionix/models/layers/deformable_attention.py:106` | 多尺度可变形注意力 V2：在 compact 版基础上增强——分层参考点 + 按层尺度归一采样偏移。 |
 | `PSABlock` / `psa_block` | PSABlock | `dvisionix/models/layers/psa.py:13` | PSA（Position-Sensitive Attention，YOLOv11）：1x1 分流 -> 分组自注意力 -> concat -> 1x1。 |
 | `PatchExpand` / `patch_expand` | PatchExpand | `dvisionix/models/layers/patch_ops.py:41` | Swin-UNet PatchExpand：LayerNorm -> Linear(2x) -> PixelShuffle(2)（通道减半、空间翻倍）。 |
 | `PatchMerging` / `patch_merging` | PatchMerging | `dvisionix/models/layers/patch_ops.py:13` | 2x2 patch 合并：通道 x4 -> LayerNorm -> Linear -> 2x，空间减半。 |
 | `QuerySelection` / `query_selection` | QuerySelection | `dvisionix/models/layers/query_selection.py:12` | 混合 query 选择：按类别分数取 top-k encoder token 作为 decoder query，并输出 anchor 框。 |
 | `ReversibleBlock` / `reversible_block` | ReversibleBlock | `dvisionix/models/layers/reversible.py:13` | 可逆残差块：y1 = x1 + F(x2)；y2 = x2 + G(y1)；逆向 x2 = y2 - G(y1)，x1 = y1 - F(x2)。 |
 | `SEBlock` / `se` | SEBlock | `dvisionix/models/layers/basic.py:105` | Squeeze-and-Excitation 通道注意力模块。 |
-| `SwinV2Block` / `swinv2_block` | SwinV2Block | `dvisionix/models/layers/swinv2.py:16` | SwinV2 块：cosine window 注意力 + 连续相对位置偏置 + res-post-norm + MLP。 |
-| `WindowAttention` / `window_attention` | WindowAttention | `dvisionix/models/layers/window_attention.py:12` | 窗口多头注意力（Swin 家族共享）。输入 (B, N, C)（N = 窗口内 token 数）。 |
+| `SwinV2Block` / `swinv2_block` | SwinV2Block | `dvisionix/models/layers/swinv2.py:21` | SwinV2 块：cosine window 注意力 + 连续相对位置偏置 + res-post-norm + MLP。 |
+| `WindowAttention` / `window_attention` | WindowAttention | `dvisionix/models/layers/window_attention.py:138` | 窗口多头注意力（Swin 家族共享）。输入 (B, N, C)（N = 窗口内 token 数）。 |
 | `timm_conv_norm_act` | _TimmLayerFactory | `external` | 把 ``create_timm_layer`` 适配为可注册到 LAYERS 的可调用工厂。 |
 | `timm_drop_path` | _TimmLayerFactory | `external` | 把 ``create_timm_layer`` 适配为可注册到 LAYERS 的可调用工厂。 |
 | `timm_mlp` | _TimmLayerFactory | `external` | 把 ``create_timm_layer`` 适配为可注册到 LAYERS 的可调用工厂。 |
@@ -139,47 +139,47 @@
 |---|---|---|---|
 | `BinaryCrossEntropy` / `binary_cross_entropy` | BinaryCrossEntropy | `dvisionix/models/losses/classification.py:91` | 多标签分类损失（BCE with logits，逐标签二分类）。 |
 | `CIoULoss` / `ciou` | CIoULoss | `dvisionix/models/losses/detection/box_loss.py:73` | 所有损失函数的基类。 |
-| `CenterNetLoss` / `centernet_detection` | CenterNetLoss | `dvisionix/models/losses/detection/losses.py:737` | CenterNet 损失：penalty-reduced Focal（热图）+ L1（宽高 / 偏移，仅中心点）。 |
+| `CenterNetLoss` / `centernet_detection` | CenterNetLoss | `dvisionix/models/losses/detection/losses.py:752` | CenterNet 损失：penalty-reduced Focal（热图）+ L1（宽高 / 偏移，仅中心点）。 |
 | `CircleLoss` / `circle_loss` | CircleLoss | `dvisionix/models/losses/classification.py:107` | Circle Loss：对目标类 / 非目标类相似度分别施加自适应 margin（Sun et al. 2020）。 |
 | `CombinedSegmentationLoss` / `combined_segmentation` | CombinedSegmentationLoss | `dvisionix/models/losses/segmentation.py:53` | 分割组合损失：CrossEntropy + Dice。 |
 | `CrossEntropy` / `cross_entropy` | CrossEntropy | `dvisionix/models/losses/classification.py:16` | 分类 / 分割通用的交叉熵损失（支持 ignore_index 与 label_smoothing）。 |
 | `DETRLoss` / `detr_detection` | DETRLoss | `dvisionix/models/losses/detection/losses.py:537` | DETR set-based 损失：匈牙利匹配 + CE(cls) + L1 + GIoU(box)。 |
-| `DINOLoss` / `dino_detection` | DINOLoss | `dvisionix/models/losses/detection/losses.py:873` | DINO-lite 损失：主头 DETRLoss + 去噪分支损失（对比去噪：正样本参与分类+框回归，负样本仅分类）。 |
+| `DINOLoss` / `dino_detection` | DINOLoss | `dvisionix/models/losses/detection/losses.py:926` | DINO-lite 损失：主头 DETRLoss + 去噪分支损失（对比去噪：正样本参与分类+框回归，负样本仅分类）。 |
 | `DiceLoss` / `dice` | DiceLoss | `dvisionix/models/losses/segmentation.py:14` | Dice Loss，对类别不平衡不敏感（向量化 one-hot 构造）。 |
-| `DistillationLoss` / `distillation` | DistillationLoss | `dvisionix/models/losses/classification.py:196` | 知识蒸馏损失：CE(硬标签) + alpha * KL(学生, 教师 soft targets)。 |
+| `DistillationLoss` / `distillation` | DistillationLoss | `dvisionix/models/losses/classification.py:243` | 知识蒸馏损失：CE(硬标签) + alpha * KL(学生, 教师 soft targets)。 |
 | `FCOSDetectionLoss` / `fcos_detection` | FCOSDetectionLoss | `dvisionix/models/losses/detection/losses.py:150` | FCOS 检测损失：Focal(cls) + GIoU/L1(reg) + BCE(center-ness)。 |
-| `FeatureDistillLoss` / `feature_distill` | FeatureDistillLoss | `dvisionix/models/losses/classification.py:169` | 特征蒸馏损失：student / teacher 中间特征对齐（MSE，可选 L2 归一化）。 |
+| `FeatureDistillLoss` / `feature_distill` | FeatureDistillLoss | `dvisionix/models/losses/classification.py:216` | 特征蒸馏损失：student / teacher 中间特征对齐（MSE，可选 L2 归一化）。 |
 | `FocalLoss` / `focal` | FocalLoss | `dvisionix/models/losses/classification.py:43` | Focal Loss：缓解类别不平衡，降低易分样本权重。 |
 | `GIoULoss` / `giou` | GIoULoss | `dvisionix/models/losses/detection/box_loss.py:42` | 所有损失函数的基类。 |
 | `GridDetectionLoss` / `grid_detection` | GridDetectionLoss | `dvisionix/models/losses/detection/losses.py:50` | 单阶段网格检测损失（GridDetectionModel 配套）。 |
-| `InfoNCELoss` / `info_nce` | InfoNCELoss | `dvisionix/models/losses/classification.py:141` | InfoNCE 对比损失（SimCLR 风格）：双视角 z1/z2，对角线为正样本对。 |
+| `InfoNCELoss` / `info_nce` | InfoNCELoss | `dvisionix/models/losses/classification.py:188` | InfoNCE 对比损失（SimCLR 风格）：双视角 z1/z2，对角线为正样本对。 |
 | `L1BoxLoss` / `l1_box` | L1BoxLoss | `dvisionix/models/losses/detection/box_loss.py:118` | 所有损失函数的基类。 |
 | `MaskFormerLoss` / `maskformer_loss` | MaskFormerLoss | `dvisionix/models/losses/segmentation.py:90` | Mask2Former 风格 mask 分类损失：匈牙利匹配（类 + Dice 代价）+ CE + Dice + BCE。 |
 | `ObjectnessLoss` / `objectness` | ObjectnessLoss | `dvisionix/models/losses/detection/losses.py:40` | Objectness BCE-with-logits 损失。 |
-| `OneToOneYOLOLoss` / `yolo_v10_detection` | OneToOneYOLOLoss | `dvisionix/models/losses/detection/losses.py:636` | YOLOv10 风格 one-to-one 损失：每个 GT 只匹配一个最高质量预测（cls_score * IoU）， |
+| `OneToOneYOLOLoss` / `yolo_v10_detection` | OneToOneYOLOLoss | `dvisionix/models/losses/detection/losses.py:647` | YOLOv10 风格 one-to-one 损失：每个 GT 只匹配一个最高质量预测（cls_score * IoU）， |
 | `RetinaNetLoss` / `retinanet_detection` | RetinaNetLoss | `dvisionix/models/losses/detection/losses.py:297` | RetinaNet 检测损失：SigmoidFocal(cls) + SmoothL1(reg)。 |
 | `SigmoidFocalLoss` / `sigmoid_focal` | SigmoidFocalLoss | `dvisionix/models/losses/detection/losses.py:121` | BCE 版 Focal Loss（RetinaNet / FCOS 分类分支）。 |
 | `YOLOLoss` / `yolo_detection` | YOLOLoss | `dvisionix/models/losses/detection/losses.py:411` | YOLOv8 风格损失：SigmoidFocal(cls) + GIoU/L1(reg)，TaskAlignedAssigner 分配。 |
-| `YOLOv9Loss` / `yolo_v9_detection` | YOLOv9Loss | `dvisionix/models/losses/detection/losses.py:833` | YOLOv9-lite 损失：主头 YOLOLoss + PGI 辅助头损失（aux_weight 加权，仅训练）。 |
+| `YOLOv9Loss` / `yolo_v9_detection` | YOLOv9Loss | `dvisionix/models/losses/detection/losses.py:878` | YOLOv9-lite 损失：主头 YOLOLoss + PGI 辅助头损失（aux_weight 加权，仅训练）。 |
 
 ### METRICS（29 键）
 
 | 注册键 | 目标 | 位置 | docstring 首行 |
 |---|---|---|---|
-| `Accuracy` / `accuracy` | Accuracy | `dvisionix/metrics/classification.py:110` | Top-1 准确率。 |
-| `ClassificationMetrics` / `classification_metrics` | ClassificationMetrics | `dvisionix/metrics/presets.py:91` | 分类默认指标组合：accuracy / precision / recall / f1。 |
-| `DetectionMetrics` / `detection_metrics` | DetectionMetrics | `dvisionix/metrics/presets.py:123` | 检测默认指标组合：mAP / mAP_50 / mAP_75。 |
-| `DiceScore` / `dice_score` | DiceScore | `dvisionix/metrics/segmentation.py:109` | Dice 系数（等价于 F1，逐类后取均值）。 |
-| `F1Score` / `f1_score` | F1Score | `dvisionix/metrics/classification.py:199` | F1 分数。 |
-| `MaskAveragePrecision` / `mask_ap` | MaskAveragePrecision | `dvisionix/metrics/segmentation.py:146` | COCO 风格 mask mAP（按类别、IoU 阈值 0.5:0.95，101-point 插值）。 |
+| `Accuracy` / `accuracy` | Accuracy | `dvisionix/metrics/classification.py:169` | Top-1 准确率。 |
+| `ClassificationMetrics` / `classification_metrics` | ClassificationMetrics | `dvisionix/metrics/presets.py:117` | 分类默认指标组合：accuracy / precision / recall / f1。 |
+| `DetectionMetrics` / `detection_metrics` | DetectionMetrics | `dvisionix/metrics/presets.py:164` | 检测默认指标组合：mAP / mAP_50 / mAP_75。 |
+| `DiceScore` / `dice_score` | DiceScore | `dvisionix/metrics/segmentation.py:220` | Dice 系数（等价于 F1，逐类后取均值）。 |
+| `F1Score` / `f1_score` | F1Score | `dvisionix/metrics/classification.py:258` | F1 分数。 |
+| `MaskAveragePrecision` / `mask_ap` | MaskAveragePrecision | `dvisionix/metrics/segmentation.py:274` | COCO 风格 mask mAP（按类别、IoU 阈值 0.5:0.95，101-point 插值）。 |
 | `MeanAveragePrecision` / `map` / `mean_average_precision` | MeanAveragePrecision | `dvisionix/metrics/detection.py:24` | COCO-style mean Average Precision。 |
-| `MeanIoU` / `mean_iou` | MeanIoU | `dvisionix/metrics/segmentation.py:64` | 平均交并比（mIoU）。 |
+| `MeanIoU` / `mean_iou` | MeanIoU | `dvisionix/metrics/segmentation.py:140` | 平均交并比（mIoU）。 |
 | `PanopticQuality` / `panoptic_quality` | PanopticQuality | `dvisionix/metrics/panoptic.py:23` | 全景分割 PQ / SQ / RQ 指标。 |
-| `PixelAccuracy` / `pixel_accuracy` | PixelAccuracy | `dvisionix/metrics/segmentation.py:91` | 像素准确率。 |
-| `Precision` / `precision` | Precision | `dvisionix/metrics/classification.py:163` | 精确率（Precision）。 |
-| `Recall` / `recall` | Recall | `dvisionix/metrics/classification.py:181` | 召回率（Recall）。 |
-| `SegmentationMetrics` / `segmentation_metrics` | SegmentationMetrics | `dvisionix/metrics/presets.py:108` | 分割默认指标组合：mIoU / pixel_accuracy。 |
-| `TopKAccuracy` / `top_k_accuracy` | TopKAccuracy | `dvisionix/metrics/classification.py:134` | Top-K 准确率（要求输入为 (B, C) logits）。 |
+| `PixelAccuracy` / `pixel_accuracy` | PixelAccuracy | `dvisionix/metrics/segmentation.py:185` | 像素准确率。 |
+| `Precision` / `precision` | Precision | `dvisionix/metrics/classification.py:222` | 精确率（Precision）。 |
+| `Recall` / `recall` | Recall | `dvisionix/metrics/classification.py:240` | 召回率（Recall）。 |
+| `SegmentationMetrics` / `segmentation_metrics` | SegmentationMetrics | `dvisionix/metrics/presets.py:134` | 分割默认指标组合：mIoU / pixel_accuracy。 |
+| `TopKAccuracy` / `top_k_accuracy` | TopKAccuracy | `dvisionix/metrics/classification.py:193` | Top-K 准确率（要求输入为 (B, C) logits）。 |
 
 ### MODELS（36 键）
 
@@ -202,14 +202,14 @@
 | `SimpleSegmentationModel` / `simple_segmentation` | SimpleSegmentationModel | `dvisionix/models/toy/segmentation.py:16` | 简单的全卷积分割模型（输出与输入同尺寸）。 |
 | `SwinUNet` / `swin_unet` | SwinUNet | `dvisionix/models/segmenters/swin_unet.py:15` | Swin-UNet 完整装配：SwinBackbone（多尺度 encoder）+ SwinUNetDecoder（PatchExpand + 跳连）。 |
 | `YOLODetector` / `yolo` | YOLODetector | `dvisionix/models/detectors/yolo.py:15` | YOLOv8 风格单阶段检测器（复用 backbone + neck + YOLOHead）。 |
-| `YOLOv9Detector` / `yolo_v9` | YOLOv9Detector | `dvisionix/models/detectors/yolov9.py:13` | YOLOv9-lite：E-ELAN/可逆骨干 + neck + 主 YOLOHead + 浅层 PGI 辅助头（仅训练）。 |
+| `YOLOv9Detector` / `yolo_v9` | YOLOv9Detector | `dvisionix/models/detectors/yolov9.py:15` | YOLOv9-lite：E-ELAN/可逆骨干 + neck + 主 YOLOHead + 浅层 PGI 辅助头（仅训练）。 |
 
 ### NECKS（6 键）
 
 | 注册键 | 目标 | 位置 | docstring 首行 |
 |---|---|---|---|
 | `FPN` / `fpn` | FPN | `dvisionix/models/necks/fpn.py:16` | Feature Pyramid Network。 |
-| `PANet` / `panet` | PANet | `dvisionix/models/necks/panet.py:16` | PANet 颈部：输入多尺度特征列表（自底向上、高分辨率到低分辨率）。 |
+| `PANet` / `panet` | PANet | `dvisionix/models/necks/panet.py:36` | PANet 颈部：输入多尺度特征列表（自底向上、高分辨率到低分辨率）。 |
 | `PixelDecoder` / `pixel_decoder` | PixelDecoder | `dvisionix/models/necks/pixel_decoder.py:13` | 轻量 FPN 像素解码器：多尺度特征自顶向下融合到统一通道。 |
 
 ### OPTIMIZERS（4 键）
@@ -238,7 +238,7 @@
 |---|---|---|---|
 | `ClassificationTask` | ClassificationTask | `dvisionix/training/tasks/classification.py:16` | 图像分类任务。 |
 | `DetectionTask` | DetectionTask | `dvisionix/training/tasks/detection.py:16` | 目标检测任务。 |
-| `LinearEvalTask` | LinearEvalTask | `dvisionix/training/tasks/linear_eval.py:17` | 线性评估：冻结模型 backbone（eval 模式 + 不更新），仅训练任务持有的线性头。 |
+| `LinearEvalTask` | LinearEvalTask | `dvisionix/training/tasks/linear_eval.py:18` | 线性评估：冻结模型 backbone（eval 模式 + 不更新），仅训练任务持有的线性头。 |
 | `MaskFormerTask` | MaskFormerTask | `dvisionix/training/tasks/maskformer.py:18` | 实例分割任务（Mask2Former 风格）。 |
 | `MultiLabelTask` | MultiLabelTask | `dvisionix/training/tasks/multi_label.py:15` | 多标签分类任务：模型输出逐标签 logits，配合 BCEWithLogits 损失。 |
 | `MultiTaskClassificationTask` | MultiTaskClassificationTask | `dvisionix/training/tasks/multi_task_classification.py:136` | 多任务分类任务：路由式共享骨干 + 每任务一个分类头。 |
@@ -319,9 +319,15 @@
 | `benchmark.py` | `--json` | None |  | 把结果写入 JSON 文件 |
 | `benchmark.py` | `--json-stdout` | — |  | 仅输出 JSON（内部使用） |
 | `benchmark.py` | `--list` | — |  | 列出所有场景 |
-| `check_dataset.py` | `--spec` | — | 是 | dvx_dataset.yaml 路径 |
+| `check_dataset.py` | `--spec` | None |  | dvx_dataset.yaml 路径（与 --preset 二选一） |
 | `check_dataset.py` | `--json` | — |  | 以 JSON 输出（stdout 只有 JSON） |
+| `check_dataset.py` | `--preset` | None |  | 公开数据集预设注册名（如 coco / voc_detection / city |
+| `check_dataset.py` | `--preset-root` | None |  | --preset 的数据根目录（预设 root） |
+| `check_dataset.py` | `--preset-split` | 'train' |  | --preset 使用的 split（train/val，由 train=Tru |
+| `check_dataset.py` | `--preset-year` | None |  | --preset 的年份覆盖（COCO/VOC 的 year 参数） |
 | `check_dataset.py` | `--split-preview` | — |  | 按 spec.splits 构建切分并打印每个 split 的样本数与每类分布 |
+| `check_dataset.py` | `--pred-score-min` | None |  | 临时覆盖 parse.labelme.pred_score_min 做伪标签阈值 |
+| `check_dataset.py` | `--group-audit` | — |  | 按 group/session 审计近重复泄漏（未配置 splits.group |
 | `check_layering.py` | `--root` | None |  | 仓库根目录（默认本脚本上两级） |
 | `check_layering.py` | `--manifest` | None |  | 分层清单路径（默认 <root>/docs/architecture/layer |
 | `check_layering.py` | `--json` | — |  | 以 JSON 输出检查结果 |
@@ -390,17 +396,17 @@
 
 | 异常 | raise 次数 |
 |---|---|
-| `AnnotationError` | 33  |
+| `AnnotationError` | 41  |
 | `CheckpointError` | 8  |
-| `ConfigError` | 18  |
+| `ConfigError` | 57  |
 | `DVisionixError` | 0 ⚠️ 定义未使用 |
 | `DatasetError` | 5  |
-| `DatasetSpecError` | 98  |
+| `DatasetSpecError` | 108  |
 | `ExportError` | 0 ⚠️ 定义未使用 |
-| `InferenceError` | 37  |
+| `InferenceError` | 38  |
 | `ModelOutputMismatchError` | 0 ⚠️ 定义未使用 |
 | `RegistryError` | 0 ⚠️ 定义未使用 |
-| `SplitError` | 60  |
+| `SplitError` | 74  |
 | `TaskDataMismatchError` | 12  |
 | `TaskModelMismatchError` | 1  |
 
@@ -441,9 +447,9 @@
 
 ## 6. 测试口径（静态统计，供 `status.md` 复算）
 
-- 测试文件：86 个 `test_*.py`
-- `def test_`：1002 条；`parametrize` 装饰器：40 处；`skipif`：22 处；`importorskip`：37 处
-- marker 出现次数：`cuda`×10、`ddp`×3、`integration`×13、`parametrize`×40、`skipif`×22、`slow`×6、`unit`×155、`xfail`×1
+- 测试文件：114 个 `test_*.py`
+- `def test_`：1334 条；`parametrize` 装饰器：64 处；`skipif`：22 处；`importorskip`：48 处
+- marker 出现次数：`cuda`×10、`ddp`×5、`filterwarnings`×1、`integration`×21、`parametrize`×64、`skipif`×22、`slow`×8、`unit`×213、`xfail`×1
 
 > 收集数公式：功能参数化展开需运行 pytest 才能精确；本清单只提供静态可复算项，最终数字以 `docs/todo/status.md` 与 CI 产物为准。
 

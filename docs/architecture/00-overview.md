@@ -108,7 +108,7 @@ flowchart LR
 | `task_type` | 训练任务类型（classification/detection/segmentation/multi_task_classification/simclr），决定 Task 类与 CLI 分派 | `dvisionix/config/schema.py` |
 | 模型任务能力 | `task.supported_tasks`/`task_type`（仅 classification/detection/segmentation 及 multi_task 能力），与 `task_type` 是**不同概念** | `DR-MODEL-11` |
 | `decode` | 模型实例方法：原始预测 + `image_hw` → `(boxes_list, scores_list, labels_list)`；阈值/NMS 在模型内完成 | `DR-MODEL-03` |
-| `input_style` | head 类属性：`single_scale`（默认，注入 `in_channels`）或 `multi_scale`（注入 `in_channels_list`），组合器据此决定传参 | `DR-MODEL-04`、`BUG-023` |
+| `input_style` | head 类属性：`single_scale`（默认，注入 `in_channels`）或 `multi_scale`（注入 `in_channels_list`），组合器据此决定传参；多尺度头的 `strides` 层数在构建期校验 | `DR-MODEL-04`（`BUG-023` fixed） |
 | `needs_batch` | 模型属性：为 `True` 时训练 forward 额外收 `batch`（DINO 去噪需要 GT；须从**未包装**模型读取） | `DR-MODEL-05`（`BUG-005` fixed@52a621b） |
 | rank0 | 分布式下 `rank==0` 的进程：唯一写 `history.csv`/`best_metrics.csv`/日志、唯一做早停决策，epoch 末广播停止 | `DR-TRAIN-01` |
 | worker | `DataLoader` 子进程；`num_workers`/`persistent_workers`/`prefetch_factor` 由配置透传 | `DR-TRAIN-07` |
@@ -148,9 +148,9 @@ flowchart LR
 
 当前健康度一律以 [status.md](../todo/status.md) 为准（版本、环境、基线数字、门禁状态），缺陷以 [bugs.md](../todo/bugs.md) 为准。本页只给结构性判断：
 
-- **单卡训练链路可用**；多卡与部分真实数据链路有已知 P0/P1 缺陷（DDP 验证标量非全局、scheduler 各 rank 独立 step、DDP 下对包装模型调 `decode`、EMA+GPU+resume 设备不匹配等），细节见 [03-training-runtime.md](03-training-runtime.md) 的「多卡缺陷清单」与 `docs/todo/bugs.md`。
-- **正确性证据不足**：GPU/DDP/AMP 在 CPU-only CI 上零覆盖；真实数据只做过短周期冒烟；近重复切分泄漏、检测 GT 含自动标注属**方法论**风险而非代码 bug，见 [04-quality-gates.md](04-quality-gates.md) 的「已知缺口」与 `docs/todo/bugs.md`（`BUG-012`/`BUG-013`）。
-- **能力缺口**：多任务推理/导出缺失、ORT/TensorRT 运行时未实现、letterbox/padding 不可反变换、公开数据集预设不可用；汇总见 `docs/todo/unimplemented.md`。
+- **单卡训练链路可用**；DDP 语义修复已落地（`BUG-001`…`BUG-004`、`BUG-028`/`BUG-029` fixed），仍有 P2 工程项（sampler、RNG、EMA 累积、`ema_last.pt` rank0 等），细节见 [03-training-runtime.md](03-training-runtime.md) 的「多卡缺陷清单」与 `docs/todo/bugs.md`。
+- **正确性证据不足**：GPU/DDP/AMP 在 CPU-only CI 上零覆盖（`TD-023`）；真实数据只做过短周期冒烟；近重复切分泄漏与检测 GT 含自动标注的能力已提供（`group_by`/`pred_score_min`，`BUG-012`/`BUG-013` fixed）但**默认关闭**，仍属方法论风险；见 [04-quality-gates.md](04-quality-gates.md) 的「已知缺口」与 `docs/todo/bugs.md`。
+- **能力缺口**：多任务推理/导出缺失、ORT/TensorRT 运行时未实现；letterbox/padding 反变换与公开数据集预设已修复（`BUG-043`/`BUG-048` fixed），剩余边界汇总见 `docs/todo/unimplemented.md`。
 - **文档债**：旧根级架构文档与旧规划文档将在 P4 归档；本目录只描述当前事实，历史原因查 `docs/decisions/`。
 
 ## 6. 相关文档

@@ -3,7 +3,7 @@
 > 状态: 生效
 > 受众: user
 > 更新触发: DVX schema/字段、`tools/init_dataset.py`、`tools/check_dataset.py`、`DVXDataset` 行为、真实数据实例或数据工具默认值变化时
-> 相关: [../contracts/03-data.md](../contracts/03-data.md)、[../domain/data-semantics.md](../domain/data-semantics.md)、[15-troubleshooting.md](15-troubleshooting.md)、[../todo/bugs.md](../todo/bugs.md)
+> 相关: [../contracts/03-data.md](../contracts/03-data.md)、[../domain/data-semantics.md](../domain/data-semantics.md)、`BUG-007`、`BUG-008`、`BUG-009`、`BUG-012`、`BUG-013`、`BUG-014`、`BUG-048`、[15-troubleshooting.md](15-troubleshooting.md)、[../todo/bugs.md](../todo/bugs.md)
 
 ## 1. 你能做什么
 
@@ -90,11 +90,15 @@ my_det/
 | `splits` | 不配置则不能自动切分 | `mode`/`ratio`/`seed`/`stratify`/`list_file`/`dir_map`，见 4.4 |
 | `parse` | 见上 | `recursive`/`image_ext`/`labelme.*`（`ignore_labels`/`image_data`/`shape_types`） |
 | `seg_mode` | 默认 `semantic` | `query` 仅 schema 保留，数据层未实现（`LIM-006`） |
-| `ignore_index` | 默认 `255` | 只校验/展示，`DVXDataset` **尚未消费**（`LIM-007`，见 4.7） |
+| `ignore_index` | 默认 `255` | 分割 void 像素值：`parse.labelme.void_labels` 命中的多边形以该值栅格化（见 4.7） |
 
 字段类型、约束与错误语义的权威定义见 [../contracts/03-data.md](../contracts/03-data.md) 的 `dvx_dataset.yaml` 字段总表。
 
 > **分割 spec 强制背景类（v2.0.2 起）**：`data_type: segmentation` 的 `classes[0]` 必须是 `__background__`，否则 `load_spec` 抛 `DatasetSpecError`（栅格化背景固定填 0，0 号不是背景就会把背景像素当前景类）。`tools/init_dataset.py --data-type segmentation` 生成草稿时会自动把 `__background__` 补到 0 号并去重。**存量外部 seg spec 需迁移**：手工把 `__background__` 移到 `classes` 首位（其余类别相对顺序保持不变），否则加载即报错。
+
+> **void 像素（v2.1 起）**：`parse.labelme.void_labels`（默认 `[__ignore__]`）命中的多边形不再被丢弃，而是记为 void，由 `DVXDataset` 以 `spec.ignore_index`（默认 255）覆盖类别掩码；训练损失/指标里的 `ignore_index` 仍要人工配成同一值。
+
+> **伪标签与 group 切分（v2.1 起）**：`parse.labelme.pred_score_min`（默认 `null` = 不过滤）可丢弃预标注置信度低于阈值的形状；`splits.group_by` / `splits.group_regex` 让 ratio 切分按 group/session 整组分配。两者**默认关闭**，不配置时行为与旧版一致（见 4.4 / 4.7）。
 
 ### 4.4 三种切分模式与保存复用
 
@@ -104,7 +108,26 @@ my_det/
 | `dir` | `dir_map: {train: split_dirs/train, val: split_dirs/val}`（相对 `root`，多任务相对 `task.path`） | 按已有目录归属；每个样本必须被覆盖，多命中按最长目录 + warning |
 | `list` | `list_file: split.json`（相对规格文件） | 清单里每个 `rel_path` 必须恰好出现一次；漏项/多余/跨 split 重复都报错 |
 
-共同保证：不重叠、完整覆盖、`train` 非空；违反抛 `SplitError`。保存与复用切分结果：
+共同保证：不重叠、完整覆盖、`train` 非空；违反抛 `SplitError`。
+
+**group/session 感知切分（v2.1 起，`BUG-013` fixed）**：真实工业数据的「同帧多相机」「连续帧」属于近重复样本，只保证样本下标不重叠仍会跨 split 泄漏。给 `splits.group_by` 后，ratio 模式改为**按 group 整组贪心分配**（同一 group 不跨 split），dir/list 模式只做只读审计并告警：
+
+```yaml
+splits:
+  mode: ratio
+  ratio: {train: 0.8, val: 0.2}
+  seed: 42
+  stratify: none
+  group_by: filename        # dir / filename / meta；None（默认）= 不分组（旧行为）
+  group_regex: "(\d{8}_\d{6}_CCD\d)"   # filename/dir 模式是正则（取首个捕获组）；
+                                # meta 模式是 SampleRef.meta 的字段名
+```
+
+- `dir`：按相对路径父目录分组；`filename`：从文件名取 group 键（不配 `group_regex` 时用启发式：去帧号 → 时间戳截断到分钟 → 采集会话前缀）；`meta`：分组键来自扫描器写入的 `SampleRef.meta` 字段。
+- 只配 `group_regex` 不配 `group_by` 会直接报错（避免「配了没生效」）。
+- 审计：`python tools/check_dataset.py --spec <spec> --group-audit`（spec 已配 `group_by` 时自动启用）报告 group 总数与「跨 split 的 group」；ratio + `group_by` 下跨 split 计 error，dir/list 模式只告警。
+
+保存与复用切分结果：
 
 ```python
 from dvisionix.data import DVXDataset, SplitResult, load_spec
@@ -140,6 +163,11 @@ done
 
 四套当前体积下 `check_dataset` 均通过（`det` 共 10014 个框；`seg` 的 `__background__` 目标数为 0）。这些数据只用于链路验收，**不要写改**；换到自己的数据时把路径换成实际位置。
 
+体检工具还会做两类只读审计（不影响退出码，除非配置了 `group_by` 后 ratio 切分违反约束）：
+
+- 伪标签：报告含 `pred_score` 的样本/形状比例，`--pred-score-min FLOAT` 可临时覆盖 spec 阈值看过滤后保留比例（不改 spec）。
+- group/近重复：`--group-audit` 报告跨 split group；详见 4.4。
+
 ### 4.6 自定义数据注意事项（最容易踩的坑）
 
 1. **`classes` 顺序 = label id**：训练前定好顺序，之后不要重排/插入到中间；重排会让旧 checkpoint 与标注语义错位。
@@ -147,16 +175,25 @@ done
 3. **`label` 的类型有两种**：`DVXDataset` 不传 `transforms` 时 `label` 是 Python `int`；用任务预设 transforms（如 `ClassificationTransforms`）后 `label` 是 `torch.long` 的 0 维 Tensor，默认 collate 后变 `(B,)` long。
 4. **空标注是合法负样本**：检测给 `boxes (0,4) float32` + `labels (0,) int64`，分割给全背景 mask；不要因「没有目标」丢样本。
 5. **`image_data` 与 `ignore_labels`**：内嵌 `imageData` 默认忽略并告警；`ignore_labels` 在未知标签检查前丢弃。分割的 `__background__` 只是 0 号类占位，不是「忽略全部背景」的开关（见 4.7）。
-6. **公开数据集预设（可选）**：v2.0.2 起预设统一接受可选 `train: Optional[bool]`，有效 `split` 由 `train` 推导（`True → train`、`False → val`，VOC 系列对应 `image_set`）；显式 `split` 在编程式调用时优先。**训练入口禁止在 `data` 里写 `split` / `image_set`**：`tools/train.py::build_data` 会为 train/val 分别传 `train=True/False`，再显式指定这两个键会让两侧落到同一子集，因此直接抛 `ConfigError`。ImageFolder 风格预设要求 `root/<split>/<class>/*` 布局；扁平布局 `root/<class>/*` 只在训练侧兼容，**验证侧报 `FileNotFoundError`**（不再静默回退到训练数据）。仍存在的限制：COCO/Cityscapes/ADE20K 的类别 id 未重映射（`BUG-048`，`LIM-008`）→ 真实训练仍建议统一转 DVX；COCO/VOC/Cityscapes/ADE20K 真实下载链路尚未联网 E2E，单测只覆盖构造参数与目录布局（`TD-036`）。别名只有 `imagefolder`（**不存在 `image_folder`**）；COCO 构造是 `root + split + year`（**没有 `ann_file` 参数**）。
+6. **公开数据集预设（可选）**：v2.0.2 起预设统一接受可选 `train: Optional[bool]`，有效 `split` 由 `train` 推导（`True → train`、`False → val`，VOC 系列对应 `image_set`）；显式 `split` 在编程式调用时优先。**训练入口禁止在 `data` 里写 `split` / `image_set`**：`tools/train.py::build_data` 会为 train/val 分别传 `train=True/False`，再显式指定这两个键会让两侧落到同一子集，因此直接抛 `ConfigError`。ImageFolder 风格预设要求 `root/<split>/<class>/*` 布局；扁平布局 `root/<class>/*` 只在训练侧兼容，**验证侧报 `FileNotFoundError`**（不再静默回退到训练数据）。**类空间（v2.1 起，`BUG-048` fixed）**：预设把原生类别 id 重映射为**连续 0-based** label id，并暴露 `classes` / `id2label` / `label2id` / `num_classes`：COCO 检测 80 类、Cityscapes 19 类、ADE20K 150 类、VOC 检测 20 类、VOC 分割 21 类（含 0 号 `__background__`）；分割预设额外暴露 `raw_id_to_label` 与 `ignore_index`（Cityscapes 的 labelIds 19..33/255 映射为 ignore，ADE20K 的 0 映射为 ignore）。**旧版预设标签映射/基于它的预训练结果不可比**——旧版直接用原生稀疏/偏移 id（COCO 1..90、Cityscapes labelIds、ADE20K 偏移），新映射是连续 id；请重训或按新 label id 重新评估。
+
+   ```bash
+   # 预设体检：校验所有 label 在 [0, num_classes)（分割额外允许 ignore_index），
+   # 打印 id2label 与原生 id → 连续 label 映射；非法/未映射 id 退出码 1
+   python tools/check_dataset.py --preset coco --preset-root /data/coco --preset-split train
+   python tools/check_dataset.py --preset cityscapes --preset-root /data/cityscapes --preset-split val --json
+   ```
+
+   仍存在的限制：COCO/VOC/Cityscapes/ADE20K 真实下载链路尚未联网 E2E，单测只覆盖构造参数、目录布局与类别映射（`TD-036`）。别名只有 `imagefolder`（**不存在 `image_folder`**）；COCO 构造是 `root + split + year`（**没有 `ann_file` 参数**）。
 7. **分割草稿自动补 `__background__`**：`init_dataset --data-type segmentation` 生成草稿时会把 `__background__` 放到 `classes[0]`（labelme 里同名标签会去重）；`load_spec` 对分割 spec 强制 `classes[0] == "__background__"`，缺失/位置不对直接 `DatasetSpecError`（`BUG-009` 已修复）。**存量外部 seg spec 需要迁移**：加载前手工把 `__background__` 移到首位，否则背景像素会被当成 0 号前景类、训练直接报错。
 8. **尺寸不一致无校验**：labelme 的 `imageWidth/Height` 与图片实际尺寸不比对，`check_dataset` 只统计不判定（`BUG-052`）；导入数据前先自查。
 
 ### 4.7 方法学警示（评估结论前必读）
 
-- **随机 ratio 切分 ≠ 语义去重**：切分只保证「同一样本下标不跨 split」；同帧多相机、连续帧、近重复图片仍可能跨 train/val 泄漏，切分器没有 group/session 能力（`BUG-013`）。工业数据上先做去重/分组，再谈指标。
-- **伪标签未过滤**：真实 `det` 数据约四成 GT 是自动标注（`pred_score`），解析器不读该字段、训练不过滤（`BUG-012`）；直接训练/评估等于在伪标签上学与评。
-- **分割背景与 ignore 口径**：DVX 栅格化背景固定为 0、`spec.ignore_index: 255` 未被 `DVXDataset` 消费；当前 `__background__` 会计入 mIoU，指标偏乐观（`BUG-014`）。训练配置的 `loss.ignore_index` / 指标 `ignore_index` 必须与 spec 约定对齐；有 void 像素时需自行保证不被当类别。
-- 以上是**方法论风险**而非崩溃，做真实数据结论前请先读 [../todo/bugs.md](../todo/bugs.md) 的 P0/P1 数据条目。
+- **随机 ratio 切分 ≠ 语义去重（默认行为仍不分组）**：切分只保证「同一样本下标不跨 split」；不配 `splits.group_by` 时，同帧多相机、连续帧、近重复图片仍可能跨 train/val 泄漏（`BUG-013` 已修：group 能力已提供，但默认 `group_by: null` 保持旧行为）。工业数据请显式配 `group_by` 并用 `--group-audit` 复核（见 4.4）。
+- **伪标签默认不过滤**：真实 `det` 数据约四成 GT 是自动标注（`pred_score`），`parse.labelme.pred_score_min` 默认 `null` = 不过滤（`BUG-012` 已修：解析器支持阈值过滤并计入 `meta.pseudo_dropped`，但**不配置就仍用伪标签**）。训练/评估前按数据质量设阈值并用 `--pred-score-min` 审计。
+- **分割背景与 ignore 口径（默认仍含背景）**：DVX 栅格化背景固定为 0，void 多边形按 `spec.ignore_index`（默认 255）写入并由损失/指标过滤（`BUG-014` 已修）；但**默认指标仍把 0 号 `__background__` 计入 mIoU**，需要 Cityscapes 口径时显式开 `task.exclude_background: true` 或给指标配 `exclude_background: true`。训练配置的 `loss.ignore_index` / 指标 `ignore_index` 必须与 spec 约定对齐（两处配置不会自动联动，`LIM-007` 剩余边界）。
+- 以上是**方法论风险**而非崩溃（相关缺陷均已 fixed，但默认配置不会自动开启防护），做真实数据结论前请读 [../todo/bugs.md](../todo/bugs.md) 的数据条目与 `fixed` 记录。
 
 ## 5. 输出与产物
 
@@ -178,8 +215,9 @@ done
 常见错误（未知标签、缺 JSON、目录名与 classes 不一致、`dir_map` 未覆盖、`train` 为空、背景类、imageData 等）统一维护在 [15-troubleshooting.md](15-troubleshooting.md)；本页只保留最关键的坑：
 
 - **`data.spec` 缺失/写错**：`data.dataset: dvx` 但没给 `data.spec` 直接抛 `ConfigError`；存在性/格式问题抛 `DatasetSpecError`。
-- **切分结果陈旧**：数据增删后复用旧 `SplitResult` 会静默错位（`BUG-051`）。
-- **`seg_mode: query` 未实现**（`LIM-006`）；**`spec.ignore_index` 未消费**（`LIM-007`）。
+- **切分结果陈旧**：数据增删后复用旧 `SplitResult` 会静默错位（`BUG-051`，P2 未修）。
+- **`seg_mode: query` 未实现**（`LIM-006`）；分割 void 以 `parse.labelme.void_labels` 声明、`spec.ignore_index` 落盘，训练侧 loss/metric 的 `ignore_index` 需人工对齐（`LIM-007` 剩余边界）。
+- **伪标签/group 切分默认关闭**：`pred_score_min: null` 与 `group_by: null` 都不改变旧行为，真实数据结论前先显式配置（见 4.7）。
 - **`DVXDataset` 不在 `DATASETS` 注册表**（`LIM-001`）：`build_dataset({"type": "dvx"})` 不可用，只能显式构造或走 `data.dataset: dvx`。
 - **真实数据只读**：不要修改 `project/data/` 下的文件；需要转换时复制到自己的目录再建 spec。
 

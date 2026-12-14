@@ -23,7 +23,7 @@
 
 - 项目 conda 环境；ONNX 导出与校验需 `onnx` + `onnxruntime`（`pip install -e .[export]`，或 `.[full]`）。
 - `dynamo` 后端额外需要 **手动** `pip install onnxscript`（未进 extras，LIM-020）；`simplify=True` 需要手动 `pip install onnxsim`。
-- **checkpoint**：`tools/export.py` 用 `torch.load(weights_only=not trusted)`；完整 Trainer checkpoint（`best.pt`/`last.pt`）**必须 `--trusted`**，纯 state_dict 可不加（DR-ART-08）。
+- **checkpoint**：`tools/export.py` 用 `torch.load(weights_only=not trusted)`；完整 Trainer checkpoint（`best.pt`/`last.pt`）**必须 `--trusted`**，纯 state_dict 可不加（DR-ART-08）。配置/训练产物里的完整 checkpoint 自 v2.0.2 起是 **schema v2**（新增 `history`/`history_epochs`）：导出侧只读取 `model_state_dict`，不受影响；外部工具/旧加载器自行解析 checkpoint 时请按 `schema_version` 升级（v1 旧文件仍可被 Trainer 读取，历史视为空）。
 - `--config` 必须与训练一致（模型结构 / `num_classes` / `in_channels`）；导出只读 `model` / `data.image_size` / `data.mean` / `data.std` / `task_type`，**不构建数据集**，`data.spec` 占位路径不影响导出。
 - 预处理规格的语义见 [12-inference.md](12-inference.md)（`PreprocessSpec` 是 sidecar 的 `preprocess` 字段）。
 
@@ -137,9 +137,9 @@ result = exporter.export("m.onnx", backend="dynamo")                      # 需 
 | 额外依赖 | 无（PyTorch 自带 `torch.onnx`） | `pip install onnxscript`（未进 extras，缺失 `ImportError`，LIM-020） |
 | 动态维度 | `dynamic_axes`（`dynamic_batch`/`dynamic_size`） | **不支持** `dynamic_axes`；显式要求动态维度 → `ValueError` |
 | `dynamic_batch` 默认 | `True` | `False` |
-| eval 状态 | `_temporary_eval()` 包裹（导出/校验后恢复） | **未切 eval** → 训练态 BN/Dropout 会写进 ONNX（BUG-042） |
+| eval 状态 | `_temporary_eval()` 包裹（导出/校验后恢复） | 同样 `_temporary_eval()` 包裹（v2.0.2 起，`BUG-042` fixed）：训练态 BN/Dropout 不再写进 ONNX，异常路径也恢复调用方模型状态 |
 
-结论：常规 CNN/检测/分割用 `trace`；含控制流或动态 shape 的自定义模型才考虑 `dynamo`，且需自行确保模型处于 `eval()` 并用 PyTorch `dynamic_shapes` 另行处理（本实现未暴露该参数）。
+结论：两种后端都在 `_temporary_eval()` 内导出（BN/Dropout 为推理态，`BUG-042` fixed）；常规 CNN/检测/分割用 `trace`；含控制流或动态 shape 的自定义模型才考虑 `dynamo`，需用 PyTorch `dynamic_shapes` 另行处理（本实现未暴露该参数）。v2.2 导出契约复验（RM-v2.2-03）仍待做。
 
 ### 4.6 ORT 一致性校验语义（`verify`）
 
@@ -198,7 +198,6 @@ for item in report.outputs:
 | ONNX/TensorRT 运行时推理缺失 | 仓库内只有 PyTorch 前向；要推理请自行用 onnxruntime/TensorRT 加载导出文件 | LIM-004 |
 | 无量化 / FP16 | 只导出 float32 图；无 INT8/FP16、无校准流程 | LIM-018 |
 | 无批处理/吞吐能力 | 单图导出/校验；批量吞吐基准与优化未实现 | LIM-017 |
-| dynamo 未切 eval | 训练态 BN/Dropout 会写进 ONNX，数值一致性可能失真 | BUG-042 |
 | dynamo 依赖与动态轴 | 需手动装 `onnxscript`（未进 extras）；不支持 `dynamic_axes` | LIM-020、C-EXP-06 |
 | sidecar 预处理可能与训练不一致 | CLI 的 `preprocess.mean/std` 取自未被训练消费的 `data.mean/std`；训练预设实际固定用 ImageNet 默认归一化 → 自定义 mean/std 时 sidecar 会误导部署端 | BUG-045、DR-BOX-08 |
 | verify 存在假通过/映射错位 | `verify(num_samples=0)` 零次比较报 `passed=True`；显式自定义 `output_names` 时 `output_path_map` 仍按默认展平名生成（键错位） | BUG-046 |

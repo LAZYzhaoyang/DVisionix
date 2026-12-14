@@ -3,7 +3,7 @@
 > 状态: 生效
 > 受众: user
 > 更新触发: 修改分割数据/mask 语义、分割头装配、默认损失与指标、MaskFormer full 模式或推理/导出行为时（改 `dvisionix/models/heads/segmentation/`、`dvisionix/models/losses/segmentation.py`、`dvisionix/metrics/segmentation.py`、`configs/segmentation/` 必须同步本页）
-> 相关: [contracts/04-models.md](../contracts/04-models.md)（`C-MOD-18`）、[contracts/03-data.md](../contracts/03-data.md)、[domain/coordinates-and-masks.md](../domain/coordinates-and-masks.md)、`DR-BOX-06`、`DR-BOX-07`、`BUG-014`、`BUG-024`、`BUG-026`、`BUG-027`、`BUG-044`、`LIM-006`、`LIM-013`、[todo/bugs.md](../todo/bugs.md)、[todo/status.md](../todo/status.md)
+> 相关: [contracts/04-models.md](../contracts/04-models.md)（`C-MOD-18`）、[contracts/03-data.md](../contracts/03-data.md)、[domain/coordinates-and-masks.md](../domain/coordinates-and-masks.md)、`DR-BOX-06`、`DR-BOX-07`、`BUG-009`、`BUG-014`、`BUG-024`、`BUG-026`、`BUG-027`、`BUG-043`、`BUG-044`、`BUG-048`、`LIM-006`、`LIM-013`、`TD-037`、[todo/bugs.md](../todo/bugs.md)、[todo/status.md](../todo/status.md)
 
 本页讲语义分割的**数据 → 训练 → 指标口径**，以及实例/全景分割（MaskFormer/Mask2Former）的现状与缺口。mask 的 dtype/背景/ignore 语义以 [domain/coordinates-and-masks.md](../domain/coordinates-and-masks.md) 的 `DR-BOX-06/07` 为权威；组件模板见 [06-custom-components.md](06-custom-components.md)。
 
@@ -12,7 +12,7 @@
 - 语义分割：SegFormer / SegFormerV2 / SegFormerV3 / U-Net / DeepLabV3(+) / FCN / PSP / UPerNet / BiSeNet / Swin-UNet 等头与任意多尺度骨干组合，配置驱动训练并输出 mIoU / 像素准确率。
 - 实例/全景分割：`MaskFormerHead` / `Mask2FormerHead` 的 `output_mode="full"` 输出 query 级 mask，配 `MaskFormerTask` + mask AP / PQ（**仅编程式**，无配置驱动入口，`LIM-015`）。
 
-不适用：`seg_mode: query` 未实现（`LIM-006`，schema 保留值、数据层只做 `semantic`）；full 模式的统一推理 predictor 不存在（`BUG-044`）；分割结果 JSON 未压缩（`LIM-013`）。
+不适用：`seg_mode: query` 未实现（`LIM-006`，schema 保留值、数据层只做 `semantic`）；分割结果 JSON 未压缩（`LIM-013`）；实例/全景分割没有配置驱动训练入口（`LIM-015`）。
 
 ## 2. 数据格式
 
@@ -35,7 +35,7 @@ layout: labelme
 root: ./data/my_seg
 classes: [__background__, road, sky]   # 0 号必须固定为 __background__（load_spec 强制）
 seg_mode: semantic                     # 本期只实现 semantic
-ignore_index: 255                      # 训练侧忽略像素；注意当前 DVXDataset 不消费该字段（BUG-014）
+ignore_index: 255                      # void 像素值：parse.labelme.void_labels 命中的多边形写入该值
 splits: {mode: ratio, ratio: {train: 0.8, val: 0.2}, seed: 42, stratify: none}
 parse:
   labelme:
@@ -98,24 +98,37 @@ out = model(torch.randn(2, 3, 128, 128))     # (2, 4, 128, 128)
 ## 4. 默认损失、指标与监控键
 
 - `SegmentationTask` 默认 `CrossEntropy(ignore_index=255)`，默认指标 `mIoU` + `pixel_accuracy`（`get_preset_metrics("segmentation", num_classes, ignore_index=255)`）；可选损失 `dice` / `combined_segmentation`（均已支持 `ignore_index`）。
+- **排除背景类的口径（v2.1 起）**：`task: {exclude_background: true}` 让默认指标排除 0 号 `__background__`；也可以在 YAML 里显式配指标（`BUG-030` fixed）：
+
+```yaml
+task: {type: SegmentationTask, num_classes: 19, ignore_index: 255, exclude_background: true}
+# 等价显式写法（指标自带 exclude_classes / exclude_background）
+metrics:
+  - {type: mean_iou, num_classes: 19, ignore_index: 255, exclude_background: true}
+  - {type: pixel_accuracy, num_classes: 19, ignore_index: 255, exclude_background: true}
+```
+
+  `MeanIoU`/`DiceScore` 只把被排除类从逐类均值中剔除（其余类的 TP/FP/FN 仍参与混淆矩阵，把前景预测成背景仍会被惩罚）；`PixelAccuracy` 忽略被排除类的 GT 像素；`per_class=True` 时被排除类的位置返回 `nan`。**默认仍包含背景**以保持历史口径。
 - 历史 CSV 键（已验证）：`val_loss`、`val_mIoU`、`val_pixel_accuracy`（`train_*` 另有 `train_acc` 等）。`checkpoint.monitor` 默认 `val_loss`；按 mIoU 选 best 需显式 `monitor: val_mIoU, mode: max`，monitor 键不存在会静默失效（`DR-TRAIN-03`）。
 - 损失/指标里的 `ignore_index` 与数据 spec 的 `ignore_index` 是**两处配置**，不会自动联动。
 
 ## 5. 口径警示（会直接影响结论）
 
-- **`__background__` 计入 mIoU**：`MeanIoU` 对“并集非空”的所有类取均值，包含 0 号背景类；工业数据背景占比高时，背景 IoU 接近 1 会把 mIoU 拉高，而前景可能完全没学会。数值示例：99 个背景像素 + 1 个前景像素、模型把全部像素预测成背景 → `mIoU = 0.495`（背景 IoU=0.99、前景 IoU=0），看起来“接近 50 分”实际前景全错。报告 mIoU 时必须同时给 per-class IoU 与前景类均值（`per_class=True`），并与 Cityscapes/ADE20K 口径说明是否含背景（`BUG-014`）。
-- **DVX 栅格化不消费 `spec.ignore_index`**：掩码背景固定 0，`ignore_index` 目前只校验与展示（`BUG-014`）；若真实数据有 void 像素，必须让数据侧真的产出 255（或调整损失/指标的 `ignore_index`），否则“忽略”空转。训练配置请与 spec 的 `ignore_index` 人工保持一致（`LIM-007`）。
-- **分割 spec 必须自带 0 号 `__background__`**：v2.0.2 起 `load_spec` 强制 `classes[0] == "__background__"`，存量外部 spec 不迁移就加载报 `DatasetSpecError`；`init_dataset` 新草稿会自动补（`BUG-009` 已修复）。背景像素被当 0 号前景类的语义错误已由该校验兜住。
+- **`__background__` 默认计入 mIoU（可排除）**：`MeanIoU` 对“并集非空”的所有类取均值，默认包含 0 号背景类；工业数据背景占比高时，背景 IoU 接近 1 会把 mIoU 拉高，而前景可能完全没学会。数值示例：99 个背景像素 + 1 个前景像素、模型把全部像素预测成背景 → 含背景 `mIoU = 0.495`（背景 IoU=0.99、前景 IoU=0），看起来“接近 50 分”实际前景全错。**报告 mIoU 时必须同时给 per-class IoU 与前景类均值（`per_class=True`），并说明是否含背景**；需要 Cityscapes/ADE20K 口径时显式 `exclude_background: true` 或 `exclude_classes: [0]`（`BUG-014` fixed）。
+- **void 像素已真正生效**：`DVXDataset` 把 `parse.labelme.void_labels` 命中的多边形栅格化为 `spec.ignore_index`（默认 255，无 void 标注时不产生该值），分割指标 `update` 与损失都会过滤该值（`BUG-014` fixed）；但训练损失的 `ignore_index` 默认 255 与 spec 的 `ignore_index` 是两处配置，需人工保持一致（`LIM-007` 剩余边界）。
+- **分割 spec 必须自带 0 号 `__background__`**：v2.0.2 起 `load_spec` 强制 `classes[0] == "__background__"`，存量外部 spec 不迁移就加载报 `DatasetSpecError`；`init_dataset` 新草稿会自动补（`BUG-009` fixed）。背景像素被当 0 号前景类的语义错误已由该校验兜住。
 - **`val_loss` 是像素 CE**，与 mIoU 不同向；早停/选 best 用哪个键要先想清楚。
 
 ## 6. MaskFormer / Mask2Former（实例 / 全景）
 
 - `MaskFormerHead` 默认 `output_mode="semantic"`（返回 `(B,C,H,W)` 张量，可直接用 `SegmentationTask` 训练）；`output_mode="full"` 返回 dict `{pred_logits, pred_masks, semantic_logits}`。`Mask2FormerHead` 默认 `output_mode="full"`，且要求 `SegmentationModel` 透传 dict。
+- **Mask2Former 多尺度（v2.1 起，`BUG-024` fixed）**：全部 PixelDecoder 层都进入 memory 与 mask 融合，不再有「其余 FPN 死参数」，DDP 可默认 `find_unused_parameters=false`；输出分辨率契约不变（`pred_masks` 仍是最细尺度分辨率）。代价是 CPU 训练 forward+backward 开销增加（具体数值与决策见 `TD-037`，已获用户接受）。历史 Mask2Former 精度/轨迹不可比。
+- **全背景 mask 不再 NaN（v2.1 起，`BUG-026` fixed）**：某个 query 在某一层的预测 mask 全为背景时，该层 `attn_mask` 行回退为全 0（退化为无 mask 注意力），softmax 不再出现 `-inf` 导致的 NaN；混合 query 行为不变。
 - full 模式训练用 `MaskFormerTask`（`MaskFormerLoss` 匈牙利 mask 匹配 + mask AP；`panoptic=True` 时另算 PQ/SQ/RQ），**只能编程式构建**：没有配置驱动入口（`LIM-015`），DVX 也不产出 `instance_segmentation`/`panoptic_segmentation` 数据，需要自定义 Dataset 提供 `instance_masks`/`instance_labels`（或退化用语义 mask）。
 - `model.decode(preds, image_hw, score_threshold, mask_threshold, max_detections)` 走 head 的薄桥接 → `models/postprocess.py::maskformer_decode`；注意：
   - `maskformer_decode` **不消费 `image_hw`**（参数只为统一契约保留），返回的 mask 是 `pred_masks` 的**特征分辨率**，不是原图尺寸；需要原图尺寸时调用方自行 `F.interpolate(..., mode="nearest")`。`MaskFormerTask.validation_step` 的做法是把 GT 对齐到预测分辨率（而非放大预测）。
-  - 推理侧 `SegmentationPredictor` 只做 `preds.argmax(1)`，遇到 full 模式的 dict 输出直接 `AttributeError` → `tools/infer.py` 不可用（`BUG-044`），实例/全景推理目前只能自己写后处理。
-- 已知语义缺陷：Mask2Former 只用 PixelDecoder 最细层（其余 FPN 为死参数，`BUG-024`）、全背景 mask 的 `-inf` 注意力可能 NaN（`BUG-026`）、两者 `semantic_logits` 语义不一致（`BUG-027`）；对比实验前先看这些。
+  - 推理侧 `SegmentationPredictor` 按输出类型分派（v2.1 起，`BUG-044` fixed）：张量走 `argmax`；dict 走模型自身 `decode`（DDP/compile 包装会自动 unwrap），无 `decode` 的自定义模型回退共享的 `maskformer_decode`。`tools/infer.py` 现在可直接对 full 模式推理；`Results` 语义为 `mask`=语义类别图、`boxes/scores/labels`=实例。
+- 仍存在的语义缺陷：MaskFormer 与 Mask2Former 的 `semantic_logits` 字段语义不一致（一个未 sigmoid、一个是概率；`BUG-027`，P2 未修）——混用或下游消费 `semantic_logits` 时先统一成概率。
 
 ## 7. 推理与导出
 
@@ -127,8 +140,8 @@ python tools/export.py --config configs/segmentation/segformer_mit_synthetic.yam
 ```
 
 - 语义分割推理输出原图尺寸的 `int64` mask（先 `argmax` 再最近邻回原图，不产生类别混合值）；结果写 `<stem>.json`（mask 为嵌套 list，高分辨率文件大，`LIM-013`）。
-- 导出 ONNX 的是 `forward` 的 logits（不含 argmax/上采样后处理，`LIM-012`）；letterbox/padding 反变换不完整（`BUG-043`），预处理请用纯 resize。
-- `MaskFormer`/`Mask2Former` full 模式**不要**走 `tools/infer.py`（`BUG-044`）；导出前也需确认 `forward` 的 dict 输出能否被目标后端消费。
+- 导出 ONNX 的是 `forward` 的 logits（不含 argmax/上采样后处理，`LIM-012`）；letterbox/padding 反变换已支持（`BUG-043` fixed：`PreprocessMeta` 记录 `pad_left`/`pad_top`，自定义 padding 管线需自己写 meta）。
+- `MaskFormer`/`Mask2Former` full 模式已可走 `tools/infer.py`（`BUG-044` fixed）；但导出仍是 `forward` 的 dict 输出，需确认目标后端能消费（`LIM-012`、`TD-039`）。
 - 完整协议见 [12-inference.md](12-inference.md)、[13-export-deployment.md](13-export-deployment.md)；数据侧见 [04-datasets.md](04-datasets.md)。
 
 ## 8. 相关文档

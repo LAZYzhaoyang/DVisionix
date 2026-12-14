@@ -112,7 +112,7 @@ python tools/train.py --config my_task.yaml --work-dir /tmp/my_task --force
 ### 5.1 入口实际做了什么
 
 1. `Config.from_yaml` → `validate([...])`（必填 `task_type` / `model.num_classes` / `training.num_epochs`；多任务分类免 `model.num_classes`）→ `validate_schema(task_type)`。
-2. `build_task_cfg(cfg)`：取 `task.type`；**缺省**才用 `_TASK_MAPPING[cfg.task_type]`；非多任务时注入 `num_classes=cfg.model.num_classes`；从 `training.optimizer` + `learning_rate`/`weight_decay` 组 `optimizer_cfg`；`training.scheduler` → `scheduler_cfg`；配置里的 `loss`/`metrics` 转 dict 后注入（YAML **list** 形式会 `dict(list)` 崩，`BUG-030`；`metrics` 用 mapping 写法也会被 `MetricCollection` 逐键构建而 `KeyError`——**训练 YAML 的 `metrics` 目前实际不可用**，指标请用任务默认预设或在 `__init__` 里显式构造）。
+2. `build_task_cfg(cfg)`：取 `task.type`；**缺省**才用 `_TASK_MAPPING[cfg.task_type]`；非多任务时注入 `num_classes=cfg.model.num_classes`；从 `training.optimizer` + `learning_rate`/`weight_decay` 组 `optimizer_cfg`；`training.scheduler` → `scheduler_cfg`；配置里的 `loss`/`metrics` 深拷贝后注入（v2.0.2 起支持 YAML **list** 多损失/多指标、单 dict、`{指标名: 参数}` 映射与字符串，非法形态抛 `ConfigError`；`BUG-030` fixed）。多损失按 `weight` 加权求和，指标由 `MetricCollection` 构建。
 3. `build_task(...)` 走 `TASKS` 注册表实例化（约定单键：类名；`register(name=...)` 在机制上可用，但自定义任务请沿用单键，便于与内置任务口径一致）。
 4. `build_transforms(task, image_size, train)` 调任务的 `build_transforms`；返回 `None` → `ConfigError`。
 5. 数据 → 模型 → `build_trainer` → `Trainer.fit`（见 §6）。
@@ -131,7 +131,7 @@ python tools/train.py --config my_task.yaml --work-dir /tmp/my_task --force
 4. 任务类注册 + `build_transforms` + 默认 loss/metrics；补 `configs/**` 官方配置并登记 E2E。
 5. 同步 `docs/contracts/05-training.md` 的 `C-TRAIN-03` 任务表与 `CHANGELOG`/ADR（public 行为变化）。
 
-**当前接线现状**：`multi_label`（`MultiLabelTask`）、`maskformer`（`MaskFormerTask`，其 `task_type` 仍是 `segmentation`）、`linear_eval`（`LinearEvalTask`）三个任务类存在，但都没有完整的配置驱动链路：前两者没有 `TASK_TYPES` 值，DVX 也不产生 `multi_label`/`instance_segmentation`/`panoptic_segmentation` 数据；`linear_eval` 只有模板配置 `configs/classification/linear_eval.yaml`（需外部预训练 checkpoint，且默认 monitor 缺口见 `BUG-036`）。**请编程式构建 Task + Trainer，或写自定义启动脚本**（`LIM-015`）。
+**当前接线现状**：`multi_label`（`MultiLabelTask`）、`maskformer`（`MaskFormerTask`，其 `task_type` 仍是 `segmentation`）、`linear_eval`（`LinearEvalTask`）三个任务类存在，但都没有完整的配置驱动链路：前两者没有 `TASK_TYPES` 值，DVX 也不产生 `multi_label`/`instance_segmentation`/`panoptic_segmentation` 数据；`linear_eval` 只有模板配置 `configs/classification/linear_eval.yaml`（需外部预训练 checkpoint；默认指标与分类预设一致，`monitor: val_accuracy` 可用，`BUG-036` fixed）。**请编程式构建 Task + Trainer，或写自定义启动脚本**（`LIM-015`）。
 
 ## 6. 三级契约与触发时机（`DR-TRAIN-14`）
 

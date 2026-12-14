@@ -3,7 +3,7 @@
 > 状态: 生效
 > 受众: user
 > 更新触发: 分类/多标签/路由式多任务/SimCLR/线性评估的配置键、默认损失与指标、margin 头语义、DDP 要求或已知限制变化时（改 `dvisionix/training/tasks/`、`dvisionix/models/classifiers/`、`dvisionix/models/heads/classification/`、`configs/classification/`、`configs/examples/dvx_*.yaml` 必须同步本页）
-> 相关: [contracts/04-models.md](../contracts/04-models.md)（C-MOD-16/17）、[contracts/06-metrics.md](../contracts/06-metrics.md)、[decisions/0006-routed-multi-task.md](../decisions/0006-routed-multi-task.md)、ADR-0009、BUG-025、BUG-036、BUG-041、LIM-002、LIM-009、LIM-014、LIM-015、LIM-016、[todo/bugs.md](../todo/bugs.md)、[todo/unimplemented.md](../todo/unimplemented.md)
+> 相关: [contracts/04-models.md](../contracts/04-models.md)（C-MOD-16/17）、[contracts/06-metrics.md](../contracts/06-metrics.md)、[decisions/0006-routed-multi-task.md](../decisions/0006-routed-multi-task.md)、ADR-0009、BUG-020、BUG-025、BUG-030、BUG-036、BUG-037、BUG-041、LIM-002、LIM-009、LIM-014、LIM-015、LIM-016、[todo/bugs.md](../todo/bugs.md)、[todo/unimplemented.md](../todo/unimplemented.md)
 
 本页覆盖「图像分类家族」的六条使用路径：单标签分类、度量学习（margin 头）、多标签、路由式多任务分类、SimCLR 自监督、线性评估。任务/模型/数据的三级契约与配置键语义以 [contracts/04-models.md](../contracts/04-models.md)、[contracts/05-training.md](../contracts/05-training.md) 为准；本页只讲「怎么用、怎么不错」。
 
@@ -131,7 +131,17 @@ splits:
 
 **关于 `label` 的类型（易错点）**：数据集 `__getitem__` 返回类别 id，但预设分类变换的最后一步是 `LabelToTensor`，因此进入模型的是 **`torch.long` 张量**（单样本 0 维，默认 collate 后 `(B,)`），不是 Python `int` 或 `list`。`ClassificationTask.required_batch_fields = ("image", "label")`；自定义 collate 时不要把 `label` 变成 float 或 one-hot。
 
-**训练与指标**：`ClassificationTask.training_step` 执行 `model(images, labels=labels)`，默认损失 `CrossEntropy`；验证步只做前向 + 指标。默认指标预设（C-MET-03）为 `accuracy` / `precision` / `recall` / `f1`（默认 `average: macro`），epoch 键为 `train_accuracy`、`val_accuracy`、`val_f1` 等，写入 `history.csv`（`train_`/`val_` 前缀规则见 [domain/training-semantics.md](../domain/training-semantics.md)）。自定义指标用「指标名 → 参数」字典形式，如 `metrics: {accuracy: {}}`；**不要写成 `metrics: {type: accuracy}`**（会被当成指标名列表而 `KeyError`），也不要写成 YAML 列表（顶层 list 形式当前会因 `dict(list)` 崩溃，BUG-030）。
+**训练与指标**：`ClassificationTask.training_step` 执行 `model(images, labels=labels)`，默认损失 `CrossEntropy`；验证步只做前向 + 指标。默认指标预设（C-MET-03）为 `accuracy` / `precision` / `recall` / `f1`（默认 `average: macro`），epoch 键为 `train_accuracy`、`val_accuracy`、`val_f1` 等，写入 `history.csv`（`train_`/`val_` 前缀规则见 [domain/training-semantics.md](../domain/training-semantics.md)）。**配置驱动自定义指标（v2.0.2 起，`BUG-030` fixed）**支持四种写法：
+
+```yaml
+metrics:                                  # list：逐项构建
+  - {type: accuracy}
+  - {type: f1_score, average: macro}
+# 等价写法：单条 metrics: {type: accuracy}；映射 metrics: {accuracy: {}, top_k_accuracy: {k: 3}}
+#              字符串 metrics: accuracy；不写 / null = 任务默认预设
+```
+
+分类指标类空间（v2.0.2 起，`BUG-037` fixed）：`num_classes=None` 时混淆矩阵随 batch 出现更大 label 动态扩展（整个生命周期只告警一次，不再静默丢类），显式固定 `num_classes` 时越界标签/预测改为明确 `ValueError`（提示改成 `None` 自动推断）。
 
 ### 4.2 margin 头（度量学习：ArcFace / CosFace / SphereFace / AdaFace / CurricularFace / NormFace / PartialFC / Circle）
 
@@ -166,9 +176,9 @@ loss: {type: "cross_entropy"}                 # margin 头输出缩放余弦 log
 
 已知问题：
 
-- **Circle**：`circle_loss` 头输出归一化余弦，需 `loss: {type: circle_loss}` 才施加 circle margin；该损失实现与官方公式存在偏差（`s` 用启发式估计、`alpha` 未 detach 等）→ BUG-020。
+- **CircleLoss 输入契约（v2.1 起，`BUG-020` fixed）**：`circle_loss` 损失要求输入是**余弦相似度**（`|cos|≤1`）或显式传 `scale`。`circle_loss` 头默认 `s=30.0`、输出 `s*cos`，因此必须写 `loss: {type: circle_loss, scale: 30.0}`（`scale` 与头的 `s` 一致）；若自定义头输出纯余弦则省略 `scale`。非余弦输入且未给 `scale` 会抛 `ValueError`（旧的 `max(|logits|)` 启发式缩放已移除）；`alpha` 由 detach 的 cos 计算。**历史度量学习结果/调用方式不可比**。
 - **PartialFC 的采样分支未接线**：`num_sample_classes=None`（默认）或 ≥ `num_classes` 时等价普通全量 softmax，可直接用；当 `num_sample_classes < num_classes` 且训练时传 `labels`，`forward` 返回 `(logits, sampled_indices)` 元组，默认任务/`CrossEntropy` **不会消费**该元组，需自定义训练逻辑并配合 `PartialFCHead.remap_labels` 把全局类别 id 映射到子集下标。
-- **AdaFace 在 batch=1 时 NaN**：`norms.std()` 在 N=1 时返回 NaN（无偏估计）→ margin/权重变 NaN（BUG-025）。避免末尾 batch 只有 1 个样本（选 `batch_size` 与数据量使其不出现余 1），或暂时不用 AdaFace。
+- **AdaFace batch=1 不再 NaN（v2.1 起，`BUG-025` fixed）**：`N<2` 时无法估计批内方差，按 `std=0` 回退，margin 退化为常数 `0.5m`，前向/反向有限；`N≥2` 官方无偏 std 口径不变。batch=1 的末尾 batch/小数据集可直接训练，但该步 margin 语义与常规 batch 不同。
 - **不要在多任务 head 上配 margin 头**：路由前向不透传 `labels`，margin 静默失效（LIM-014、ADR-0006）。
 
 ### 4.3 多标签（仅编程式）
@@ -178,7 +188,7 @@ loss: {type: "cross_entropy"}                 # margin 头输出缩放余弦 log
 - **数据**：内置 DVX `data_type` 枚举**没有** `multi_label`，也没有官方数据模板；需自定义 `Dataset`，样本给出 `image` 与形状 `(K,)` 的 0/1 `label`（batch 后 `(B, K)`），并声明 `data_type="multi_label"` 以通过 `MultiLabelTask.accepted_data_types` 校验（`training/contract.py` 对无 `data_type` 的自定义数据集放行，但语义自负）。
 - **模型**：`model.type: linear_classifier` + `head: {type: "multi_label_head", num_classes: K}`。
 - **任务**：`MultiLabelTask`（注册名即类名），`required_batch_fields = ("image", "label")`，默认损失 `binary_cross_entropy`，**没有默认指标**。
-- **指标**：不要套用 `classification` 预设指标——`Accuracy` 走 argmax、`Precision/Recall/F1` 按混淆矩阵聚合，多热目标会广播无意义或 `IndexError`（BUG-041）。请自行实现/接入多标签专用指标（per-class precision/recall/mAP 等）。
+- **指标**：不要套用 `classification` 预设指标——`Accuracy` 走 argmax、`Precision/Recall/F1` 按混淆矩阵聚合，多热目标会广播无意义或 `IndexError`（`BUG-041`，P2 未修）。请自行实现/接入多标签专用指标（per-class precision/recall/mAP 等）。
 - **为什么没有 CLI 入口**：`schema.TASK_TYPES` 与 `tools/train.py::_TASK_MAPPING` 只登记五个训练任务类型，`multi_label` 不在其中；`task.type` 覆盖只能切换任务实现，不等于数据源/指标可用（LIM-015）。请编程式构建 `MultiLabelTask` 并自写训练循环或复用 Trainer（构造参数见 [contracts/05-training.md](../contracts/05-training.md)）。
 
 ### 4.4 路由式多任务分类
@@ -261,7 +271,7 @@ $PY tools/train.py --config configs/classification/simclr_synthetic.yaml \
 
 - 把 `model.pretrained_backbone` 改为真实的**纯权重文件**（如 SimCLR 训练产物经 EMA 导出的 `ema_last.pt`，或自存的 state_dict）。入口对骨干加载调用 `load_backbone(model, path)`，默认 `weights_only=True`，**完整 Trainer checkpoint 会因含非张量状态而加载失败**；如需从完整 checkpoint 取骨干，请先另行导出纯 `state_dict`。
 - 写 `training.pretrained_backbone` 会触发「未知 training 配置键」误导告警（该键未进 schema 白名单，BUG-050）；优先写 `model.pretrained_backbone`。
-- **已知缺陷 BUG-036**：`LinearEvalTask` 没有默认指标，而模板 `checkpoint.monitor: "val_accuracy"`，该键永远不会产生 → `best.pt` 永不产出、monitor 静默失效。绕过：显式给 `metrics: {accuracy: {}}`（产生 `val_accuracy`；注意不能用 `{type: accuracy}` 或 YAML list，见 §4.1），或把 `checkpoint.monitor` 改成 `val_loss`。
+- **默认指标（v2.0.2 起，`BUG-036` fixed）**：`LinearEvalTask` 未显式配 `metrics` 时默认使用 classification 预设（accuracy/precision/recall/f1），因此模板 `checkpoint.monitor: "val_accuracy"` 能正常产出 `best.pt` / `best_metrics.csv`；显式 `metrics`（含空列表）优先。
 - 任务冻结 `model.backbone` 参数并置 `model.eval()`（冻结 BN 统计），只训练任务自建线性头；`num_classes` 由配置给出。
 
 ## 5. 输出与产物
@@ -278,11 +288,12 @@ $PY tools/train.py --config configs/classification/simclr_synthetic.yaml \
 | 现象 | 原因 | 处理 |
 |---|---|---|
 | 配了 ArcFace/CosFace，指标与普通分类一样 | 多任务路由前向不透传 `labels`，或自定义任务未传 labels | 只在单任务 `LinearClassifier`/`ClassificationTask` 路径用 margin 头（LIM-014） |
-| 训练后期 loss 变 NaN（AdaFace） | 末尾 batch 只有 1 个样本，`std()`=NaN（BUG-025） | 调整 `batch_size`/数据量避免余 1；或暂不用 AdaFace |
-| `best.pt` 不产出、早停不触发 | `checkpoint.monitor` 键不存在（如 LinearEval 用 `val_accuracy`，BUG-036） | 用真实存在的键，或补对应指标配置（DR-TRAIN-03） |
+| 训练后期 loss 变 NaN（AdaFace 旧版） | v2.1 起 batch=1 回退 `std=0`，不再 NaN（`BUG-025` fixed），该步 margin 退化为常数 | 无需规避；异常 NaN 时先查学习率/数据 |
+| `best.pt` 不产出、早停不触发 | `checkpoint.monitor` 键不存在（拼错大小写/任务没产出该指标）；LinearEval 已默认产出 `val_accuracy`（`BUG-036` fixed） | 先训 1 epoch 看 `history.csv` 表头，把 monitor 改成真实键（DR-TRAIN-03） |
 | 多卡一开就报未使用参数 | 多任务未开 `find_unused_parameters` | 配置 `training.find_unused_parameters: true`（ADR-0006） |
-| 多标签指标报错/结果无意义 | 套用了单标签分类预设指标（BUG-041） | 用多标签专用指标 |
-| 自定义 `metrics:` 报 `KeyError` 或 `dict(list)` | `{type: accuracy}` 被当指标名列表；YAML list 触发 BUG-030 | 用 `metrics: {accuracy: {}}` 形式 |
+| 多标签指标报错/结果无意义 | 套用了单标签分类预设指标（BUG-041，P2 未修） | 用多标签专用指标 |
+| `metrics:` 配置报 `ConfigError` | 指标名不在 `METRICS` 注册表，或参数与构造签名不符（`BUG-030` fixed 后由 `normalize_metric_specs` 校验） | 对照 `contracts/_inventory.md` 的指标注册名与 §4.1 四种写法 |
+| 分类指标越界报 `ValueError` | 指标显式固定 `num_classes`，而标签/预测超出该范围（`BUG-037` fixed） | 把 `num_classes` 设为真实类别数，或设为 `None` 自动推断 |
 | 多任务无法推理/导出 | `build_predictor` 只支持三单任务；dict 输出无统一 top-k | 编程式 `model(images)` 自处理；导出需自定义 wrapper（LIM-002） |
 | 想用合成数据训多任务 | `build_synthetic_dataset` 不支持 `multi_task_classification` | 使用 DVX 多任务规格（LIM-016） |
 | `training.pretrained_backbone` 被告警忽略 | 该键不在 schema 白名单（BUG-050） | 改用 `model.pretrained_backbone` |

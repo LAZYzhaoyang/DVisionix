@@ -3,7 +3,7 @@
 > 状态: 生效
 > 受众: user
 > 更新触发: 修改检测数据字段、检测器/头/损失装配、`decode()` 契约、检测损失权重或 mAP 口径时（改 `dvisionix/models/detectors/`、`dvisionix/models/heads/detection/`、`dvisionix/models/losses/detection/`、`dvisionix/metrics/detection.py`、`configs/detection/` 必须同步本页）
-> 相关: [contracts/04-models.md](../contracts/04-models.md)（`C-MOD-05/06/07/14/15`）、[contracts/03-data.md](../contracts/03-data.md)、[domain/coordinates-and-masks.md](../domain/coordinates-and-masks.md)、`DR-BOX-01`、`DR-BOX-04`、`DR-BOX-05`、`DR-MODEL-03`、`BUG-011`、`BUG-015`、`BUG-022`、`BUG-023`、[todo/bugs.md](../todo/bugs.md)、[todo/status.md](../todo/status.md)
+> 相关: [contracts/04-models.md](../contracts/04-models.md)（`C-MOD-05/06/07/14/15`）、[contracts/03-data.md](../contracts/03-data.md)、[domain/coordinates-and-masks.md](../domain/coordinates-and-masks.md)、`DR-BOX-01`、`DR-BOX-04`、`DR-BOX-05`、`DR-MODEL-03`、`BUG-005`、`BUG-006`、`BUG-011`、`BUG-015`、`BUG-016`、`BUG-019`、`BUG-021`、`BUG-022`、`BUG-023`、`BUG-048`、[todo/bugs.md](../todo/bugs.md)、[todo/status.md](../todo/status.md)
 
 本页覆盖组件化检测器的**数据 → 装配 → 训练 → decode → mAP → 推理/导出**全链路。检测坐标三层语义（数据层像素 xyxy / 头内部格式 / decode 输出像素 xyxy）以 [domain/coordinates-and-masks.md](../domain/coordinates-and-masks.md) 为权威；本页只讲“怎么配、怎么不踩坑”。
 
@@ -47,7 +47,8 @@ collate 必须用 `detection_collate`：`image` stack，`boxes`/`labels` 保留*
 - 图片与同名 `<stem>.json` 同目录；`parse.labelme.shape_types` 默认 `{rectangle: detection, polygon: segmentation}`，检测**只保留矩形**，多边形计入 `skipped_shapes`；`ignore_labels` 默认丢弃 `__ignore__`/`__background__`。
 - `"shapes": []` 是合法负样本；缺同名 JSON 的图片被跳过并在扫描结束**汇总告警一次**。
 - `classes` 的顺序就是 label id，重名/未知 label 报错；改顺序等于改标签语义（高风险）。
-- JSON 的 `imageWidth/Height` 与图片实际尺寸**不做一致性校验**（`BUG-052`），真实数据先用 `python tools/check_dataset.py --spec <spec> --split-preview` 体检。
+- JSON 的 `imageWidth/Height` 与图片实际尺寸**不做一致性校验**（`BUG-052`，P2 未修），真实数据先用 `python tools/check_dataset.py --spec <spec> --split-preview` 体检。
+- **伪标签框**：自动标注留下的 `pred_score` 默认不过滤；用 `--pred-score-min 0.5` 先审计过滤后保留比例，确认数据质量后在 spec 写 `parse.labelme.pred_score_min`（见 [04-datasets.md](04-datasets.md) §4.7）。
 
 ```yaml
 # dvx_dataset.yaml 片段（完整模板：configs/datasets/detection_labelme.example.yaml）
@@ -96,7 +97,12 @@ loader = DataLoader(ds, batch_size=4, collate_fn=detection_collate)   # 必须�
 | `detr` / `rtdetr` / `rtdetr_full` / `deformable_detr` | `*Detector` | `detr_head`/`rtdetr*_head`/`deformable_detr_head` + `detr_detection` | 共用 `detr_decode` |
 | `dinodetr` | `DINODetrDetector`（`needs_batch=True`） | `dino_head` + `dino_detection` | `detr_decode` |
 
-**装配注意**：FCOS/RetinaNet/YOLO 系/CenterNet 检测头**未声明** `input_style`，官方配置靠 FPN/PANet 统一通道跑通；去掉 neck（或 neck 输出通道不统一）会通道错配（`BUG-023`）。PANet 自底向上不支持相邻层同 stride，与 Swin 等组合会崩（`BUG-022`）。
+**装配注意（v2.1 起）**：
+
+- 官方多尺度检测头（`FCOSHead` / `RetinaNetHead` / `YOLOHead` / `RTDETRHead` / `RTDETRFullHead` / `DINODetrHead` / `DeformableDETRHead`）全部显式声明 `input_style="multi_scale"`，装配器据此注入 `in_channels_list`（`BUG-023` fixed）；自研多尺度头必须同样声明，否则按单尺度构建即通道错配。
+- 检测器构建期会校验头 `strides` 层数与实际特征层数一致，不一致直接 `ConfigError`（不再「多则崩、少则静默丢层」）。
+- PANet 自底向上路径按相邻层实际 shape 自适应：同 stride 直接相加、2:1 用 stride-2 卷积、其它比例最近邻插值，因此可与 Swin 等相邻同 stride 骨干组合（`BUG-022` fixed）。注意同 stride 组合下对应 `downsample_convs` 变为未使用参数，DDP 默认 `find_unused_parameters=false` 会报错，需开 `training.find_unused_parameters: true`（`TD-041`）。
+- ViT 骨干支持任意非方形输入（网格由 `(H//p, W//p)` 推导）；H/W 不能被 `patch_size` 整除时抛 `ConfigError`，需 pad 到整数倍（`BUG-021` fixed）。
 
 ## 5. 官方配置示例
 
@@ -106,13 +112,15 @@ loader = DataLoader(ds, batch_size=4, collate_fn=detection_collate)   # 必须�
 | `retinanet_synthetic.yaml` | `retinanet` + `fpn` + `retinanet_head(num_anchors=9)` | `retinanet_detection`（`assigner: max_iou/atss`） |
 | `yolo_synthetic.yaml` | `yolo` + `fpn` + `yolo_head` | `yolo_detection`（`topk: 13`） |
 | `yolov5/7_synthetic.yaml` | `yolo` + `sequential_backbone`（csp/eelan）+ `panet` | `yolo_detection` |
-| `yolov9_synthetic.yaml` | `yolo_v9` + `aux_head`/`aux_stage_index` | `yolo_v9_detection`（`aux_weight`） |
+| `yolov9_synthetic.yaml` | `yolo_v9` + `aux_head`/`aux_stage_index=1` | `yolo_v9_detection`（`aux_weight`；`aux_strides: [8]` 与辅助头真实 stride 一致） |
 | `yolov11_synthetic.yaml` | `yolo`（C3k2 + PSA）+ `panet` | `yolo_detection` |
 | `yolov10_synthetic.yaml` | `yolo_v10` + `panet` | `yolo_v10_detection`（**不要传 `topk`**） |
 | `dino_synthetic.yaml` | `dinodetr` + `dino_head`（`d_model`/`num_queries`） | `dino_detection` |
 | `centernet_synthetic.yaml` | `centernet` + `centernet_head`（单尺度） | `centernet_detection`（`stride: 8`） |
 
-`detr` / `rtdetr` / `rtdetr_full` / `deformable_detr` **没有官方 YAML**，按下面最小形态编程式装配（示例为最小形态）：
+`detr` / `rtdetr` / `rtdetr_full` / `deformable_detr` **没有官方 YAML**，按下面最小形态编程式装配（示例为最小形态）。
+
+**YOLOv9 PGI 辅助头（v2.0.2 起）**：辅助头按 `aux_stage_index` 对应骨干特征层的**真实 stride** 监督（官方配置为 stride 8，`loss.aux_strides: [8]`）。`aux_head.strides` 可以不写——检测器会注入真实 stride；若显式写错会构建期 `ConfigError`，模型与损失端 `aux_strides` 不一致也会在装配期（`tools/train.py::validate_aux_strides`）报错。**历史 PGI 辅助损失/收敛曲线不可比**。
 
 ```python
 import torch
@@ -165,7 +173,9 @@ model.decode(preds, image_hw, score_threshold=..., iou_threshold=0.5, max_detect
 | `use_giou: false`（v1.0.0 实为 2×L1） | `giou_weight: 0.0, l1_weight: 1.0` |
 
 - RetinaNet 是 anchor-based：`cls_weight` + `reg_weight`（SmoothL1，无 `giou_weight`/`l1_weight`）；DETR 系是 `cls_weight` + `bbox_weight`（L1）+ `giou_weight`。
-- assigner/matcher 内置（FCOS assigner、TaskAligned、Hungarian 等），无需手配正负样本；FCOS 的 `scales` 按**边长**语义解释（v2.0.2 起，`BUG-006` 已修复）：配置数值不变，但层级分配/正样本数/loss 与旧版不同，**历史 FCOS 结果不可比**。
+- assigner/matcher 内置（FCOS assigner、TaskAligned、Hungarian 等），无需手配正负样本；FCOS 的 `scales` 按**边长**语义解释（v2.0.2 起，`BUG-006` fixed）：配置数值不变，但层级分配/正样本数/loss 与旧版不同，**历史 FCOS 结果不可比**。
+- **DETR 系 / CenterNet 的 loss 口径（v2.1 起）**：DETR/DINO/YOLOv10/CenterNet/MaskFormer 改为「逐图独立归一化后对 batch 取均值」；CenterNet focal 负样本权重改为 `(1-hm)^4` 并按 `num_pos` 归一化（`BUG-015`/`BUG-019` fixed）。loss 不再随 `batch_size` 线性放大、等效学习率口径改变 → **单卡 batch_size>1 也受影响，历史 loss 曲线/best 判据不可比**。
+- **多尺度可变形注意力（v2.1 起）**：`MultiScaleDeformableAttention(V2)` 改为在 `(level, point)` 联合维上做 softmax（`BUG-016` fixed），权重总和归 1；DeformableDETR/RT-DETR-full 注意力输出数值改变、参数形状不变 → **历史结果不可比**。
 
 ## 8. 评估 mAP 口径
 
@@ -181,22 +191,22 @@ metrics = evaluate_detection(model, loader, num_classes=3, device=torch.device("
 print(metrics)   # {"mAP":..., "mAP_50":..., "mAP_75":...}
 ```
 
-## 9. 已修复（P0，v2.0.2 批次）与仍存在的缺陷
+## 9. 已修复（P0/P1）与仍 open 的缺陷
 
-**v2.0.2 已修复**（训练语义变化、历史结果不可比，详见 [ADR-0012](../decisions/0012-v2.0.2-correctness-fixes.md) 与 [../todo/bugs.md](../todo/bugs.md) 的 fixed 记录）：
+**v2.0.2 / v2.1 已修复**（多数带来训练语义变化、历史结果不可比，详见 [ADR-0012](../decisions/0012-v2.0.2-correctness-fixes.md) 与 [../todo/bugs.md](../todo/bugs.md) 的 fixed 记录）：
 
-- `BUG-005` DINO 去噪：回归目标改为干净 GT、负样本目标改为背景类、主/DN 自注意力隔离 → **训练语义变化，历史 DINO 结果不可比；推理契约不变**。
-- `BUG-006` FCOS assigner：`scales` 由面积语义改为**边长**语义 → 配置数值不变，但层级分配/正样本数/loss 变化，**历史 FCOS 结果不可比**。
-- `BUG-001` DDP 验证步 `decode` 崩溃：任务自动 unwrap 包装模型 → DDP 检测/MaskFormer 训练可用。
+- 检测/训练语义：`BUG-005` DINO 去噪（干净 GT 目标、背景负样本、主/DN 注意力隔离）、`BUG-006` FCOS `scales` 面积→边长、`BUG-011` YOLOv9 PGI 辅助头按真实 stride 监督、`BUG-015`/`BUG-019` DETR 系/CenterNet loss 按 batch 归一化与 CenterNet focal 口径、`BUG-016` 可变形注意力联合 softmax。
+- 装配/组合：`BUG-022` PANet 同 stride 自适应、`BUG-023` 多尺度头声明 `input_style` + `strides` 构建期校验、`BUG-021` ViT 非方形输入支持、`BUG-018` Swin/SwinV2 shift mask + RPB（选 Swin 骨干时历史权重/指标不可比；`swin_backbone` 旧 checkpoint 因新增 RPB 参数不兼容）。
+- 数据/推理：`BUG-048` 公开检测预设类别 id 连续 0-based 重映射（历史预设标签映射不可比）、`BUG-001` DDP 验证 decode（自动 unwrap 包装模型，DDP 检测训练可用）、`BUG-043` letterbox 反变换（`PreprocessMeta.pad_left/pad_top`）、`BUG-044` MaskFormer full 模式推理（`tools/infer.py` 可走 dict 输出；结果字段语义见 [09-task-segmentation.md](09-task-segmentation.md)）。
 
-仍 open 的检测缺陷：
+仍 open 的检测/评估相关 P2（不影响「能跑」，影响口径/精度/性能）：
 
 | ID | 影响 | 当前规避 |
 |---|---|---|
-| `BUG-011` | YOLOv9 PGI 辅助头在 stride 8 特征上按 stride 4 监督 | 关闭 `aux_head`（去掉辅助损失）再训练 |
-| `BUG-015` | DETR/DINO/YOLOv10/CenterNet 损失未按 batch 归一化 | 固定 batch size；`val_loss` 不跨 batch 比较，以 mAP 为准 |
-| `BUG-022` | PANet 相邻层同 stride 组合崩溃 | 与 Swin 等同 stride 骨干组合时改用 FPN |
-| `BUG-023` | 多尺度头未声明 `input_style`，strides 与层数无校验 | 保留 FPN/PANet（统一通道）；strides 与特征层数保持一致 |
+| `BUG-040` | torchmetrics 后端把 `-1` 哨兵当 mAP 返回 | 用内置 mAP 后端；用 torchmetrics 时对 `-1` 后处理 |
+| `TD-035` | DINO / RT-DETR-full 框细化在概率空间累加，定位精度受损 | 已知边界；关键结论用独立评估复核 |
+| `TD-026` | decode 数值契约只覆盖部分检测器 | 换检测器时人工核对标签/坐标对应关系 |
+| `TD-018` / `TD-019` | anchor 双份配置、matcher/assigner 语义口径待核 | 只改一处 anchor/strides 配置时要交叉核对 |
 
 ## 10. 推理与导出
 
@@ -209,8 +219,8 @@ python tools/export.py --config configs/detection/yolo_synthetic.yaml \
   --checkpoint /path/run/checkpoints/best.pt --output ./out/yolo.onnx --verify --trusted
 ```
 
-- 推理会把 decode 框按 `PreprocessSpec` 反变换回**原图坐标**；但 letterbox/padding 无 offset 元数据，反变换会整体偏移（`BUG-043`），需要 padding 时请只用纯 resize 管线。
-- `tools/infer.py` 不读 `cfg.task` 的阈值（用固定默认，`BUG-047`），输出按 `<stem>.json` 平铺、同名图会互相覆盖；生产批量推理需自行包装。
+- 推理会把 decode 框按 `PreprocessSpec` 反变换回**原图坐标**；letterbox/padding 的偏移已进入 meta，反变换为 `x_orig=(x-pad_left)/sw`、`y_orig=(y-pad_top)/sh`（`BUG-043` fixed）——自定义 padding 管线需把实际 padding 偏移写进 `PreprocessMeta`/`BoxSyncPad` 的 meta，否则仍会偏移。
+- `tools/infer.py` 不读 `cfg.task` 的阈值（用固定默认，`BUG-047`，P2 未修），输出按 `<stem>.json` 平铺、同名图会互相覆盖；生产批量推理需自行包装。
 - 导出只含 `forward` 原始输出（多尺度按 `cls_i`/`reg_i` 命名），decode/NMS 留给部署端（`LIM-012`）；DDP 训练末尾自动导出仅 rank0 写盘，产物唯一（`BUG-010` 已修复）。
 - 完整推理/导出协议见 [12-inference.md](12-inference.md)、[13-export-deployment.md](13-export-deployment.md)。
 

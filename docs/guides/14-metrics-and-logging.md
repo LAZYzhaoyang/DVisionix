@@ -3,7 +3,7 @@
 > 状态: 生效
 > 受众: user
 > 更新触发: 指标接口 / 注册名 / 预设 / 平均方式 / epoch 汇总语义 / 日志开关 / 训练产物字段变化时
-> 相关: [contracts/06-metrics.md](../contracts/06-metrics.md)、[domain/artifact-contract.md](../domain/artifact-contract.md)、[domain/training-semantics.md](../domain/training-semantics.md)、[guides/05-training.md](05-training.md)、[todo/bugs.md](../todo/bugs.md)
+> 相关: [contracts/06-metrics.md](../contracts/06-metrics.md)、[domain/artifact-contract.md](../domain/artifact-contract.md)、[domain/training-semantics.md](../domain/training-semantics.md)、[guides/05-training.md](05-training.md)、BUG-002、BUG-010、BUG-014、BUG-030、BUG-036、BUG-037、BUG-038、BUG-039、BUG-040、BUG-041、BUG-054、BUG-055、[todo/bugs.md](../todo/bugs.md)
 
 ## 1. 你能做什么
 
@@ -43,7 +43,7 @@ seg_metrics = get_preset_metrics("segmentation", num_classes=19)
 ```bash
 # 训练后（实际路径含 <experiment>/<run-id> 两层）
 head -3 <work_dir>/history.csv              # 每 epoch 一行，行序即 epoch
-cat <work_dir>/best_metrics.csv             # 表头 + 1 行，best_epoch 为相对下标
+cat <work_dir>/best_metrics.csv             # 表头 + 1 行，best_epoch 为绝对 epoch（v2.0.2 起）
 tail -3 <work_dir>/logs/events.jsonl        # 机器可读事件流
 tensorboard --logdir <work_dir>/tb          # tag 形如 epoch/val_loss
 ```
@@ -101,7 +101,7 @@ MetricCollection(metrics=None, *, task_type=None, num_classes=None, **kwargs)
 | `task_type` | 成员 | 额外 kwargs |
 |---|---|---|
 | `classification` | Accuracy + Precision + Recall + F1Score | `average`（默认 `macro`） |
-| `segmentation` | MeanIoU + PixelAccuracy | `ignore_index`（默认 255）；`num_classes` **必填** |
+| `segmentation` | MeanIoU + PixelAccuracy | `ignore_index`（默认 255）、`exclude_classes`、`exclude_background`（默认 `False` = 含背景）；`num_classes` **必填** |
 | `detection` | MeanAveragePrecision（默认名 `mAP`） | 透传 `iou_thresholds` / `use_torchmetrics` 等；`num_classes` **必填** |
 | 其它 | 抛 `ValueError` | — |
 
@@ -110,7 +110,7 @@ MetricCollection(metrics=None, *, task_type=None, num_classes=None, **kwargs)
 | 类（注册名） | 构造 |
 |---|---|
 | `ClassificationMetrics`（`classification_metrics`） | `(num_classes=None, average="macro", name="classification")` |
-| `SegmentationMetrics`（`segmentation_metrics`） | `(num_classes, ignore_index=255, name="segmentation")` |
+| `SegmentationMetrics`（`segmentation_metrics`） | `(num_classes, ignore_index=255, name="segmentation", *, exclude_classes=(), exclude_background=False)`：`exclude_classes`/`exclude_background` 透传给两个原子指标（`BUG-014` fixed） |
 | `DetectionMetrics`（`detection_metrics`） | `(num_classes, name="detection", **kwargs)` |
 
 单任务任务类在 `metrics=None` 时自动取预设：分类 → `val_accuracy/val_precision/val_recall/val_f1`；分割 → `val_mIoU/val_pixel_accuracy`；检测 → `val_mAP/val_mAP_50/val_mAP_75`；MaskFormer → `val_mask_mAP*`。
@@ -129,22 +129,25 @@ MetricCollection(metrics=None, *, task_type=None, num_classes=None, **kwargs)
 
 `MeanIoU` / `DiceScore` 用 `per_class=True` 返回逐类 list（mIoU 的均值只统计 `union>0` 的类；Dice 只统计 `denom>0` 的类）。指标**必须累积后再算**：mIoU / mAP / macro-F1 的「逐 batch 平均」不等于全局值。
 
-### 4.5 配置化指标（当前只能编程式，YAML 不可用）
+**分割的背景/void 口径（v2.1 起，`BUG-014` fixed）**：`update` 阶段过滤 `ignore_index` 像素（DVX 的 void 像素为 `spec.ignore_index`，默认 255）；`exclude_classes` / `exclude_background` 是**报告口径**过滤器——`MeanIoU`/`DiceScore` 只把被排除类从逐类均值中剔除（其他类 TP/FP/FN 仍按完整混淆矩阵计算，把前景预测成背景仍会被惩罚），`PixelAccuracy` 忽略被排除类的 GT 像素，`per_class=True` 时被排除类返回 `nan`（避免把占位 0 误读为真实 IoU）。默认都不排除，保持历史口径；需要 Cityscapes 口径时显式开。
 
-**当前 YAML 的 `metrics:` 两种写法都会失败**（`BUG-030`，修复前不要在配置文件里写 `metrics:`）：
+**分类的类空间（v2.0.2 起，`BUG-037` fixed）**：`num_classes=None` 时混淆矩阵随 batch 出现更大 label 动态扩展（整个生命周期只告警一次，不再静默丢类或 reshape 崩）；显式固定 `num_classes` 时越界标签/预测抛 `ValueError`（提示改成 `None` 自动推断）。
 
-| 写法 | 结果 |
+### 4.5 配置化指标（v2.0.2 起 YAML 可用，`BUG-030` fixed）
+
+`tools/train.py` 的 `metrics:` 与 `MetricCollection(metrics=...)` 走同一入口 `normalize_metric_specs`，支持四种形态（可混用）：
+
+| 写法 | 语义 |
 |---|---|
-| YAML list：`metrics: [{type: accuracy}, ...]` | `tools/train.py` 对 `metrics` 做 `dict(list)` → `ValueError: dictionary update sequence ...`，训练入口直接退出 |
-| YAML 单 dict：`metrics: {type: accuracy}` | 被 `MetricCollection` 当成「成员序列」迭代 → `KeyError: "type" is not registered in registry "metrics"` |
+| YAML list：`metrics: [{type: accuracy}, {type: f1_score, average: macro}]` | 逐项构建；每项可以是注册名字符串 / `{type: ...}` 单条配置 / `{指标名: 参数}` 映射 |
+| 单条 dict：`metrics: {type: accuracy}` | 单个自定义指标（带 `_name_` 亦然） |
+| 映射：`metrics: {accuracy: {}, top_k_accuracy: {k: 3}}` | 逐项转 `{"type": 指标名, **参数}`，**参数保留**；参数里不能再写 `type` |
+| 字符串：`metrics: accuracy` | 等价 `{type: accuracy}` |
 
-修好前的正确做法（按推荐顺序）：
-
-1. **不写 `metrics`**：让任务用默认预设（§4.3），改 `checkpoint.monitor` 对齐即可。
-2. **编程式注入**：`build_task({..., "metrics": [...]})` 传列表或 `MetricCollection` 实例（`BaseTask` 直接接受），不经过 `tools/train.py` 的配置装配。
-3. 自定义 Task 在 `__init__` 里自建 `MetricCollection`；多任务分类的 `metrics` 还支持 `{任务名: 模板}` 映射（编程式，见 `MultiTaskClassificationTask`），但 YAML list 写法同样触发 `BUG-030`。
-
-> 唯一的"意外可用"写法是 YAML 映射键（如 `metrics: {accuracy: {}}`）：它只按**键名**建指标、参数被丢弃，属实现副作用而非契约，不要依赖。
+- 不写 `metrics`（或写 `null`）= 使用任务默认预设（§4.3）；**空 list `metrics: []` = 显式不启用任何指标**（例如只靠 `val_loss` 选 best）。
+- 非法形态（数字/布尔/嵌套 list/未知指标名/参数与构造签名不符）在装配期抛 `ConfigError`，带注册名与合法写法提示。
+- 显式 `metrics` **覆盖**任务默认预设而不是叠加；多任务分类的 `metrics` 还支持 `{任务名: 模板}` 映射（由 `MultiTaskClassificationTask` 解释）。
+- 编程式仍可直接传 `MetricCollection([...])` 或配置文件 dict 的 list；任务在 `__init__` 里自建 `MetricCollection` 也完全可用。
 
 ### 4.6 指标与 epoch 汇总（键名、展开、monitor）
 
@@ -191,7 +194,7 @@ MetricCollection(metrics=None, *, task_type=None, num_classes=None, **kwargs)
 |---|---|---|
 | `config.resolved.yaml` | 始终 | 本次生效配置快照，复现与排查用（`DR-CFG-07`） |
 | `history.csv` | 有 `work_dir` 且至少完成 1 个 epoch | 每 epoch 一行，**行序即 epoch（无 `epoch` 列）**；列=所有 epoch 键的并集，缺失写空串；仅 rank0 写 |
-| `best_metrics.csv` | monitor 键真实存在且有 history | 表头 + 1 行；`best_epoch` 是 history 内的**相对下标**；与 `best.pt` 同源（`ModelCheckpoint.monitor/mode`） |
+| `best_metrics.csv` | monitor 键真实存在且有 history | 表头 + 1 行；`best_epoch` 是**绝对 epoch**（v2.0.2 起；续训合并 history 后仍指真实 epoch）；与 `best.pt` 同源（`ModelCheckpoint.monitor/mode`） |
 | `logs/dvisionix.train_*.log`、`logs/dvisionix.trainer_*.log` | 始终 | console/file 结构化日志 |
 | `logs/events.jsonl` | 始终 | 机器可读事件流（`metrics` / `train_end` / 自定义事件），仅 rank0 |
 | `tb/` | 安装 `tensorboard` 且有 epoch 日志 | tag=`epoch/<metric>`，step=epoch；缺失依赖时目录存在但无事件 |
@@ -203,12 +206,20 @@ MetricCollection(metrics=None, *, task_type=None, num_classes=None, **kwargs)
 
 ## 6. 常见问题与限制
 
-**指标已知缺陷**（修复前请把它们写进实验结论的边界）：
+**v2.0.2 / v2.1 起已修复的指标问题**（历史实验曲线/指标不可比，重跑后按新口径比较）：
+
+| 已修复 | 变化 |
+|---|---|
+| `BUG-014` | 分割 void 像素（`ignore_index`）真正过滤；新增 `exclude_classes`/`exclude_background` 报告口径（默认仍含背景） |
+| `BUG-037` | 分类指标 `num_classes=None` 时类空间动态扩展；固定 `num_classes` 越界改为 `ValueError` |
+| `BUG-030` | `metrics:`/`loss:` 配置形态可用（§4.5） |
+| `BUG-036` | `LinearEvalTask` 默认指标与分类预设一致，`monitor: val_accuracy` 能产出 best |
+| `BUG-002` | DDP 验证标量按样本数加权全局化（`val_loss` 与单卡同口径） |
+
+**仍 open 的 P2 指标问题**（做结论时写进边界）：
 
 | 缺陷 | 影响 | 规避 |
 |---|---|---|
-| `BUG-014` | 分割 `ignore_index=255` 空转 + `__background__` 计入 mIoU → 指标偏乐观、与 Cityscapes 口径不可比 | 报告时注明口径；需要严口径时排除背景类或改用自算指标 |
-| `BUG-037` | 分类指标 `num_classes=None` 时类空间跨 batch 不增长 → 静默错算或 reshape 崩 | 永远显式给 `num_classes`（预设与任务默认已传） |
 | `BUG-038` | `PanopticQuality` 用 `IoU>=0.5`（定义要求 `>`）且 SQ 口径待核 → PQ 边界偏乐观 | 结论注明 PQ 口径；关键对比手算复核 |
 | `BUG-039` | `MaskAveragePrecision` 逐检测常驻全分辨率 bool 掩码并多次全量重算 → 内存/耗时爆炸（大图 OOM） | 降低评估频率/分辨率；大批量评估前先小样本试跑 |
 | `BUG-040` | torchmetrics 后端把 `-1` 哨兵当指标返回 | 尽量用内置后端；用 torchmetrics 时对 `-1` 做后处理或忽略 |
@@ -218,7 +229,7 @@ MetricCollection(metrics=None, *, task_type=None, num_classes=None, **kwargs)
 
 - 「所有原子指标都返回标量」——错，mAP/MaskAP/PQ 返回 dict；`per_class`/`average="none"` 返回 list。
 - 「rank≠0 的 `val_*` 恒为 0」——只对任务指标成立；验证标量（`val_loss` 等）自 v2.0.2 起是**全局按样本加权值**，与单卡同口径（§4.7）。
-- 「产物都已 rank0 化」——`ema_last.pt` 尚未（`BUG-055`）；`best.onnx` 自 v2.0.2 起仅 rank0 写盘（`BUG-010` 已修复）（§4.7）。
+- 「产物都已 rank0 化」——`ema_last.pt` 尚未（`BUG-055`，P2 未修）；`best.onnx` 自 v2.0.2 起仅 rank0 写盘（`BUG-010` 已修复）（§4.7）。
 - 「`logger.close` 会自动调用」——当前没有（`TD-008`），同一进程多次训练请手动关闭。
 
 更多排障（指标为 0、best 不产出、DDP 指标异常）见 [15-troubleshooting.md](15-troubleshooting.md)。

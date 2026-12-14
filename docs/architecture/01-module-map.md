@@ -58,9 +58,9 @@ R1-R3 的判定语义（详见 [`tools/check_layering.py`](../../tools/check_lay
 
 | 子包 | 职责 | 关键文件 / 入口 |
 |---|---|---|
-| `config/` | YAML 加载与 `_base_` 继承、深合并与 `_delete_`、点号访问、CLI 覆盖、schema 告警、`config.resolved.yaml` | `config/config.py`、`config/schema.py`、`config/defaults/*.yaml` |
+| `config/` | YAML 加载与 `_base_` 继承、深合并与 `_delete_`、点号访问、CLI 覆盖、schema 校验（顶层/`training`/`checkpoint` 告警，`model`/`data`/`loss`/`metrics` 子键白名单校验，`BUG-049` fixed）、`config.resolved.yaml` | `config/config.py`、`config/schema.py`、`config/defaults/*.yaml` |
 | `registry.py` + `errors.py` | 13 个全局注册表与 `Registry.build`；领域异常族（`ConfigError`/`DatasetSpecError`/`SplitError`/`TaskDataMismatchError`/`CheckpointError`…） | `registry.py`、`errors.py` |
-| `data/` | `Sample` 契约、`BaseDataset`、DVX 规格与切分、labelme/folder 解析、栅格化、原子/几何同步/第三方变换、数据集预设、collate | `data/sample.py`、`data/base.py`、`data/spec/`、`data/parsers/`、`data/transforms/`、`data/presets.py`、`data/collate.py`、`data/dvx_dataset.py` |
+| `data/` | `Sample` 契约、`BaseDataset`、DVX 规格与切分（含 group/session 感知切分与近重复审计）、labelme/folder 解析（伪标签阈值、void 像素）、栅格化、原子/几何同步/第三方变换、数据集预设（原生 id → 连续 label 映射）、collate | `data/sample.py`、`data/base.py`、`data/spec/`、`data/parsers/`、`data/transforms/`、`data/presets.py`、`data/collate.py`、`data/dvx_dataset.py` |
 | `models/` | 模型基类与任务能力声明；算子层、骨干、颈部、头、损失、检测器、组合器、后处理原语、教学模型 | `models/base.py`、`models/layers/`、`models/backbones/`、`models/necks/`、`models/heads/`、`models/losses/`、`models/detectors/`、`models/classifiers/`、`models/segmenters/`、`models/postprocess.py`、`models/toy/` |
 | `training/` | 统一 Trainer、Task 体系、回调、优化器/调度器注册表、checkpoint 契约、三级契约校验、workdir、装配层、检测评估 | `training/trainer.py`、`training/tasks/`、`training/callbacks/`、`training/optim/`、`training/checkpoint.py`、`training/contract.py`、`training/workdir.py`、`training/builder.py`、`training/evaluation.py` |
 | `metrics/` | 原子指标、`MetricCollection`、预设组合、检测/分割/全景评估实现 | `metrics/base.py`、`metrics/collection.py`、`metrics/{classification,segmentation,detection,panoptic}.py`、`metrics/presets.py` |
@@ -161,7 +161,7 @@ flowchart LR
 | toy 隔离 | `DR-MODEL-09` | 教学模型只放 `models/toy/`，不得与生产组件混放；当前**无机器门禁**，靠评审 |
 | decode 统一契约 | `DR-MODEL-03` | 前两个位置参数必须是 `(preds, image_hw)`，并接受 `score_threshold`/`iou_threshold`/`max_detections`；由 `tests/test_model_contracts.py` 门禁 |
 | 能力声明优先序 | `DR-MODEL-11` | `supported_tasks` 优先于 `task_type`；类属性不得被实例属性覆盖 |
-| `input_style`/`needs_batch` 契约 | `DR-MODEL-04`、`DR-MODEL-05` | 多尺度头自声明 `input_style="multi_scale"`；需要 `batch` 的模型声明 `needs_batch=True`，训练/验证路径分别处理 |
+| `input_style`/`needs_batch` 契约 | `DR-MODEL-04`、`DR-MODEL-05` | 多尺度头自声明 `input_style="multi_scale"`（官方多尺度检测头自 v2.1 起全部声明，`BUG-023` fixed）；`strides` 与特征层数在构建期交叉校验；需要 `batch` 的模型声明 `needs_batch=True` |
 | 注册命名与重复 | `DR-MODEL-10` | `type` 首选；重复注册默认 `KeyError`；不要新增第三种主键 |
 | 惰性导入副作用 | `DR-MODEL-12` | 使用注册表前显式导入对应子模块，否则拿到空表 |
 
@@ -173,9 +173,9 @@ flowchart LR
 |---|---|---|
 | 层 / 算子 | `models/layers/` 新文件 + `@LAYERS.register()` 双键 | 只依赖 torch/registry；被多个组件复用时先考虑下沉；导出到 `models/layers/__init__.py` |
 | 骨干 | `models/backbones/` 新文件 + `@BACKBONES.register()` | 实现 `out_channels`/`num_features`（`DR-MODEL-06`）；`features_only` 语义；形状测试进 `tests/test_models/` |
-| 颈部 | `models/necks/` + `@NECKS.register()` | 声明 `out_channels`/`num_outs`；相邻层 stride 约束要与骨干兼容（参照 `BUG-022`） |
-| 头部 | `models/heads/<task>/` 新文件 + `@HEADS.register()` | 多尺度头声明 `input_style="multi_scale"`（`BUG-023`）；检测头提供 `decode` 并通过 `tests/test_model_contracts.py` |
-| 损失 | `models/losses/` + `@LOSSES.register()` | 实现 `BaseLoss` 接口与 `compute_loss` 兼容；损失归一化口径按 batch/层数（`ADR-0009`、`BUG-015`） |
+| 颈部 | `models/necks/` + `@NECKS.register()` | 声明 `out_channels`/`num_outs`；相邻层同 stride 已可组合（PANet 自适应，`BUG-022` fixed；同 stride 分支的 `downsample_convs` 为未使用参数，`TD-041`） |
+| 头部 | `models/heads/<task>/` 新文件 + `@HEADS.register()` | 多尺度头声明 `input_style="multi_scale"`（`BUG-023` fixed）；检测头提供 `decode` 并通过 `tests/test_model_contracts.py`；`strides` 层数必须与特征层数一致（构建期 `ConfigError`） |
+| 损失 | `models/losses/` + `@LOSSES.register()` | 实现 `BaseLoss` 接口与 `compute_loss` 兼容；损失归一化口径按 batch/层数（`ADR-0009`；DETR 系/CenterNet 已按 batch 归一化，`BUG-015`/`BUG-019` fixed） |
 | 指标 | `metrics/` + `@METRICS.register()` | `reset/update/compute`；`per_class`/`ignore_index` 语义；接入 `MetricCollection` 预设 |
 | 任务 | `training/tasks/` + `TASKS.register`（循环注册或显式） | 声明 `accepted_model_tasks`/`accepted_data_types`/`required_batch_fields`；实现 `build_transforms`；更新 `tools/train.py` 的 `_TASK_MAPPING` 与 `schema.TASK_TYPES`；补 E2E 配置 |
 | 回调 | `training/callbacks/` + 挂到 `build_callbacks` 或编程式列表 | 实现所需生命周期钩子；`state_dict/load_state_dict` 支持 resume；rank0 语义明确 |
@@ -196,14 +196,14 @@ flowchart LR
 
 | 反例 | 问题 | 影响 |
 |---|---|---|
-| PANet 同 stride 组合 | 自底向上路径要求相邻层不同 stride，与 Swin 等同 stride 特征组合时崩溃（`BUG-022`） | 组合器不会在构建期校验 stride 兼容性 |
-| 多尺度检测头 | 未声明 `input_style`，`strides` 与特征层数无校验（`BUG-023`） | 层数不符时多崩或少静默丢层 |
-| Mask2Former | 只消费 PixelDecoder 最细层，其余 FPN 为死参数；DDP 下因未使用参数中断（`BUG-024`） | 组合即失效，且训练期才暴露 |
-| Swin / SwinV2 | shifted-window 注意力无 mask、窗口注意力无相对位置偏置（`BUG-018`） | 组件「能组合」但语义不正确 |
+| PANet 同 stride 组合 | ✅ 已修复（P1，`BUG-022` fixed@660de55）：自底向上路径按相邻层实际 shape 自适应（1:1 直连 / 2:1 stride-2 卷积 / 其它比例插值） | 同 stride 组合可用；对应 `downsample_convs` 成为未使用参数，DDP 默认 `find_unused_parameters=false` 会中断（`TD-041`） |
+| 多尺度检测头 | ✅ 已修复（P1，`BUG-023` fixed@acdf076）：全部多尺度检测头显式声明 `input_style="multi_scale"`；`strides` 与特征层数不匹配构建期抛 `ConfigError`（`validate_head_strides`） | 自定义头仍需自声明；重训历史结果不可比 |
+| Mask2Former | ✅ 已修复（P1，`BUG-024` fixed@fd73b81）：全部 PixelDecoder 层进入 memory 与 mask 融合，无死参数、DDP 可默认 `find_unused_parameters=false`；全背景 mask 的 `-inf` 注意力行回退为 0（`BUG-026` fixed@560a566），不再 NaN | 输出分辨率契约不变；CPU 训练开销增加（`TD-037`，已获用户接受）；两侧 `semantic_logits` 语义仍不一致（`BUG-027` open） |
+| Swin / SwinV2 | ✅ 已修复（P1，`BUG-018` fixed@2c341f6）：shift region mask + WindowAttention 相对位置偏置对齐官方语义；SwinV2 复用同一 mask 语义 | 仍为 compact 堆叠、权重不与官方互导；`swin_backbone` 旧本项目 checkpoint 因新增 RPB 参数 key 不兼容（SwinV2 不新增参数但数值语义变化）；SwinV2 仍缺 LayerScale/logit scale（`TD-017`） |
+| ViT 非方形输入 | ✅ 已修复（P1，`BUG-021` fixed@5e58df5）：patch 网格由实际 `(H//p, W//p)` 推导；不可整除抛 `ConfigError` | 仍为单尺度、FFN 用默认 ReLU（`TD-013`） |
+| GRN（ConvNeXtV2） | ✅ 已修复（P1，`BUG-017` fixed@6b8d8cf）：官方公式含 identity 与加性 `beta`，零初始化恒等 | 历史 ConvNeXtV2 曲线/权重不可比 |
 
-共同原因：组件间只靠 `dict` 参数与 Duck Typing 组合，**没有 schema 级约束**（通道数、stride、层数、是否需要 batch）。新增组合前先查 `docs/domain/model-dev-rules.md` 与对应 `BUG`。
-
-> v2.0.2 P0 批次已修复（`ADR-0012`）：DINO 去噪监督语义（`BUG-005` fixed@52a621b：干净 GT 目标、背景负样本、主/DN 隔离 mask；train 态新增内部输出 `dn_ref_boxes`）与 DDP 包装下 `decode`/`needs_batch` 读取（`BUG-001` fixed@6668fe4：任务侧 `_unwrap_model`）。上表只列仍未修的组合性反例。
+共同原因：组件间只靠 `dict` 参数与 Duck Typing 组合，**没有全量 schema 级约束**（通道数、层数、是否需要 batch）；`BUG-023` 已补 `input_style`/strides 的构建期校验，config 子键校验也已覆盖 `model`/`data`/`loss`/`metrics`（`BUG-049` fixed@34dd785，`data` 为封闭白名单）。新增组合前先查 `docs/domain/model-dev-rules.md` 与对应 `BUG`。
 
 **其他缺口**
 
