@@ -558,13 +558,21 @@ class Trainer:
             return loader
         from torch.utils.data.distributed import DistributedSampler
 
+        # BUG-032：DistributedSampler 默认 drop_last=False 会 padding 复制样本凑齐
+        # total_size；重复样本既进入训练梯度，也被验证全局统计重复计票（val_loss /
+        # 指标口径偏移）。显式 drop_last=True 丢弃不能整除的尾样本，保证每个 epoch
+        # 每个样本最多出现一次；代价是尾样本不参与该 epoch（验证集只覆盖被保留的
+        # 子集，val_loss 等按实际覆盖样本数加权，不重复加权；数据量可整除时与单进程
+        # 全量口径一致）。
         sampler = DistributedSampler(
             loader.dataset,
             num_replicas=self.world_size,
             rank=self.rank,
             shuffle=shuffle,
+            drop_last=True,
         )
-        # DDP 下要求各 rank 批数一致，drop_last=True 避免 all_gather 死锁。
+        # DDP 下要求各 rank 批数一致，DataLoader drop_last=True 避免 all_gather 死锁
+        # （各 rank 批数一致也保证 sampler 尾样本丢弃后不会出现半个 batch 的不对称）。
         # pin_memory / persistent_workers / prefetch_factor 一并继承原 loader 的设置。
         extra: Dict[str, Any] = {}
         if loader.num_workers > 0:
