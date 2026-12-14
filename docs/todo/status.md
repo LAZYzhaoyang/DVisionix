@@ -7,17 +7,17 @@
 
 > **规则**：版本、测试数、覆盖率、文件数、组件数、性能数字只允许出现在本文件；其它文档引用本文件，不复制。数字必须标注「来源」（实测命令 / CI 产物 / 文档声称）。
 >
-> **口径说明（2026-12-15）**：以下数字为 P2 修复批次 + 本次 todo 同步实测；P2 的契约/ADR/指南/CHANGELOG 文档批次尚未合入，合入后文档类数字（篇数/链接/ID）与 `docs/contracts/_inventory.md` 会再变。
+> **口径说明（2026-12-15）**：以下数字为 P2 修复批次 + 本次 todo 同步实测；P2 文档批次（契约/ADR/指南/CHANGELOG）与 2026-12-15 新问题登记/审计报告正在并行合入，**文档类数字（篇数/链接/ID/清单）与 `docs/contracts/_inventory.md` 以 `python tools/check_docs.py` 与文档批次收口实测为准**（待 Lead 统一更新）。2026-12-15 真实数据审计数字另见 [real-data-audit.md](real-data-audit.md)（一次性审计实测，非状态基线）。
 
 ## 1. 版本与发布
 
 | 项 | 值 | 来源 |
 |---|---|---|
 | 当前版本 | **v2.0.2**（已发布，2026-12-14；正确性收口：P0 10 条 + P1 27 条修复 + 发布门禁） | `dvisionix/__init__.py:26`（唯一来源） |
-| 下一版本 | **v2.1 开发中**：P2 18 条修复已入库未发版（`CHANGELOG.md` 的 `[Unreleased]` 段与 P2 ADR 待 P2 文档批次补写）；代码修复范围基本完成；评估方法学/baseline 与发布门禁待完成 | `CHANGELOG.md` `[Unreleased]`；[roadmap.md](roadmap.md) §3 |
-| HEAD | **P2 修复批次 + todo 同步**：P2 修复 19 个提交（`4b9822a`…`8c2bad9`：BUG-027…BUG-055 共 18 条 + `8c2bad9` 收口 registry→errors 的 R2 例外），随后本次 todo 同步提交；`git describe --tags` = `v2.0.2-20-g<todo 提交>`；最近 tag 仍为 `v2.0.2`（`0bca3ef`） | `git log` / `git describe --tags`（2026-12-15） |
-| 工作区 | **干净**；P2 修复批次 19 个提交已合并（`4b9822a`…`8c2bad9`）；本轮未发版、未 push、未上传 PyPI；tags `v1.0.0`…`v2.0.2` 共 6 个（最近为本地 `v2.0.2`，2026-12-14 创建） | `git status` / `git log` / `git tag` |
-| 进行中批次 | **v2.1 真实数据可信度**：P1 19 条已随 v2.0.2 发布 + P2 18 条已 fixed 未发版；`RM-v2.1-01`…`RM-v2.1-08` 代码范围完成；剩余 `RM-v2.1-09` 评估方法学/baseline 与 v2.1 发布门禁（真实数据治理配置 + 4 套 baseline 可复现 + eval 报告 + 口径 ADR） | [bugs.md](bugs.md)、[roadmap.md](roadmap.md) §3 |
+| 下一版本 | **待定（v2.1 候选，发布暂缓）**：P2 18 条修复已入库未发版（`CHANGELOG.md` 的 `[Unreleased]` 段与 P2 ADR 已由 P2 文档批次补写）；代码修复范围完成，但评估方法学 `RM-v2.1-09`、真实数据治理与 baseline **暂缓（用户 2026-12-15）** → **v2.1 不满足发布门禁**；版本暂不决定；2026-12-15 新登记 `BUG-056`…`BUG-082` 27 条 open 待排期 | `CHANGELOG.md` `[Unreleased]`；[roadmap.md](roadmap.md) §3；[real-data-audit.md](real-data-audit.md) §8 |
+| HEAD | **P2 修复批次 + P2 文档批次 + 2026-12-15 新问题登记/真实数据审计**：P2 修复 19 个提交（`4b9822a`…`8c2bad9`：BUG-027…BUG-055 共 18 条 + `8c2bad9` 收口 registry→errors 的 R2 例外），随后 `2d2ef3b` todo 同步；本轮 P2 文档批次与本次 todo 新问题登记/审计提交同批（提交后 `git describe --tags` 随本轮提交递增）；最近 tag 仍为 `v2.0.2`（`0bca3ef`）；具体提交号以 `git log -1` 为准 | `git log` / `git describe --tags`（2026-12-15） |
+| 工作区 | 本轮改动（P2 文档批次 + 新问题登记/审计 todo 同步）提交后为**干净**；P2 修复批次 19 个提交已合并（`4b9822a`…`8c2bad9`）；本轮未发版、未 push、未上传 PyPI；tags `v1.0.0`…`v2.0.2` 共 6 个（最近为本地 `v2.0.2`，2026-12-14 创建） | `git status` / `git log` / `git tag` |
+| 进行中批次 | **v2.1 暂缓（用户 2026-12-15）**：P1 19 条已随 v2.0.2 发布 + P2 18 条已 fixed 未发版；`RM-v2.1-01`…`RM-v2.1-08` 代码范围完成；`RM-v2.1-09` 评估方法学/baseline、真实数据治理配置与 v2.1 发布门禁**暂缓**；**新问题批次 `BUG-056`…`BUG-082`（27 条：P1 8 / P2 19）已登记待排期，暂缓修复**；版本暂不决定 | [bugs.md](bugs.md) §5、[roadmap.md](roadmap.md) §3、[real-data-audit.md](real-data-audit.md) §8 |
 | 最近发布 | **v2.0.2**（2026-12-14，正确性收口；本地发布准备，未 push/未上传 PyPI） | `CHANGELOG.md` 的 `[2.0.2]` 段 |
 | 发布物 | 仍为 v2.0.2 本地构建：`dvisionix-2.0.2-py3-none-any.whl` + `dvisionix-2.0.2.tar.gz`（干净 venv 冒烟通过；构建目录不入库）；源码快照外层 `/data/lzy/DVisionix/DVisionix-v2.0.2.{bundle,tar.gz}`；v2.1 发布物尚未构建 | 发布验证实测 |
 
@@ -30,10 +30,10 @@
 | CLI 入口 | `tools/` 10 个脚本（8 个命令行工具 + `check_docs.py`/`gen_docs_inventory.py` 两个文档工具）；8 个命令行工具 `--help` 可用（项目环境内） | `ls tools/*.py`、逐条 `python tools/<x>.py --help` |
 | 分层检查 | **200** 个文件；**5** 条登记例外共命中 **21** 次；**0** 违规（含 P2 收口 `8c2bad9` 新增的 registry→errors R2 例外） | `python tools/check_layering.py`（2026-12-15 复核） |
 | 测试代码规模 | 144 个测试 `.py` 文件（其中 **133** 个 `test_*.py`）；**1585** 个 `def test_`；**86** 处 `parametrize`；P2 批次新增约 **19** 个测试文件 / +**249** 个 `def test_` / +**22** 处 parametrize（P1 时点：125 个测试 `.py`、114 个 `test_*.py`、1336 个 `def test_`、64 处 parametrize）；收集用例 1570 → **1881**（+311；快测 deselected 25 → 26） | 静态 grep 统计（`find tests -name 'test_*.py'`、`grep -rE "def test_" tests --include='*.py'`、`grep -rE "@pytest.mark.parametrize"`）与 `pytest --collect-only`；`docs/contracts/_inventory.md` §6（待文档批次重生成） |
-| 文档规模（v2.0.2 发布后） | `docs/` 下 **80** 篇 md / **13,693** 行（2026-12-15 本次 todo 同步后实测；含 archive、_templates、todo）；**当前文档 61 篇**；目录局部导航 12 个（+根 AGENTS.md）；稳定 ID **335** 个（v2.0.2 口径为 322；本次新增 TD-043…TD-054 与 `BUG-056` 待确认占位后为 335；ADR 14）；链接 **945** 个（v2.0.2 口径 933；2026-12-15 实测；P2 文档批次合入后会再变） | `find docs -name '*.md'` / `python tools/check_docs.py --json` |
+| 文档规模（v2.0.2 发布后） | **待 P2 文档批次 + 2026-12-15 新问题登记/审计报告收口后由 Lead 更新**（新增 `real-data-audit.md`、`BUG-056`…`BUG-082`、TD/RM 增量与 P2 文档批次同时生效）；**以 `python tools/check_docs.py` 实测为准，文档批次同步中**（原 2026-12-15 登记时点：80 篇 md / 13,693 行；当前文档 61 篇；稳定 ID 335；链接 945） | `python tools/check_docs.py --json`（收口后重跑） |
 | 库规模 | **200** 个 .py / **31,908** 行；`tools/` 10 个脚本（P2 新增 `dvisionix/metrics/multilabel.py`、`dvisionix/data/transforms/normalization.py` 等） | `find dvisionix -name '*.py'`、`wc -l` |
 | 注册表规模（**运行时实测**，import 触发模块后） | 13 个 Registry：MODELS 36 / BACKBONES 26 / NECKS 6 / HEADS 83 / LAYERS 58 / DATASETS 23 / TRANSFORMS 40 / TASKS 8 / LOSSES 48 / **METRICS 41** / EXPORTERS 2 / OPTIMIZERS 4 / SCHEDULERS 9；合计 **384 条注册 / 196 个唯一实现**（按对象 id 去重）；P2 批次 METRICS 29→41（新增 5 个多标签指标类 + 预设）、唯一实现 190→196；其余 12 表沿用 P1 值 | 项目环境 introspection（2026-12-15 复算） |
-| 真实数据（仓库外只读） | `project/data/` 4 套：cls / det / multicls / seg；det 624/1646 JSON 含 `pred_score` 伪标签（37.9%）；近重复 group 审计：跨 split group/总 group = cls 176/200、det 134/172、multicls 66/66、seg 10/19（旧默认 ratio 口径）；**2026-12-15 只读回归**：4 套 `check_dataset` 仍 exit 0（尺寸不一致=0）；split 指纹可构建：cls 2210 / det 1646 / multicls 2458 / seg 766 样本；det `group` 分层生效 | P2/P1 只读审计（`tools/check_dataset.py`，不写数据） |
+| 真实数据（仓库外只读） | `project/data/` 4 套：cls / det / multicls / seg（样本 2210 / 1646 / 2458 / 766；默认 ratio 0.8/0.2 seed 42 → 1768/442、1317/329、1967/491、613/153；det 10014 框 / 20 类、seg 4348 polygon / 18 类含 `__background__`）；det 624/1646 JSON 含 `pred_score` 伪标签（37.9%；3223/10014 框）；近重复 group 审计（默认 ratio）：跨 split group/总 group = cls 176/200、det 134/172、multicls 66/66、seg 10/19；**2026-12-15 真实数据审计**：默认 spec 未启用 `group_by`/`pred_score_min`/`exclude_background`；内容级精确重复 sha256：cls 13 组/26、det 0、multicls 263 组/526（logo 38.1%）、seg 8 组/16；seg 默认 mIoU 0.1702 vs `exclude_background` 0.1278；`group_by=filename` 后跨 split 均→0；`group_by=dir` 在 cls/multicls 产生空 val 且 `check_dataset` 仍 ok=true；4 套 `check_dataset` exit 0、尺寸不一致=0；split 指纹可构建；det group 分层生效；**不能宣称 baseline 可信**（详见 [real-data-audit.md](real-data-audit.md)） | P2/P1 只读审计 + 2026-12-15 只读审计（`tools/check_dataset.py`、`/tmp/v21_audit/`，不写数据；数字为一次性审计实测，非状态基线） |
 | 惰性导入事实 | 仅 `import dvisionix` 时 10 个注册表均为 0；使用注册表前必须 import 对应子模块（`models`/`training`/`data`/`metrics`/`export`） | P1 introspection（P2 未改变） |
 
 ## 3. 测试基线（策略与当前值）
@@ -48,27 +48,28 @@
 | 上一基线（2026-12-13 P0 修复批次后） | 1153 passed / 1 skipped / 0 failed（107.06s）；`-m "not slow"` 为 1132 passed / 1 skipped / 21 deselected（72s） | 旧值 |
 | P0 修复前基线（2026-12-13 P6 收口） | 1089 passed / 1 skipped / 0 failed（86.76s） | 历史值 |
 | 文档声称（v2.0.1，GPU 开发机） | 1089 passed / 1 skipped / 0 failed | 已被 P0/P1/P2 基线取代 |
-| CPU CI 静态预期 | 待 CI 更新（原 ≈**1489** passed / 15 skipped 已过时：P2 新增真实数据 skip 用例与 slow 用例变化；以 CI 实测为准） | 静态推算，未复核 |
-| 覆盖率 | 文档声称 91%（门禁 ≥90%，仅 CI 命令行） | 未在本次运行（`--cov` 由 CI 执行） |
-| mypy | 上次实测 **140 errors / 47 files**（mypy 2.4.0，信息性、非阻断；旧文档基线 121/39，版本不同）；P2 批次未复跑 | `mypy`（2026-12-13） |
+| CPU CI 静态预期 | 待 CI 更新（原 ≈**1489** passed / 15 skipped 已过时；2026-12-15 排查称实测约 1548/20 与 `ci.yml` 注释/静态预期不一致 → **`BUG-081` open**，以 CI 实测为准） | 静态推算，未复核；`BUG-081` |
+| 覆盖率 | 文档/CI 声称 91%（门禁 ≥90%，仅 CI 命令行）；2026-12-15 排查称实测约 91.91% 未记录、`ci.yml` 注释与实测不一致 → **`BUG-081` open** | 未在本次运行（`--cov` 由 CI 执行）；`BUG-081` |
+| mypy | 上次实测 **140 errors / 47 files**（mypy 2.4.0，信息性、非阻断）；`ci.yml` 注释基线 121/39（mypy 2.3.0）与实测不一致 → **`BUG-081` open**；P2 批次未复跑 | `mypy`（2026-12-13）；`BUG-081` |
 | ruff / black | ✅ 本次复核全绿（ruff 0.17.0 / black 26.10.1；`354 files would be left unchanged`；CI 固定 ruff 0.16.1 / black 26.5.1，版本双源待收口） | `ruff check` / `black --check`（2026-12-15） |
 | 2 卡 NCCL 真机回归 | ✅ P2 批次人工验证（2026-12-15）：检测训练通过；分类+EMA `save_final` 仅 rank0 写 `ema_last.pt`（4,588,653 B / 22 键 / CPU float32 / 可 `weights_only` 加载），非 rank0 日志跳过；GPU 专属路径不进 CPU CI（`TD-023`） | P2 批次人工记录 |
 
-> **P2 批次已验证（2026-12-15）**：`pytest tests -q` ✅（全量 1880/1，含 slow E2E/打包）、快测 ✅（1854/1/26 deselected）、`tests/test_packaging.py` ✅（5 passed）、`ruff/black` ✅（354 files unchanged）、`check_layering` ✅（200 文件 / 5 例外 21 命中 / 0 违规）、`check_docs` ✅（61 篇 / ID 335 / 0 error 0 warning）、2 卡 NCCL ✅（检测训练 + 分类 EMA `save_final`）、4 套真实数据只读回归 ✅；`gen_docs_inventory --check` 待 P2 文档批次重生成；`CHANGELOG.md` `[Unreleased]` 段与 P2 ADR 待 P2 文档批次补写；覆盖率待 CI；mypy 未复跑。
+> **P2 批次已验证（2026-12-15，批次时点记录）**：`pytest tests -q` ✅（全量 1880/1，含 slow E2E/打包）、快测 ✅（1854/1/26 deselected）、`tests/test_packaging.py` ✅（5 passed）、`ruff/black` ✅（354 files unchanged）、`check_layering` ✅（200 文件 / 5 例外 21 命中 / 0 违规）、`check_docs` ✅（批次时点 61 篇 / ID 335 / 0 error 0 warning）、2 卡 NCCL ✅（检测训练 + 分类 EMA `save_final`）、4 套真实数据只读回归 ✅；P2 文档批次（`CHANGELOG.md` `[Unreleased]`、`ADR-0015`、契约/指南/架构）与 `gen_docs_inventory --check` 重生成由文档批次收口；覆盖率待 CI；mypy 未复跑；本次新问题登记/审计后 `check_docs` 数字以收口实测为准（见 §5）。
 >
 > **v2.0.2 发布前已验证（2026-12-14，历史记录）**：全量 1569/1、快测 1544/1/25、打包契约 5 passed、ruff/black、`check_layering` 198 文件 / 0 违规、`check_docs` 61 篇 / 933 链接 / 322 ID / 0 error 0 warning、`gen_docs_inventory --check` 通过、`python -m build` 与干净 venv wheel 冒烟（`__version__ == 2.0.2`）。
 
 ## 4. 已知阻塞与高风险（详见 [bugs.md](bugs.md)）
 
-- **P0 级**：无（v2.0.2 批次 10 条已 fixed）。
-- **P1 级**：无（v2.0.2/v2.1 批次 27 条已 fixed）。
-- **P2 级**：无（18 条已 fixed，v2.1 批次 `4b9822a`…`8c2bad9`，**未发版**；`CHANGELOG.md` `[Unreleased]` 与 P2 ADR 待补）。
-- **统计**：open **0**；fixed **55**（P0 10 + P1 27 + P2 18）；in_progress **0**；全清单 55/55 fixed。**2026-12-15 新排查发现的问题尚未登记入清单（约 P1 8 条 + P2 若干），待用户确认后追加为 `BUG-056+`，未计入上述统计**（见 [bugs.md](bugs.md) §5 占位说明）。
-- **P2 行为变更带来的方法学风险（v2.1 未发版，历史实验不可比）**：MaskFormer/Mask2Former `semantic_logits` 统一概率图（MaskFormer 两模式语义变、Mask2Former 由未归一化→归一化、full `return_probs` 变）；DDP `drop_last=True`（非整除数据集每 epoch 丢尾样本、val 子集口径）；seed 非空时数据顺序/增广改由 `(seed, epoch, rank)` 派生、`persistent_workers` 被禁用；EMA 仅 optimizer step 更新（累积窗口变）；`one_cycle` step 级与 `total_steps`/`max_lr` 规则变化、plateau 缺 monitor 构建期 `ConfigError`、非 plateau 忽略继承 monitor、compile 运行期可回退；全景严格 `IoU > 0.5` 与 SQ 宏平均；torchmetrics 空预测 `-1`→`0.0`；多标签 `val_ml_*` 与拒绝单标签指标；自定义 `data.mean/std` 真正生效；infer 递归输出镜像相对目录与 `schema_version=1`；`data.return_meta` 报错与官方检测合成数据 1→1..3 框；det 分层与 split 指纹；labelme 默认 `image_size_check: error`；`ema_last.pt` 仅 rank0 写。**统一重跑基线见 `RM-v2.1-09` 与 `TD-052`**。
+- **P0 级**：无（原 v2.0.2 批次 10 条已 fixed；新登记无 P0）。
+- **P1 级**：原 v2.0.2/v2.1 批次 27 条已 fixed；**新登记 8 条 open（`BUG-056`…`BUG-063`，暂缓修复）**——LinearEval DDP/compile 包装崩、EMA 跨模式 resume/validate、YOLOv10 空 GT、seg `ignore_index` 仅数据侧生效、YOLOv9 aux_strides 默认冲突、`pred_score_min=None` 仍校验、`training.ema` 未知键静默、release 发布条件误发风险。
+- **P2 级**：原 18 条已 fixed（v2.1 批次 `4b9822a`…`8c2bad9`，**未发版**；`CHANGELOG.md` `[Unreleased]` 与 P2 ADR 已由文档批次补写）；**新登记 19 条 open（`BUG-064`…`BUG-082`，暂缓修复）**——DDP 验证 all-gather、DetectionPredictor 包装、DINO topk、ATSS 单候选 NaN、FocalLoss alpha、`task` 校验、空 loader、ADE20K 预设、hparam work_root、tools 覆盖率、`.gitignore project/data`、`check_docs` inventory、内容精确重复、`group_by: dir` 空 val、`pred_score` 阈值审计、指南版本/示例、status/CI 基线、ADR-0010 修订。
+- **统计（2026-12-15）**：全清单 **82 条**：**fixed 55**（P0 10 + P1 27 + P2 18）+ **open 27**（P1 8 + P2 19，`BUG-056`…`BUG-082`，暂缓修复）；in_progress **0**。**原 55 条全部 fixed；新登记 27 条 open（P1 8 / P2 19，`BUG-056`…`BUG-082`，暂缓修复）**（见 [bugs.md](bugs.md) §5）。
+- **2026-12-15 用户决策**：新问题批次暂缓修复、仅登记；v2.1 数据治理（治理 spec/阈值/背景排除）与 `RM-v2.1-09`（`eval.py` + 4 套 baseline）暂缓；版本暂不决定。决策与重启条件见 [real-data-audit.md](real-data-audit.md) §8 与 [roadmap.md](roadmap.md) §3。
+- **P2 行为变更带来的方法学风险（v2.1 未发版，历史实验不可比）**：MaskFormer/Mask2Former `semantic_logits` 统一概率图（MaskFormer 两模式语义变、Mask2Former 由未归一化→归一化、full `return_probs` 变）；DDP `drop_last=True`（非整除数据集每 epoch 丢尾样本、val 子集口径）；seed 非空时数据顺序/增广改由 `(seed, epoch, rank)` 派生、`persistent_workers` 被禁用；EMA 仅 optimizer step 更新（累积窗口变）；`one_cycle` step 级与 `total_steps`/`max_lr` 规则变化、plateau 缺 monitor 构建期 `ConfigError`、非 plateau 忽略继承 monitor、compile 运行期可回退；全景严格 `IoU > 0.5` 与 SQ 宏平均；torchmetrics 空预测 `-1`→`0.0`；多标签 `val_ml_*` 与拒绝单标签指标；自定义 `data.mean/std` 真正生效；infer 递归输出镜像相对目录与 `schema_version=1`；`data.return_meta` 报错与官方检测合成数据 1→1..3 框；det 分层与 split 指纹；labelme 默认 `image_size_check: error`；`ema_last.pt` 仅 rank0 写。**统一重跑基线见 `RM-v2.1-09` 与 `TD-052`（`RM-v2.1-09` 已暂缓，见 [real-data-audit.md](real-data-audit.md) §8）**。
 - **P1 行为变更带来的方法学风险（已写入 v2.0.2 CHANGELOG）**：DETR 系 loss 按 batch 归一化 + CenterNet 官方公式 → 历史 loss 曲线/best 判据不可比；可变形注意力联合 softmax、GRN/Swin 语义对齐、CircleLoss 输入契约变化 → 历史模型结果不可比；checkpoint **schema v2**（新增 history 持久化；P2 又在 `rng_state` 增 `per_rank` 嵌套但仍 v2）→ 外部工具/旧加载器需升级；resume 后 `history.csv` 合并、`best_epoch` 绝对 epoch；预设类别 id 连续 0-based；letterbox 反变换与 full 模式推理字段语义已明确。
-- **真实数据默认配置仍存的残留风险**：`pred_score_min` 默认 `None`（不配置仍会用伪标签）、`splits.group_by` 默认 `None`（不配置仍按旧 ratio 切分、近重复跨 split）、分割指标默认仍含背景类（需显式 `exclude_background: true`）；`parse.labelme.image_size_check` 默认 `error` 已启用（`BUG-052`），split 指纹已校验（`BUG-051`）；**默认 spec 未启用治理配置 → 真实数据结论仍不可信，尚不能宣称 baseline 可信**；治理配置与 `RM-v2.1-09` 为 v2.1 发布门禁前置；公开数据集真实下载链路仍无联网 E2E（`TD-036`）。
+- **真实数据默认配置仍存的残留风险**：`pred_score_min` 默认 `None`（不配置仍会用伪标签）、`splits.group_by` 默认 `None`（不配置仍按旧 ratio 切分、近重复跨 split）、分割指标默认仍含背景类（需显式 `exclude_background: true`）；`parse.labelme.image_size_check` 默认 `error` 已启用（`BUG-052`），split 指纹已校验（`BUG-051`）；**2026-12-15 真实数据审计：默认 spec 未启用治理配置 → 真实数据结论仍不可信，尚不能宣称 baseline 可信**；内容级精确重复跨 split（`BUG-076`）、`group_by: dir` 空 val（`BUG-077`）、`pred_score` 阈值/审计不足（`BUG-078`）已登记；**治理配置与 `RM-v2.1-09` 已暂缓（用户 2026-12-15）→ v2.1 不满足发布门禁**；公开数据集真实下载链路仍无联网 E2E（`TD-036`）；详见 [real-data-audit.md](real-data-audit.md)。
 - **性能/验证**：Mask2Former 多尺度改造 CPU forward+backward **+17%**（用户 2026-12-14 接受，`ADR-0013`；`TD-037`）；MaskAP 本地基准 2.276s→0.031s（72.3×）、常驻 42MB→0.03MB（数值逐位一致；`TD-045`）；P1/P2 新 DDP 语义仅 CPU gloo 2 rank 覆盖（`TD-040`），2 卡 NCCL 人工验证记录见 §3；PANet 同 stride 组合未使用参数（`TD-041`）；compile 回退仅覆盖前向/首微批（`TD-048`）。
-- **功能缺口（详见 [unimplemented.md](unimplemented.md)）**：多任务分类推理/导出缺失；ONNX/TensorRT 运行时未实现（TRT 仅占位）；切片/小目标、批量推理、量化/FP16、TTA 缺失；`DVXDataset` 未注册 `DATASETS`；`seg_mode: query` 未实现；多节点 DDP 未验证；工具 CLI 异常统一捕获与退出码契约未全覆盖（`TD-049`）；`task`/`ema`/scheduler 子键校验不全（`TD-050`）。
+- **功能缺口（详见 [unimplemented.md](unimplemented.md)）**：多任务分类推理/导出缺失；ONNX/TensorRT 运行时未实现（TRT 仅占位）；切片/小目标、批量推理、量化/FP16、TTA 缺失；`DVXDataset` 未注册 `DATASETS`；`seg_mode: query` 未实现；多节点 DDP 未验证；工具 CLI 异常统一捕获与退出码契约未全覆盖（`TD-049`）；`task`/`ema`/scheduler 子键校验不全（`TD-050`；其中 `training.ema` 未知键与 `task` 段已登记 `BUG-062`/`BUG-069`，scheduler 子键仍为 TD）。
 
 ## 5. 门禁状态
 
@@ -78,12 +79,12 @@
 | pytest 全量（含 slow） | ✅ **1880 passed / 1 skipped**（191.30s）；快测 **1854 passed / 1 skipped / 26 deselected**；P2 批次实测 | `python -m pytest tests -q` / `-m "not slow"`（项目环境） |
 | 2 卡 NCCL 真机回归 | ✅ 2026-12-15：检测训练通过；分类+EMA `save_final` 仅 rank0 写 `ema_last.pt`（4,588,653 B / 22 键 / CPU float32 / 可加载），非 rank0 日志跳过 | P2 批次人工记录；GPU 专属路径不进 CPU CI（`TD-023`） |
 | 分层检查 | ✅ 200 文件 / 5 例外 21 命中 / 0 违规 | `tools/check_layering.py`（2026-12-15 复核；含 `8c2bad9` R2 例外） |
-| 文档检查 | ✅ 0 错误 0 警告（61 篇当前文档 / 945 链接 / 335 ID / 12 局部导航；2026-12-15 本次 todo 同步后实测） | `python tools/check_docs.py` |
+| 文档检查 | P2 文档批次 + 2026-12-15 新问题登记/审计报告并行合入中；**以 `python tools/check_docs.py` 收口实测为准**（原 2026-12-15 todo 同步实测：0 错误 0 警告 / 61 篇当前文档 / 945 链接 / 335 ID；本次新增 `real-data-audit.md` 与 `BUG-056`…`BUG-082` 后数字待收口） | `python tools/check_docs.py`（收口后重跑） |
 | 文档清单漂移 | ⚠️ **待文档批次重生成**：`python tools/gen_docs_inventory.py --check` 当前失败（P2 代码变更导致 `docs/contracts/_inventory.md` 漂移；本次未运行重生成，由 P2 文档批次负责） | `python tools/gen_docs_inventory.py --check`（2026-12-15） |
 | 打包契约 | ✅ 5 passed（2.68s；P2 批次单独复跑） | `python -m pytest tests/test_packaging.py -q` |
-| 真实数据只读回归 | ✅ 4 套 `check_dataset` exit 0；尺寸不一致=0；split 指纹可构建（2210/1646/2458/766 样本）；det group 分层生效 | 2026-12-15 本机只读（不写数据） |
-| 发布门禁 | v2.0.2 工程部分 ✅（`ADR-0014`）；**v2.1 发布门禁未达成**：需真实数据治理配置固化 + `RM-v2.1-09`（4 套 baseline 可复现 + eval 报告 + 口径 ADR） | [roadmap.md](roadmap.md) §3 |
-| 覆盖率 / mypy | 覆盖率待 CI（`--cov` 由 CI 执行）；mypy 上次 140 errors / 47 files（信息性，P2 未复跑） | 见第 3 节 |
+| 真实数据只读回归 | ✅ 4 套 `check_dataset` exit 0；尺寸不一致=0；split 指纹可构建（2210/1646/2458/766 样本）；det group 分层生效；`tests/test_data/test_acceptance_real_data.py` **8 passed**（本机有数据时；CI 无数据仍 skip，`TD-029`）；默认 spec 未治理 → 不能宣称 baseline 可信（2026-12-15 审计，见 [real-data-audit.md](real-data-audit.md)） | 2026-12-15 本机只读（不写数据） |
+| 发布门禁 | v2.0.2 工程部分 ✅（`ADR-0014`）；**v2.1 发布门禁未达成**：真实数据治理配置固化 + `RM-v2.1-09`（4 套 baseline 可复现 + eval 报告 + 口径 ADR）**已暂缓（用户 2026-12-15）**；新登记 `BUG-056`…`BUG-082`（P1 8 / P2 19）未修；版本暂不决定 → v2.1 不满足发布门禁；见 [real-data-audit.md](real-data-audit.md) §6/§8 | [roadmap.md](roadmap.md) §3；[real-data-audit.md](real-data-audit.md) |
+| 覆盖率 / mypy | 覆盖率待 CI（`--cov` 由 CI 执行）；mypy 上次 140 errors / 47 files（信息性，P2 未复跑）；**基线/CI 注释与实测不一致/跳过未登记 → `BUG-081` open（暂缓修复）** | 见第 3 节；`BUG-081` |
 
 ## 6. 更新记录
 
@@ -102,3 +103,4 @@
 | 2026-12-14 | **v2.0.2 本地 tag 与发布快照**：创建 annotated tag `v2.0.2`、外层源码包 `DVisionix-v2.0.2.{bundle,tar.gz}`；未 push、未上传 PyPI（发布链路需先登记 PyPI/TestPyPI environment） | 发布收尾实测 |
 | 2026-12-15 | **P2 修复批次（BUG-027…BUG-055 共 18 条 fixed，19 个提交 `4b9822a`…`8c2bad9`）**：全量 `pytest tests -q` 1880 passed / 1 skipped（191.30s）、快测 1854 / 1 / 26 deselected；ruff/black 全绿；`check_layering` 200 文件 / 5 例外 21 命中 / 0 违规；2 卡 NCCL 检测训练 + 分类 EMA `save_final`（`ema_last.pt` 仅 rank0 写、22 键 / CPU float32 / 可加载）；4 套真实数据只读回归 `check_dataset` exit 0；**未发版** | P2 修复批次实测（`python -m pytest tests -q`） |
 | 2026-12-15 | **P2 修复后的 todo 同步（文档批次前）**：`bugs.md` 18 条 P2 `open→fixed`（`fixed@commit` + 测试名 + 验证结论 + 行为变更，证据行号更新到当前 HEAD；§4 标注 v2.1 批次未发版；§5 预留 `BUG-056` 待确认占位）；`roadmap.md` v2.1 代码范围完成 / `RM-v2.1-09` 未完成与 2026-12-15 真实数据核查结论；`tech-debt.md` 关闭 TD-002、缩窄 TD-022/027、更新 TD-007/023/029/040/042、新增 P2 遗留 TD-043…TD-054；`unimplemented.md` 更新 LIM-002…LIM-020 的已实现/剩余边界；`README.md` 汇总计数；本文件版本/规模/基线/门禁/阻塞；`gen_docs_inventory` 待 P2 文档批次重生成；`CHANGELOG.md` `[Unreleased]` 与 P2 ADR 待文档批次补写 | P2 todo 同步实测（`tools/check_docs.py` 等） |
+| 2026-12-15 | **2026-12-15 新问题登记 + 真实数据审计报告（只读）**：`bugs.md` §5 将占位替换为正式批次 `BUG-056`…`BUG-082`（27 条：P1 8 / P2 19，全部 open、暂缓修复；原 55 条全部 fixed；总 82 = fixed 55 / open 27）；新增 [real-data-audit.md](real-data-audit.md)（4 套数据盘点、默认未启用治理、内容精确重复、`group_by: dir` 空 val、`pred_score` 阈值 sweep、1 epoch 冒烟、可信度结论「不能宣称 baseline 可信」、v2.1 门禁差距、决策记录）；`roadmap.md` 记 v2.1 暂缓 / `RM-v2.1-09` 暂缓 / 新问题批次 `RM-v2.1-10`（暂缓排期）；`tech-debt.md` 新增 TD-055 并更新 TD-050/TD-052/TD-007；`unimplemented.md` LIM-007 关联 `BUG-059`；`README.md` 计数与文件清单；**用户 2026-12-15 决定：新问题暂缓修复、v2.1 治理与 baseline 暂缓、版本暂不决定** | 2026-12-15 新问题登记 / 真实数据审计 / 用户决策 |

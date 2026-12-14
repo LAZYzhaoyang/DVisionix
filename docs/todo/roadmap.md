@@ -3,7 +3,7 @@
 > 状态: 生效（P2 建立；每个里程碑开始/结束时更新状态与验收结论）
 > 受众: maintainer / agent
 > 更新触发: 每次发布、里程碑范围/排期调整、某条 RM 完成或取消时；发布时与 `status.md`/`CHANGELOG.md` 对齐
-> 相关: [README.md](README.md)、[bugs.md](bugs.md)、[tech-debt.md](tech-debt.md)、[unimplemented.md](unimplemented.md)、[status.md](status.md)、[legacy-codeplan.md](../archive/legacy-codeplan.md)（第六章原文，历史快照）
+> 相关: [README.md](README.md)、[bugs.md](bugs.md)、[tech-debt.md](tech-debt.md)、[unimplemented.md](unimplemented.md)、[status.md](status.md)、[real-data-audit.md](real-data-audit.md)、[legacy-codeplan.md](../archive/legacy-codeplan.md)（第六章原文，历史快照）
 
 ## 0. 使用说明
 
@@ -19,7 +19,7 @@
 | 里程碑 | ID 前缀 | 周期 | 优先级 | 主题 | 状态 |
 |---|---|---|---|---|---|
 | v2.0.2 正确性收口 | `RM-v2.0.2-xx` | 2–3 周 | P0 | P0 全修 + 高优 P1；**不加新功能** | **done/released（2026-12-14）** — P0 10 + P1 17 全 fixed（另有 10 条 v2.1 P1 提前纳入）；版本号/CHANGELOG/发布门禁（release `verify` job）已完成 |
-| v2.1 真实数据可信度 | `RM-v2.1-xx` | 6–8 周 | P1 | 泄漏/伪标签/指标口径/模型正确性/评估方法学 | in_progress（**代码修复范围基本完成**：19 条 P1 已随 v2.0.2 发布 + 18 条 P2 已 fixed 未发版；`RM-v2.1-01`…`RM-v2.1-08` done，`RM-v2.1-09` 评估方法学/baseline 与发布门禁待完成） |
+| v2.1 真实数据可信度 | `RM-v2.1-xx` | 6–8 周 | P1 | 泄漏/伪标签/指标口径/模型正确性/评估方法学 | in_progress/**暂缓（用户 2026-12-15）**：**代码修复范围完成**（19 条 P1 已随 v2.0.2 发布 + 18 条 P2 已 fixed 未发版；`RM-v2.1-01`…`RM-v2.1-08` done）；**评估方法学 `RM-v2.1-09`、真实数据治理与 baseline 暂缓（用户 2026-12-15）→ v2.1 不满足发布门禁；见 [real-data-audit.md](real-data-audit.md)**；新问题批次 `RM-v2.1-10`（`BUG-056`…`BUG-082`）暂缓排期 |
 | v2.2 部署闭环 | `RM-v2.2-xx` | 6–8 周 | P1 | ORT 运行时、导出契约、批处理与基准 | planned |
 | v3 领域能力与工程门禁 | `RM-v3-xx` | 按需 | P2 | 领域联合任务、主动学习、模型库瘦身、CI/发布门禁 | planned |
 
@@ -56,13 +56,14 @@
 | RM-v2.1-06 | **done（代码范围完成；依赖 BUG 全部 fixed）** — 指标正确性 | 全景匹配阈值、MaskAP 内存/耗时、torchmetrics 哨兵、多标签指标 | 与参考实现对拍；MaskAP 资源基准；空预测/边界用例（`BUG-038` fixed@c86aed5、`BUG-039` fixed@77b7718、`BUG-040` fixed@387a551、`BUG-041` fixed@fbeb349） | BUG-038、BUG-039、BUG-040、BUG-041 | P1 | 5–7 人日 |
 | RM-v2.1-07 | **done（代码范围完成；依赖 BUG 全部 fixed）** — 训练工程收口 | 合成数据并发写、sampler drop_last、RNG、EMA 累积、scheduler、配置键、异常族、ema_last | DDP 可复现性用例；配置拼错报错；领域异常可捕获（`BUG-031` fixed@4a46ec3、`BUG-032` fixed@924e940、`BUG-033` fixed@d70d008、`BUG-034` fixed@efd57b7、`BUG-035` fixed@d346e18、`BUG-050` fixed@880426a、`BUG-053` fixed@b3264c2、`BUG-055` fixed@bd419ec） | BUG-031、BUG-032、BUG-033、BUG-034、BUG-035、BUG-050、BUG-053、BUG-055 | P1 | 6–8 人日 |
 | RM-v2.1-08 | **done（代码范围完成；随 v2.0.2 发布）** — 推理与预设/配置收口 | MaskFormer 推理、预设类别重映射、schema 子键、文档口径修正 | full 模式推理可用；预设标签连续；文档冲突逐条修正（`BUG-044`/`BUG-048`/`BUG-049`/`BUG-054` fixed 并随 v2.0.2 发布） | BUG-044、BUG-048、BUG-049、BUG-054 | P1 | 5–7 人日 |
-| RM-v2.1-09 | **in_progress/未完成** — 真实数据评估方法学（新增 E） | `tools/eval.py`（per-class AP/IoU/混淆矩阵/错例导出）、真实数据 recipes + baseline、增广可配置、类不均衡、分辨率/小目标策略 | 4 套数据跑出**可复现 baseline** + eval 报告 + 消融记录；评估命令一条可复现；**2026-12-15 核查：未完成，尚不能宣称 baseline 可信** | —（支撑全部 v2.1 条目） | P1 | 10–14 人日 |
+| RM-v2.1-09 | **暂缓（用户 2026-12-15；原 in_progress/未完成）** — 真实数据评估方法学（新增 E） | `tools/eval.py`（per-class AP/IoU/混淆矩阵/错例导出）、真实数据 recipes + baseline、增广可配置、类不均衡、分辨率/小目标策略；前置：真实数据治理 spec（`group_by`/`pred_score_min`/`exclude_background`/内容重复策略）与评估口径 ADR | 4 套数据跑出**可复现 baseline** + eval 报告 + 消融记录；评估命令一条可复现；**2026-12-15 审计：未完成，尚不能宣称 baseline 可信；用户决定暂缓**（见 [real-data-audit.md](real-data-audit.md) §6/§8） | —（支撑全部 v2.1 条目） | P1 | 10–14 人日 + 4 套 baseline 算力（暂缓） |
+| RM-v2.1-10 | **planned（暂缓排期，用户 2026-12-15）** — 2026-12-15 新问题批次（`BUG-056`…`BUG-082`） | P1 8 条：LinearEval DDP/compile、EMA 跨模式、YOLOv10 空 GT、seg `ignore_index`、YOLOv9 `aux_strides`、`pred_score` 默认校验、`training.ema` 未知键、release 发布条件；P2 19 条：DDP 验证 all-gather、DetectionPredictor 包装、DINO topk、ATSS 单候选 NaN、FocalLoss alpha、`task` 校验、空 loader、ADE20K 预设、hparam `work_root`、tools 覆盖率、`.gitignore project/data`、`check_docs` inventory、内容精确重复、`group_by: dir` 空 val、`pred_score` 阈值审计、指南版本/示例、status/CI 基线、ADR-0010 修订 | 按 [bugs.md](bugs.md) §5 各条「修复验收要点」逐条回归；修复前复核证据行号；先排期再修（P1 优先）；不改变「v2.1 治理/baseline 暂缓」的决定 | BUG-056、BUG-057、BUG-058、BUG-059、BUG-060、BUG-061、BUG-062、BUG-063、BUG-064、BUG-065、BUG-066、BUG-067、BUG-068、BUG-069、BUG-070、BUG-071、BUG-072、BUG-073、BUG-074、BUG-075、BUG-076、BUG-077、BUG-078、BUG-079、BUG-080、BUG-081、BUG-082 | P1 | 待排期（粗估见各 BUG；未排期） |
 
-> **v2.1 整体状态（2026-12-15）**：**代码修复范围基本完成；评估方法学/baseline 与发布门禁待完成**。v2.1 依赖的 P1 19 条已随 v2.0.2 发布；P2 18 条已 `fixed`（提交 `4b9822a`…`8c2bad9`，**未发版**；其中 `BUG-045`/`BUG-046`/`BUG-047` 原属 v2.2、随 v2.1 批次提前修复）；`RM-v2.1-01`…`RM-v2.1-08` 代码范围完成；`RM-v2.1-09` 仍 `in_progress/未完成`。P2 行为变更（MaskFormer 语义、全景 PQ/SQ、多标签指标、DDP drop_last/RNG、EMA 累积、one_cycle、合成检测 1→1..3 框、自定义归一化等）使历史基线不可直接比较（`TD-052`）。
+> **v2.1 整体状态（2026-12-15）**：**代码修复范围完成；评估方法学 `RM-v2.1-09`、真实数据治理与 baseline 暂缓（用户 2026-12-15）→ v2.1 不满足发布门禁；见 [real-data-audit.md](real-data-audit.md)**。v2.1 依赖的 P1 19 条已随 v2.0.2 发布；P2 18 条已 `fixed`（提交 `4b9822a`…`8c2bad9`，**未发版**；其中 `BUG-045`/`BUG-046`/`BUG-047` 原属 v2.2、随 v2.1 批次提前修复）；`RM-v2.1-01`…`RM-v2.1-08` 代码范围完成；`RM-v2.1-09` **暂缓（原未完成）**；新增 `RM-v2.1-10`（2026-12-15 新问题批次 `BUG-056`…`BUG-082`，P1 8 / P2 19，**暂缓排期**）。P2 行为变更（MaskFormer 语义、全景 PQ/SQ、多标签指标、DDP drop_last/RNG、EMA 累积、one_cycle、合成检测 1→1..3 框、自定义归一化等）使历史基线不可直接比较（`TD-052`）。版本暂不决定（v2.0.2 已发布，P2 修复在 `[Unreleased]`）。
 >
-> **2026-12-15 真实数据核查结论（只读）**：4 套数据 `check_dataset` 仍 exit 0（尺寸不一致=0；split 指纹可构建：cls 2210 / det 1646 / multicls 2458 / seg 766 样本；det `group` 分层生效）；**但默认 spec 未启用治理配置**（`splits.group_by`、`parse.labelme.pred_score_min`、分割 `exclude_background` 默认均未开启）→ **真实数据结论仍不可信，尚不能宣称 baseline 可信**；治理配置（按数据固化 spec/recipes）与 `RM-v2.1-09` 为 v2.1 发布门禁前置。
+> **2026-12-15 真实数据审计结论（只读）**：4 套数据 `check_dataset` 仍 exit 0（尺寸不一致=0；split 指纹可构建：cls 2210 / det 1646 / multicls 2458 / seg 766 样本；det `group` 分层生效）；**但默认 spec 未启用治理配置**（`splits.group_by`、`parse.labelme.pred_score_min`、分割 `exclude_background` 默认均未开启）→ **真实数据结论仍不可信，尚不能宣称 baseline 可信**；另有内容级精确重复跨 split（`BUG-076`）、`group_by: dir` 空 val（`BUG-077`）、`pred_score` 阈值/审计不足（`BUG-078`）；治理配置（按数据固化 spec/recipes）、内容去重/阈值策略与 `RM-v2.1-09` 为 v2.1 发布门禁前置——**已随本次决定暂缓**（详见 [real-data-audit.md](real-data-audit.md) §3/§5/§8）。
 
-**发布门禁**：4 套真实数据 baseline 可复现（同命令同结果，容差与随机性说明）+ eval 报告入库（数据在库外，只提交命令与结果摘要）+ 指标口径变更均有 ADR/CHANGELOG；**前置**：真实数据治理配置固化 + `RM-v2.1-09` 完成。当前尚未达成。
+**发布门禁**：4 套真实数据 baseline 可复现（同命令同结果，容差与随机性说明）+ eval 报告入库（数据在库外，只提交命令与结果摘要）+ 指标口径变更均有 ADR/CHANGELOG；**前置**：真实数据治理配置固化 + 内容重复/伪标签/背景口径策略 + `RM-v2.1-09` 完成。**当前尚未达成，且治理/baseline 已暂缓（用户 2026-12-15）；新问题批次 `RM-v2.1-10` 未修；详见 [real-data-audit.md](real-data-audit.md) §6/§8。**
 
 ## 4. v2.2 — 部署闭环（6–8 周）
 
