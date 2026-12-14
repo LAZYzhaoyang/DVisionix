@@ -7,6 +7,149 @@
 
 > 下一版本开发中；本段在下一个版本发布前累积变更。
 
+### 正确性修复（P2，v2.1 批次，未发版）
+
+> P2 18 条（`BUG-027`、`BUG-031`…`BUG-035`、`BUG-038`…`BUG-041`、`BUG-045`…`BUG-047`、
+> `BUG-050`…`BUG-053`、`BUG-055`）已全部修复，提交 `4b9822a`…`8c2bad9`（共 19 个：18 条修复 +
+> `8c2bad9` 收口 registry→errors 的 R2 例外）；**未发版**，随 v2.1 批次发布。决策、允许的语义
+> 变更与回滚方式见 [ADR-0015](docs/decisions/0015-v2.1-p2-correctness-fixes.md)，逐条触发条件/
+> 证据/回归测试见 [docs/todo/bugs.md](docs/todo/bugs.md) §4。以下按领域分组说明用户可感知的修复
+> 与影响面；⚠️ 标注的行为变更/breaking 项在文末汇总，升级前请先读。
+
+**模型语义与训练**
+
+- **`BUG-027`（MaskFormer/Mask2Former `semantic_logits` 语义不一致）**：两者统一改为**逐像素
+  归一化概率图**（`sum_q softmax(P)[:C] * sigmoid(mask)`，值域 `[0,1]`、逐像素类别和为 1；
+  `pred_masks` 仍为 logits），full 模式 `return_probs` 与 panoptic decode 共用同一公式。
+  ⚠️ 行为变更/breaking：MaskFormer 两种模式的 semantic 输出数值改变、Mask2Former 由未归一化
+  分数改为归一分（mask argmax 不变）、full 模式 `return_probs` 数值改变 → **历史 MaskFormer
+  语义训练/结果不可比**；公开键名仍保留 `semantic_logits`，下游不得再 sigmoid/softmax（`TD-053`）。
+- **`BUG-031`（DDP 合成数据并发写）**：合成数据 PNG/mask 改由 **rank0 原子写盘**（临时文件 +
+  `os.replace`），非 rank0 通过 `.synthetic_ready_*`/`.synthetic_failed_*` 标记等待（默认超时
+  600s，rank0 失败立即传播）；单进程改为原子覆盖，不再跳过已有文件。
+- **`BUG-032`（DDP 采样器复制样本）**：DDP 下改为 `DistributedSampler(drop_last=True)` +
+  `DataLoader(drop_last=True)`，非整除数据集每 epoch 丢弃 `N % world_size` 尾样本、不再 padding
+  复制；验证指标基于保留子集并按实际覆盖样本数加权。⚠️ 行为变更/breaking：**多卡曲线不可比**；
+  尾样本丢弃与 val 子集口径遗留见 `TD-051`。
+- **`BUG-033`（resume RNG 不可复现）**：`seed` 非空时数据顺序与 worker 增广改由
+  `(training.seed, 绝对 epoch, rank)` 派生（跨进程稳定），DDP shuffle seed 改用 `training.seed`；
+  `rng_state` 增 `per_rank` 嵌套（checkpoint schema 仍 v2，旧扁平格式兼容读取）；
+  `persistent_workers` 被禁用并告警；`seed: null` 仍不承诺逐位复现。⚠️ 行为变更/breaking：
+  **旧 seeded 轨迹不再逐位复现**，历史 RNG 对比不可比；遗留见 `TD-043`。
+- **`BUG-034`（EMA 按 micro-batch 更新）**：EMA 改为仅在真正执行 `optimizer.step()` 后更新
+  （读取 `trainer.optimizer_stepped`），更新次数等于 optimizer step 数；
+  `accumulate_grad_batches=1` 与旧实现数值一致。⚠️ 行为变更：`accum>1` 的 EMA 窗口改变
+  （不再等效 `decay^accum`），**历史梯度累积 EMA 轨迹不可比**。
+- **`BUG-035`（one_cycle / plateau / compile 降级语义）**：`one_cycle` 由 epoch 级改为
+  **optimizer step 级**（rank0 step + 广播；`total_steps` 显式或 `epochs × steps_per_epoch`，
+  `max_lr` 缺省取 optimizer 当前 lr）；`linear_warmup` 拒绝 plateau/one_cycle；plateau 缺
+  monitor 由运行期报错改为构建期 `ConfigError`、monitor 键缺失时告警跳过；非 plateau 忽略继承的
+  `monitor`；`torch.compile` 构造期/首步失败回退 eager，DDP 或累积窗口中途失败切 eager 并中止
+  本次训练。⚠️ 行为变更/breaking：**历史 one_cycle/compile 曲线不可比**；`one_cycle` resume 需
+  保持同 `num_epochs` 或显式 `total_steps`（`TD-044`/`TD-048`）。
+
+**指标**
+
+- **`BUG-038`（全景匹配边界与 SQ 口径）**：匹配改为严格 `IoU > 0.5`（边界 IoU=0.5 计 FP/FN），
+  SQ 宏平均分母改为全部参与类、TP=0 类记 0（与 COCO panopticapi `pq_average` 对齐）。
+  ⚠️ 行为变更/breaking：**历史全景 PQ/SQ/RQ 不可比**。
+- **`BUG-039`（MaskAP 内存/耗时）**：逐检测改存紧致 bbox bool 掩码，`update` 阶段按 (图, 类别)
+  缓存 IoU 矩阵并做 bbox 粗筛，`compute` 各阈值复用同一矩阵（`+1e-8` IoU 口径不变）；**指标
+  数值与旧实现逐位一致**，本地基准约 72× 加速、常驻内存大幅下降（数字见
+  [status.md](docs/todo/status.md) 与 `TD-045`）；内部 `detections/annotations` 不再存
+  `"mask"`（消费私有属性者需迁移）。
+- **`BUG-040`（torchmetrics `-1` 哨兵）**：torchmetrics 后端对负值/`-1`→`0.0`、
+  `nan`/`inf`/缺失→`0.0`、`>1` 裁剪 `1.0`，记录 `last_sanitized` 并告警一次；空预测/空 GT
+  返回 0 而非 `-1`；内置后端行为不变。⚠️ 行为变更：**历史 torchmetrics 指标/日志/best 判据
+  不可比**（此前可能为负）。
+- **`BUG-041`（多标签任务套单标签指标）**：新增多标签专用指标
+  （`multi_label_accuracy`/`multi_label_precision`/`multi_label_recall`/`multi_label_f1`/
+  `multi_label_map`）与 `multi_label_metrics` 预设；`MultiLabelTask` 未显式配置时默认使用多标签
+  预设，验证日志新增 `val_ml_*`；配置内置单标签指标改为构建期 `ConfigError`（用户自定义指标
+  放行）。⚠️ 行为变更/breaking：**历史多标签任务指标不可比**。
+
+**导出与推理**
+
+- **`BUG-045`（sidecar 与训练归一化不一致）**：`data.mean/std` 统一由 `resolve_normalization`
+  解析，训练 transforms、导出 sidecar/`normalize` 与推理 pipeline 同源；未配置回退 ImageNet，
+  非法值构建期 `ConfigError`；旧 checkpoint 不记录归一化，隔离加载时回退 ImageNet（需显式提供
+  `data.mean/std`，`TD-046`）。⚠️ 行为变更/breaking：**自定义 `data.mean/std` 真正生效** →
+  历史自定义归一化训练/导出结论不可比。
+- **`BUG-046`（verify 假通过 / output_path_map 错位）**：`verify(num_samples<1)` 由假通过
+  `passed=True` 改为 `ValueError`；自定义 `output_names` 时 `output_path_map` 键改为**最终输出
+  名**，默认名输出行为不变。⚠️ 行为变更/breaking：下游按旧默认展平键读取 `output_path_map` 需
+  迁移；0 样本校验不再返回通过。
+- **`BUG-047`（infer 平铺覆盖 / 阈值 / schema）**：递归目录输出由平铺改为**镜像相对目录**
+  `output/<相对目录>/<stem>.json`（同一相对 stem 冲突在写盘前报 `ConfigError`；单文件/单层
+  目录保持旧布局）；阈值优先级为 CLI（新增 `--score-threshold`/`--iou-threshold`/
+  `--mask-threshold`/`--max-detections`）> `cfg.task.*` > 预测器默认；Results JSON
+  （`output/<stem>.json`）新增 `schema_version=1`，旧 JSON 兼容读取并告警、未知版本抛
+  `InferenceError`。
+  ⚠️ 行为变更/breaking：**依赖旧平铺输出路径的下游需迁移**；Results 消费方需按
+  `schema_version` 适配（`TD-054`）。
+
+**配置/数据/核心**
+
+- **`BUG-050`（配置键未接线 / 误告警）**：`checkpoint.filename`/`save_every_n_epochs`/
+  `max_epoch_checkpoints` 由告警忽略改为真正接线（默认行为不变）；`training.pretrained_backbone`
+  兼容旧位置并提示迁移（`model.pretrained_backbone` 优先）；`data.max_boxes` 接入合成检测
+  （官方检测合成配置由 1 框→1..3 框）；`data.return_meta` 由静默忽略改为构建期 `ConfigError`
+  （编程 API 仍可用）。⚠️ 行为变更：历史合成检测数据分布变化；旧位置
+  `training.pretrained_backbone` 会告警（`TD-047`/`TD-050`）。
+- **`BUG-051`（陈旧 split / det 分层退化）**：`SplitResult` 新增 `fingerprint`（`sha256:<hex>`）
+  与 `sample_count` 字段；数据集增删/改名/换序后旧切分由「仅查越界」变为加载期 `SplitError`
+  （旧格式数量一致仅告警）；det `stratify: class` 由随机退化改为按「主类 + 框数分箱」分层。
+  ⚠️ 行为变更：旧切分结果需重新生成或触发校验；det 分层结果与 `none` 不同。
+- **`BUG-052`（图像/JSON 尺寸不一致）**：新增 `parse.labelme.image_size_check`（默认 `error`）：
+  默认在扫描期拦截尺寸错标并报 `AnnotationError`（含声明/实际尺寸与修标 hint），`warn` 汇总
+  告警并写 `meta.image_size_mismatch`，`ignore` 保持旧行为；`check_dataset` 即使 spec 写
+  `ignore` 也强制审计尺寸、计入 errors 且存在即 exit 1。⚠️ 行为变更/breaking：**存量尺寸错标
+  数据在默认配置下由可训练变为构建期报错**（需修标或显式 `warn`/`ignore`）。
+- **`BUG-053`（异常族未用 / 裸异常）**：registry 未命中、重复注册、非法构建参数统一抛
+  `RegistryError`（含可用名与拼写建议；构造参数错误不包装），导出/verify 运行期失败统一抛
+  `ExportError`（兼 `RuntimeError`，`except RuntimeError` 仍兼容），均可 `except DVisionixError`
+  捕获；[layers.yaml](docs/architecture/layers.yaml) 登记 registry→errors 的 R2 例外并恢复直接
+  导入。⚠️ 行为变更：原先捕获裸 `KeyError`/`TypeError` 的调用方需改为 `RegistryError`；CLI 仍仅
+  `check_dataset`/`init_dataset` 统一捕获（`TD-049`）。
+
+**产物守卫**
+
+- **`BUG-055`（`ema_last.pt` 无 rank0 守卫）**：DDP 下仅 rank0 写 `ema_last.pt`（非 rank0 记
+  info 后跳过），改为临时文件 + `os.replace` 原子写（失败保留旧产物），`on_train_end` 末尾加一次
+  barrier；单进程行为不变，DDP 产物键仍带 `module.` 前缀。⚠️ 行为变更：**多 rank 并发写竞争
+  消除**，产物内容确定且可加载；非 rank0 会多一条跳过日志。
+
+**⚠️ 行为变更 / breaking 汇总（升级前必读）**
+
+- **模型语义**：MaskFormer/Mask2Former `semantic_logits` 统一为归一化概率图（`BUG-027`）→
+  MaskFormer 两模式 semantic 数值变、Mask2Former 由未归一化分数改为归一分、full `return_probs`
+  变，**历史 MaskFormer 语义训练不可比**；键名仍为 `semantic_logits`（`TD-053`）。
+- **DDP 采样与可复现性**：`DistributedSampler(drop_last=True)`（`BUG-032`）→ 每 epoch 丢尾样本、
+  验证只覆盖保留子集、多卡曲线不可比（`TD-051`）；RNG 改由 `(seed, epoch, rank)` 派生
+  （`BUG-033`）→ 旧 seeded 轨迹不逐位复现、`persistent_workers` 降级告警（`TD-043`）。
+- **训练工程**：EMA 改按 optimizer step（`BUG-034`）→ `accum>1` 窗口变；`one_cycle` 改 step 级
+  （`BUG-035`）→ `total_steps`/`max_lr` 规则变、resume 约束变；plateau 缺 monitor 构建期
+  `ConfigError`；compile 失败回退 eager（`TD-044`/`TD-048`）。
+- **指标**：全景严格 `IoU > 0.5` + COCO SQ 宏平均口径（`BUG-038`）→ 历史 PQ/SQ/RQ 不可比；
+  MaskAP 紧凑 bbox bool + IoU 缓存（`BUG-039`）→ 性能约 72×、数值不变（`TD-045`）；torchmetrics
+  `-1`→`0.0`（`BUG-040`）；多标签专用指标 `val_ml_*` + 内置单标签指标改 `ConfigError`
+  （`BUG-041`）。
+- **数据/配置/核心**：自定义 `data.mean/std` 真正生效（`BUG-045`）→ 历史自定义归一化训练不可比；
+  `verify(num_samples<1)` 改 `ValueError`、自定义输出名映射变化（`BUG-046`）；infer 输出镜像
+  相对目录 + `schema_version=1` + 阈值优先级（`BUG-047`）；`data.return_meta` 改 `ConfigError`、
+  `checkpoint.*` 真正接线、合成检测 1→1..3 框（`BUG-050`）；`SplitResult` 新字段/陈旧 split
+  报错、det 分层生效（`BUG-051`）；labelme 尺寸校验默认 `error`（`BUG-052`）；registry/export
+  异常族（`BUG-053`）。
+- **产物守卫**：`ema_last.pt` 仅 rank0 写（`BUG-055`）。
+
+> **新排查问题与 v2.1 真实数据状态**：2026-12-15 新排查发现的问题已登记为 `BUG-056`…`BUG-082`
+> （共 27 条：P1 8 / P2 19，含 LinearEval DDP、EMA 跨模式、YOLOv10 空 GT 等，状态 open、暂缓
+> 修复，见 [docs/todo/bugs.md](docs/todo/bugs.md) §5）；v2.1 真实数据 baseline 仍未完成——
+> 2026-12-15 真实数据只读审计确认默认 spec 未启用 `splits.group_by`/`parse.labelme.pred_score_min`/
+> 分割 `exclude_background` → **仍不能宣称 baseline 可信**，治理配置与 `RM-v2.1-09` 暂缓
+> （用户 2026-12-15 决定），详见 [docs/todo/real-data-audit.md](docs/todo/real-data-audit.md)。
+> 本批行为变更使 v2.0.2 及更早的历史结果不可直接与 v2.1 比较，统一重跑见 `TD-052` 与 `RM-v2.1-09`。
+
 ## [2.0.2] — 2026-12-14
 
 > **正确性收口版本**：不新增功能，集中修复 P0 10 条 + P1 27 条（共 37 条）正确性缺陷，

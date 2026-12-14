@@ -1,6 +1,6 @@
 # DVisionix 文档索引
 
-> 状态: 生效（P1 文档同步后全量索引）
+> 状态: 生效（P2 文档同步后全量索引）
 > 受众: agent / 维护者 / 使用者
 > 更新触发: 新增、移动、删除文档；修改文档职责或更新触发条件时
 > 相关: [AGENTS.md](../AGENTS.md)、`docs/decisions/0001-docs-system.md`
@@ -99,6 +99,7 @@
 | `0012-v2.0.2-correctness-fixes.md` | maintainer | v2.0.2 正确性修复（`BUG-001`…`BUG-010`）的决策、允许的语义变更与回滚方式 | 决策记录 | 生效 |
 | `0013-v2.1-p1-correctness-fixes.md` | maintainer | v2.1 P1 正确性修复（`BUG-011`…`BUG-054` 中的 27 条）的决策、允许的语义变更与回滚方式 | 决策记录 | 生效 |
 | `0014-release-gates.md` | maintainer | 发布门禁：release `verify` job（测试 + tag-版本一致性）、sdist 内容契约与发行物版本校验 | 决策记录 | 生效 |
+| `0015-v2.1-p2-correctness-fixes.md` | maintainer | v2.1 P2 正确性修复（`BUG-027`…`BUG-055` 中的 18 条）的决策、允许的语义变更（DDP/RNG/EMA/one_cycle、全景 SQ、MaskAP、多标签、归一化、infer、配置键、split 指纹、尺寸校验、异常族、`ema_last.pt`）与回滚方式 | 决策记录 | 生效 |
 
 ### 2.6 `docs/guides/` — 用户使用文档
 
@@ -130,6 +131,7 @@
 | `unimplemented.md` | user/maintainer | `LIM-xxx`：明确未实现/已知限制（现状/绕过/计划） | 能力或限制变化时 | 生效 |
 | `roadmap.md` | maintainer | `RM-…`：v2.0.2 / v2.1 / v2.2 / v3（目标/范围/验收/优先级） | 每次发布或计划调整时 | 生效 |
 | `status.md` | agent/maintainer | 版本、环境事实、基线数字来源与复现命令、门禁状态、已知阻塞（**全项目唯一「现状数字」来源**） | 每次发布；修复批次合并后；环境/门禁变化时 | 草稿 |
+| `real-data-audit.md` | agent/maintainer | 2026-12-15 真实数据可信度只读审计：默认 spec 未启用 `group_by`/`pred_score_min`/`exclude_background` → 仍不能宣称 baseline 可信；治理配置与 `RM-v2.1-09` 暂缓（用户 2026-12-15 决定） | 真实数据或治理配置变化、重新审计、相关 BUG 修复后 | 生效 |
 
 ### 2.8 `docs/archive/` — 归档（只读）
 

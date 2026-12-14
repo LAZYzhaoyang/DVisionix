@@ -9,7 +9,7 @@
 - DVisionix 是**配置驱动 + 注册表插件化**的 PyTorch 视觉算法工具箱：分类 / 目标检测 / 语义分割 / 路由式多任务分类 / SimCLR / 线性评估；组件覆盖骨干-颈部-头-检测器-损失-指标-任务-回调。
 - 代码分层（依赖自上而下）：`config`+`registry` → `data` → `models` → `training` → `metrics` / `inference` / `export`；入口脚本在 `tools/`。
 - 真实使用场景：汽车外观工业检测（`/data/lzy/DVisionix/project/data` 下 4 套数据，**仓库外、只读**）。
-- 当前健康度：单卡训练链路可用；v2.0.2 正确性批次 10 条 P0（`BUG-001`…`BUG-010`）与 P1 批次 27 条（`BUG-011`…`BUG-054` 中的 27 条）已全部修复并随 **v2.0.2** 发布（2026-12-14；验收见 `docs/todo/bugs.md` 的 `fixed` 记录，语义变更见 `docs/decisions/0012-v2.0.2-correctness-fixes.md` / `docs/decisions/0013-v2.1-p1-correctness-fixes.md`）；剩余已知缺陷为 P2（见 `docs/todo/bugs.md` §4；多卡仍有 `train_*` 标量分片遗留 `TD-034`），下一批次为 v2.1 真实数据可信度 + 剩余 P2；改动前先查 `docs/todo/`。
+- 当前健康度：单卡训练链路可用；**v2.0.2 已发布**（2026-12-14），含 10 条 P0（`BUG-001`…`BUG-010`）与 27 条 P1（`BUG-011`…`BUG-054` 中的 27 条）修复（验收见 `docs/todo/bugs.md` 的 `fixed` 记录，语义变更见 `docs/decisions/0012-v2.0.2-correctness-fixes.md` / `docs/decisions/0013-v2.1-p1-correctness-fixes.md`）；**P2 18 条已修复但未发版**（v2.1 批次，`BUG-027`…`BUG-055` 中的 18 条，见 `docs/todo/bugs.md` §4 与 [ADR-0015](docs/decisions/0015-v2.1-p2-correctness-fixes.md)）；剩余已登记缺陷为 2026-12-15 新排查的 `BUG-056`…`BUG-082`（27 条：P1 8 / P2 19，状态 open、待排期，含 LinearEval DDP、EMA 跨模式、YOLOv10 空 GT 等，见 `docs/todo/bugs.md` §5）；v2.1 真实数据 baseline 仍未完成（默认 spec 未启用治理配置，见 [real-data-audit.md](docs/todo/real-data-audit.md)，治理与 `RM-v2.1-09` 已暂缓）；改动前先查 `docs/todo/`。
 
 ## 2. 环境与常用命令
 
