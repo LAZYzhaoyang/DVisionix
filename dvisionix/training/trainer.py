@@ -15,6 +15,8 @@
 - 统一日志：utils.logging.TrainingLogger（console + file + JSONL + TensorBoard）
 """
 
+import functools
+import hashlib
 import os
 import random
 import time
@@ -80,6 +82,43 @@ def _make_scaler(amp: bool, device: torch.device):
             return torch.cuda.amp.GradScaler()
         except Exception:
             return None
+
+
+def _derive_epoch_seed(base_seed: int, epoch: int, rank: int, tag: str) -> int:
+    """由 ``(seed, epoch, rank, tag)`` 派生 63-bit 非负整数，作为每 epoch 的随机源种子。
+
+    用于 ``torch.Generator.manual_seed``：让第 E 个 epoch 的数据顺序/worker 增广只由
+    ``training.seed``、绝对 epoch 与 rank 决定，与主进程全局 RNG 在保存前的消费历史无关。
+    因此「连续训练的第 E 个 epoch」与「resume 后跑的第 E 个 epoch」必然一致（`BUG-033`）。
+
+    使用 sha256 而不是内置 ``hash()``：后者受 ``PYTHONHASHSEED`` 盐化影响，跨进程
+    （torchrun / DataLoader spawn worker）不稳定，不能作为可复现种子来源。
+    """
+    payload = f"{int(base_seed)}:{int(epoch)}:{int(rank)}:{tag}".encode("utf-8")
+    digest = hashlib.sha256(payload).digest()
+    return int.from_bytes(digest[:8], "big") & ((1 << 63) - 1)
+
+
+def _seed_dataloader_worker(worker_id: int) -> None:
+    """DataLoader worker 初始化：由 ``torch.initial_seed()`` 派生 python/numpy/torch 种子。
+
+    在 worker 进程内 ``torch.initial_seed()`` 等于 ``base_seed + worker_id``，而
+    ``base_seed`` 由主进程 ``loader.generator`` 抽取（本模块按 epoch/rank 确定性设置）；
+    因此 transform 里用 ``random`` / ``np.random`` / ``torch`` 随机都能跨 resume 复现
+    （`BUG-033`：此前 worker 的 numpy/python 随机性未受主进程种子控制，persistent worker
+    续训后增广不可复现）。
+    """
+    seed = int(torch.initial_seed())
+    random.seed(seed)
+    np.random.seed(seed % (2**32))
+    torch.manual_seed(seed)
+
+
+def _worker_init_with_user(worker_id: int, user_init_fn: Any = None) -> None:
+    """先做确定性种子派生，再执行用户自定义 ``worker_init_fn``（用户逻辑优先）。"""
+    _seed_dataloader_worker(worker_id)
+    if user_init_fn is not None:
+        user_init_fn(worker_id)
 
 
 def _infer_batch_size(batch: Dict[str, Any]) -> int:
@@ -408,6 +447,12 @@ class Trainer:
         self.stop_training = False
         #: 首个训练 batch 的字段校验只做一次（整个 fit 一次），避免每步开销。
         self._batch_fields_checked = False
+        #: BUG-033：epoch 末的逐 rank RNG 快照（``{rank: state}``）。在 ``fit`` 的每个
+        #: epoch 末、``on_epoch_end`` 回调（ModelCheckpoint 保存）之前由所有 rank 共同
+        #: 填充；非 epoch 末时机直接 ``save_checkpoint`` 时为空，退回 rank0 当前状态。
+        self._per_rank_rng_snapshot: Optional[Dict[int, Dict[str, Any]]] = None
+        #: 已注入确定性 worker 种子配置的 loader id（避免重复注入/重复告警）。
+        self._worker_seeded_loader_ids: set = set()
         self.history: List[Dict[str, float]] = []
         #: ``history`` 每行对应的**绝对 epoch**（下标与 history 对齐）。
         #: resume 后 history 前缀来自 checkpoint，行序不再等于「0-based 行号」，
@@ -570,6 +615,9 @@ class Trainer:
             rank=self.rank,
             shuffle=shuffle,
             drop_last=True,
+            # BUG-033：训练 seed 参与 DDP 乱序（此前固定 seed=0，不同 training.seed
+            # 的 DDP 数据顺序完全相同）；set_epoch 使用绝对 epoch，resume 后对齐。
+            seed=int(self.seed) if self.seed is not None else 0,
         )
         # DDP 下要求各 rank 批数一致，DataLoader drop_last=True 避免 all_gather 死锁
         # （各 rank 批数一致也保证 sampler 尾样本丢弃后不会出现半个 batch 的不对称）。
@@ -597,6 +645,75 @@ class Trainer:
             sampler = getattr(loader, "sampler", None)
             if sampler is not None and hasattr(sampler, "set_epoch"):
                 sampler.set_epoch(epoch)
+
+    def _prepare_dataloader_for_epoch(self, epoch: int) -> None:
+        """让本 epoch 的 batch 顺序 / worker 随机性只由 ``(seed, epoch, rank)`` 决定。
+
+        `BUG-033` 修复前：训练数据顺序依赖主进程全局 RNG 状态（``RandomSampler`` 与
+        DataLoader ``base_seed`` 都从全局 RNG 抽取），DDP 下所有 rank 又被恢复成 rank0
+        的 RNG；worker 的随机增广在 persistent worker / 跨进程续训时也不可复现。
+
+        修复后（``seed`` 非 None 时）：
+
+        - 每个 epoch 为 train/val loader 各建一个独立 ``torch.Generator``，种子由
+          ``(training.seed, 绝对 epoch, rank, tag)`` 派生；同时挂到 loader（决定 worker
+          ``base_seed``）与 ``RandomSampler``（决定 shuffle 顺序）。于是连续训练的第 E 个
+          epoch 与 resume 后的第 E 个 epoch **无论主进程 RNG 之前消费过什么**都一致；
+        - worker 用 :func:`_seed_dataloader_worker` 从 ``torch.initial_seed()`` 派生
+          python/numpy/torch 种子（transform 里三种随机源都可复现）；
+        - ``persistent_workers=True`` 的 worker RNG 会跨 epoch 延续（新 worker 只能由
+          base_seed 重新播种，无法复现旧 worker 的中间状态），因此 ``seed`` 非 None 时
+          禁用该优化、每个 epoch 重建 worker，保证 resume 与连续训练一致。
+
+        ``seed is None`` 时保持旧行为（使用全局 RNG，不承诺逐位复现）。
+        """
+        if self.seed is None:
+            return
+        base_seed = int(self.seed)
+        for tag, loader in (("train", self.train_loader), ("val", self.val_loader)):
+            if loader is None:
+                continue
+            generator = torch.Generator()
+            generator.manual_seed(_derive_epoch_seed(base_seed, epoch, self.rank, tag))
+            # DataLoader._base_seed 从 loader.generator 抽取（决定 worker 种子）
+            loader.generator = generator
+            # RandomSampler 自带 generator；DistributedSampler 的顺序由 set_epoch 决定
+            sampler = getattr(loader, "sampler", None)
+            if sampler is not None and hasattr(sampler, "generator"):
+                sampler.generator = generator
+            if getattr(loader, "num_workers", 0) > 0:
+                self._configure_worker_seeding(loader)
+
+    def _configure_worker_seeding(self, loader: DataLoader) -> None:
+        """给多 worker loader 注入确定性 ``worker_init_fn``，并禁用 persistent workers。
+
+        仅在 ``seed`` 非 None 时由 :meth:`_prepare_dataloader_for_epoch` 调用。
+        persistent workers 只在创建时调用一次 ``worker_init_fn``，之后 RNG 状态随
+        epoch 延续；resume 后新 worker 只能从当 epoch 的 ``base_seed`` 重新播种，无法
+        复现连续训练里「旧 worker 已消费若干随机数」的状态。因此这里明确降级为每
+        epoch 重建 worker（并告警），以可复现性优先。
+        """
+        if id(loader) in self._worker_seeded_loader_ids:
+            return
+        self._worker_seeded_loader_ids.add(id(loader))
+        user_init = getattr(loader, "worker_init_fn", None)
+        if user_init is None:
+            loader.worker_init_fn = _seed_dataloader_worker
+        elif user_init is not _seed_dataloader_worker:
+            loader.worker_init_fn = functools.partial(
+                _worker_init_with_user, user_init_fn=user_init
+            )
+        if getattr(loader, "persistent_workers", False):
+            # DataLoader.__setattr__ 禁止初始化后修改 persistent_workers；这里在首个 epoch
+            # 开始迭代之前用 object.__setattr__ 绕过守卫关闭它，并清掉可能已存在的持久
+            # 迭代器引用，使每个 epoch 都按当 epoch 的 base_seed 重建 worker。
+            object.__setattr__(loader, "persistent_workers", False)
+            object.__setattr__(loader, "_iterator", None)
+            self.logger.warning(
+                "training.seed 非 None：为保证 resume 后每个 epoch 的 worker 随机种子可复现，"
+                "已禁用 DataLoader persistent_workers（每个 epoch 重建 worker）。"
+                "如需保留 persistent_workers，请接受 worker 增广在 resume 后不保证逐位一致。"
+            )
 
     def _wrap_model(self, model: nn.Module) -> nn.Module:
         model = model.to(self.device)
@@ -681,7 +798,11 @@ class Trainer:
             if self.stop_training:
                 break
             self.current_epoch = epoch
+            # 新 epoch 开始先作废旧快照：只有本 epoch 末重新采集后的快照才可用于保存
+            # checkpoint（BUG-033，避免把上一个 epoch 末的 RNG 当成当前状态写入）。
+            self._per_rank_rng_snapshot = None
             self._set_sampler_epoch(epoch)
+            self._prepare_dataloader_for_epoch(epoch)
 
             self.callbacks.on_epoch_begin(self, epoch)
             train_logs = self._run_epoch("train")
@@ -727,6 +848,9 @@ class Trainer:
             # 多进程同时写同一份 JSONL/TensorBoard 既会交错也会写出全 0 的假指标。
             if self._is_rank0():
                 self.logger.log_metrics(self.current_epoch, "epoch", epoch_logs, console=False)
+            # BUG-033：在 on_epoch_end 回调（ModelCheckpoint 等）保存 checkpoint 之前，
+            # 由所有 rank 共同采集各自 RNG 状态，使 checkpoint 能按 rank 独立持久化。
+            self._sync_per_rank_rng_snapshot()
             self.callbacks.on_epoch_end(self, epoch, epoch_logs)
             # 早停等回调只在 rank0 决策（rank≠0 的指标是 0，会得出不同结论），
             # 这里把结论同步给所有 rank，避免先停的 rank 退出循环、其余 rank
@@ -987,6 +1111,7 @@ class Trainer:
     # 检查点
     # ------------------------------------------------------------------
     def _collect_rng_state(self) -> Dict[str, Any]:
+        """采集**当前 rank 进程**的 RNG 状态（Python / NumPy / Torch CPU / CUDA）。"""
         cuda_state = None
         if torch.cuda.is_available():
             cuda_state = torch.cuda.get_rng_state_all()
@@ -1013,6 +1138,118 @@ class Trainer:
             torch.cuda.set_rng_state_all(
                 [s.cpu() if s.device.type != "cpu" else s for s in cuda_state]
             )
+
+    def _sync_per_rank_rng_snapshot(self) -> None:
+        """在 epoch 末采集**所有 rank 各自**的 RNG 状态（`BUG-033`）。
+
+        修复前 ``save_checkpoint`` 只保存 rank0 的 RNG，且 ``load_checkpoint`` 把这份
+        rank0 状态应用到所有 rank —— DDP 下 rank≠0 的随机流在续训后变成 rank0 的流，
+        与其连续训练轨迹不一致。
+
+        本方法必须在所有 rank 都执行的同步点调用（``fit`` 的 epoch 末、
+        ``on_epoch_end`` 回调之前）：DDP 下用 ``all_gather_object`` 收集
+        ``{rank: state}``，单进程只存 rank0。快照在下一个 epoch 开始时作废，避免
+        epoch 中途保存时误用过期状态。
+        """
+        local = self._collect_rng_state()
+        if not self.is_distributed:
+            self._per_rank_rng_snapshot = {0: local}
+            return
+        import torch.distributed as dist
+
+        if not (dist.is_available() and dist.is_initialized()):
+            self._per_rank_rng_snapshot = {0: local}
+            return
+        gathered: List[Any] = [None] * self.world_size
+        dist.all_gather_object(gathered, local)
+        self._per_rank_rng_snapshot = {int(rank): state for rank, state in enumerate(gathered)}
+
+    def _build_checkpoint_rng_state(self) -> Dict[str, Any]:
+        """构造写入 checkpoint 的 ``rng_state``（按 rank 存储 + rank0 扁平兼容字段）。
+
+        结构::
+
+            {
+              "format": "per_rank",
+              "world_size": N,
+              "rank": 0,                  # 顶层扁平字段对应的 rank
+              "per_rank": {0: state0, 1: state1, ...},
+              "random": ..., "numpy": ..., "torch": ..., "cuda": ...   # rank0 的旧格式回退
+            }
+
+        顶层扁平字段保留 rank0 状态，使只认识旧格式（单份 ``random/numpy/torch/cuda``）
+        的读取器仍能恢复 rank0；新读取器优先按 ``per_rank[rank]`` 恢复本 rank（见
+        :meth:`_select_rng_state`）。完整 rank 快照仅在 epoch 末（``on_epoch_end`` 之前）
+        存在；若在其它时机直接 ``save_checkpoint``，退回 rank0 当前状态并告警。
+        """
+        snapshot = self._per_rank_rng_snapshot
+        if not snapshot:
+            snapshot = {0: self._collect_rng_state()}
+            if self.is_distributed:
+                self.logger.warning(
+                    "save_checkpoint 在 epoch 末的 RNG 快照之外被调用：只保存了 rank0 的 "
+                    "RNG 状态；DDP 下其余 rank 续训时会回退复用 rank0 状态。"
+                    "请在 epoch 末通过 ModelCheckpoint 等回调保存以获得逐 rank RNG。"
+                )
+        per_rank = {int(rank): state for rank, state in snapshot.items() if state}
+        if 0 not in per_rank:
+            per_rank[0] = self._collect_rng_state()
+        if self.is_distributed and len(per_rank) < self.world_size:
+            missing = [r for r in range(self.world_size) if r not in per_rank]
+            self.logger.warning(
+                f"save_checkpoint 的 RNG 快照缺少 rank {missing} 的状态："
+                "这些 rank 续训时将回退复用 rank0 的 RNG 状态。"
+            )
+        rank0_state = per_rank[0]
+        payload: Dict[str, Any] = {
+            "format": "per_rank",
+            "world_size": len(per_rank),
+            "rank": 0,
+            "per_rank": per_rank,
+        }
+        # 旧读取器兼容：顶层保留 rank0 的扁平字段（random/numpy/torch/cuda）。
+        for key in ("random", "numpy", "torch", "cuda"):
+            if key in rank0_state:
+                payload[key] = rank0_state[key]
+        return payload
+
+    def _select_rng_state(self, rng_state: Any, path: str = "") -> Optional[Dict[str, Any]]:
+        """从 checkpoint 的 ``rng_state`` 中选出**当前 rank**应恢复的状态。
+
+        - 新格式（含 ``per_rank``）：取 ``per_rank[self.rank]``；缺本 rank（world_size
+          变化）时回退 rank0 并告警；
+        - 旧格式（单份扁平 ``random/numpy/torch/cuda``）：作为 rank0/默认回退，所有
+          rank 复用该状态（保持旧 checkpoint 可加载，DDP 下告警说明无法逐 rank 恢复）；
+        - 结构非法/为空：返回 None（不恢复 RNG，不报错）。
+        """
+        if not isinstance(rng_state, dict) or not rng_state:
+            return None
+        per_rank = rng_state.get("per_rank")
+        if isinstance(per_rank, dict) and per_rank:
+            entry = per_rank.get(self.rank)
+            if entry is None:
+                entry = per_rank.get(str(self.rank))
+            if isinstance(entry, dict) and entry:
+                return entry
+            fallback = per_rank.get(0, per_rank.get("0"))
+            if isinstance(fallback, dict) and fallback:
+                if self.rank != 0:
+                    self.logger.warning(
+                        f"checkpoint {path} 的 rng_state.per_rank 不含 rank {self.rank}"
+                        f"（可能 world_size 变化）；回退复用 rank 0 的 RNG 状态。"
+                    )
+                return fallback
+        flat = {
+            key: rng_state[key] for key in ("random", "numpy", "torch", "cuda") if key in rng_state
+        }
+        if flat:
+            if self.rank != 0:
+                self.logger.warning(
+                    f"checkpoint {path} 的 rng_state 为旧格式（仅单份 rank0 状态）；"
+                    f"rank {self.rank} 将回退复用该状态（无法逐 rank 独立恢复）。"
+                )
+            return flat
+        return None
 
     def _resolved_history_epochs(self) -> List[int]:
         """返回与 ``self.history`` 对齐的绝对 epoch 列表（保存 checkpoint 用）。
@@ -1088,7 +1325,8 @@ class Trainer:
             # （load_backbone 失配时还会静默一个权重都不加载）。
             "model_state_dict": (_unwrap_module(self.model).state_dict() if self.model else None),
             "optimizer_state_dict": self.optimizer.state_dict() if self.optimizer else None,
-            "rng_state": self._collect_rng_state(),
+            # BUG-033：逐 rank RNG（per_rank）持久化，顶层保留 rank0 扁平字段兼容旧读取器
+            "rng_state": self._build_checkpoint_rng_state(),
             # 训练历史（纯数据）与各行的绝对 epoch；resume 时恢复到 Trainer（BUG-028）
             "history": [dict(row) for row in self.history],
             "history_epochs": self._resolved_history_epochs(),
@@ -1255,7 +1493,10 @@ class Trainer:
             if callable(load_task):
                 load_task(checkpoint["task_state_dict"])
         if checkpoint.get("rng_state"):
-            self._apply_rng_state(checkpoint["rng_state"])
+            # BUG-033：各 rank 只恢复自己的 RNG（旧格式/缺 rank 时回退 rank0 默认状态）
+            selected_rng = self._select_rng_state(checkpoint["rng_state"], path)
+            if selected_rng:
+                self._apply_rng_state(selected_rng)
 
         self.current_epoch = checkpoint.get("epoch", 0) + 1
         self.global_step = checkpoint.get("global_step", 0)
