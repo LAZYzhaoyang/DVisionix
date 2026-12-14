@@ -17,9 +17,11 @@
 
 import argparse
 import copy
+import hashlib
 import inspect
 import os
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -83,60 +85,267 @@ def build_transforms(task, image_size, train):
     return transforms
 
 
+#: 合成数据支持的 task_type（与 build_synthetic_dataset 分支一一对应）。
+_SYNTHETIC_TASK_TYPES = ("classification", "detection", "segmentation", "simclr")
+#: 非 rank0 等待 rank0 生成合成 PNG 的默认超时 / 轮询间隔（秒）。
+_SYNTHETIC_WAIT_TIMEOUT = 600.0
+_SYNTHETIC_POLL_INTERVAL = 0.05
+
+
+def _distributed_world_size() -> int:
+    """当前分布式 world_size；进程组尚未初始化时回退读 torchrun 的 ``WORLD_SIZE``。
+
+    ``tools/train.py`` 在构建数据（``build_data``）之后才构造 ``Trainer``，进程组是在
+    ``Trainer.__init__`` 里才 ``init_process_group`` 的；因此合成数据生成阶段必须也能
+    仅凭 ``RANK`` / ``WORLD_SIZE`` 识别分布式，不能只看 ``dist.is_initialized()``
+    （`BUG-031`）。
+    """
+    try:
+        import torch.distributed as dist
+    except ImportError:  # pragma: no cover - torch 为本项目硬依赖
+        return 1
+    if dist.is_available() and dist.is_initialized():
+        try:
+            return max(1, int(dist.get_world_size()))
+        except (RuntimeError, ValueError):  # pragma: no cover - 进程组异常
+            return 1
+    try:
+        return max(1, int(os.environ.get("WORLD_SIZE", "1")))
+    except (TypeError, ValueError):
+        return 1
+
+
+def _synthetic_markers(tmp_dir, task_type, num_samples, num_classes, image_size, split):
+    """返回该合成数据批次对应的 ``(ready_marker, failed_marker)`` 路径。
+
+    标记名包含生成参数指纹：同一缓存目录被不同参数（样本数/尺寸/类别数/划分）复用时
+    不会误用旧批次的就绪标记（`BUG-031`）。
+    """
+    payload = f"{task_type}|{split}|{num_samples}|{num_classes}|{image_size}"
+    digest = hashlib.sha1(payload.encode("utf-8")).hexdigest()[:12]
+    return (
+        os.path.join(tmp_dir, f".synthetic_ready_{split}_{digest}"),
+        os.path.join(tmp_dir, f".synthetic_failed_{split}_{digest}"),
+    )
+
+
+def _write_marker_atomic(path: str, content: str, *, best_effort: bool = False) -> None:
+    """原子写标记文件（临时文件 + ``os.replace``），避免读/写方看到半个标记。"""
+    tmp_path = f"{path}.tmp{os.getpid()}"
+    try:
+        with open(tmp_path, "w", encoding="utf-8") as handle:
+            handle.write(content)
+        os.replace(tmp_path, path)
+    except OSError:
+        try:
+            if os.path.exists(tmp_path):
+                os.remove(tmp_path)
+        except OSError:
+            pass
+        if not best_effort:
+            raise
+
+
+def _remove_marker_if_exists(path: str) -> None:
+    """删除遗留标记；文件不存在时静默忽略（其它 OSError 留给后续写入报错）。"""
+    try:
+        os.remove(path)
+    except FileNotFoundError:
+        pass
+    except OSError:  # pragma: no cover - 权限/文件系统异常
+        pass
+
+
+def _write_png_atomic(path: str, image) -> None:
+    """原子写 PNG：写同目录临时文件 → ``os.replace``，失败清理并抛清晰错误。
+
+    旧实现各 rank 直接 ``cv2.imwrite`` 同一路径（segmentation mask 甚至无条件覆盖），
+    并发写时目标文件可能被截断成半张图，其它 rank 读到损坏数据（`BUG-031`）。
+    ``cv2.imwrite`` 失败时只返回 ``False`` 而不抛异常，这里显式检查并抛 ``RuntimeError``。
+    """
+    import cv2
+
+    stem, ext = os.path.splitext(path)
+    tmp_path = f"{stem}.tmp{os.getpid()}{ext or '.png'}"
+    try:
+        ok = cv2.imwrite(tmp_path, image)
+        if not ok:
+            raise RuntimeError(f"写入合成数据 PNG 失败（cv2.imwrite 返回 False）：{path}")
+        os.replace(tmp_path, path)
+    except Exception:
+        try:
+            if os.path.exists(tmp_path):
+                os.remove(tmp_path)
+        except OSError:
+            pass
+        raise
+
+
+def _verify_synthetic_files(paths, *, tmp_dir: str, split: str) -> None:
+    """校验该批次 PNG 全部存在且非空；缺失/空文件给出可定位的清晰错误。"""
+    missing = [path for path in paths if not os.path.isfile(path) or os.path.getsize(path) <= 0]
+    if missing:
+        preview = ", ".join(os.path.basename(p) for p in missing[:5])
+        more = f" 等共 {len(missing)} 个" if len(missing) > 5 else ""
+        raise RuntimeError(
+            f"合成数据文件缺失或为空（split={split}，cache_dir={tmp_dir}）：{preview}{more}；"
+            "请确认 rank0 正常完成生成、所有 rank 共享同一 work_dir 且磁盘未写满"
+        )
+
+
+def _wait_for_synthetic_data(
+    ready_marker, failed_marker, *, tmp_dir, split, timeout, poll_interval
+) -> None:
+    """非 rank0 轮询等待 rank0 写完该批次合成数据（就绪/失败标记 + 超时）。"""
+    deadline = time.monotonic() + max(0.0, float(timeout))
+    poll = max(0.001, float(poll_interval))
+    while True:
+        if os.path.isfile(failed_marker):
+            try:
+                with open(failed_marker, "r", encoding="utf-8") as handle:
+                    detail = handle.read().strip()
+            except OSError:  # pragma: no cover - 标记被并发删除等
+                detail = ""
+            raise RuntimeError(
+                f"rank0 生成合成数据失败（split={split}，cache_dir={tmp_dir}）："
+                f"{detail or '未记录错误详情'}；请查看 rank0 日志后重试"
+            )
+        if os.path.isfile(ready_marker):
+            return
+        if time.monotonic() >= deadline:
+            raise RuntimeError(
+                f"等待 rank0 生成合成数据超时（split={split}，{float(timeout):.1f}s，"
+                f"cache_dir={tmp_dir}）：未找到就绪标记 {os.path.basename(ready_marker)}；"
+                "请确认所有 rank 共享同一 work_dir、rank0 已启动且生成未失败"
+            )
+        time.sleep(poll)
+
+
 def build_synthetic_dataset(
-    task_type, num_samples, num_classes, image_size, transforms, cache_dir=None, split="train"
+    task_type,
+    num_samples,
+    num_classes,
+    image_size,
+    transforms,
+    cache_dir=None,
+    split="train",
+    wait_timeout=_SYNTHETIC_WAIT_TIMEOUT,
+    poll_interval=_SYNTHETIC_POLL_INTERVAL,
 ):
     """生成内存合成数据集（便于无网络环境快速验证）。
+
+    DDP 下**仅 rank0 写 PNG**（`BUG-031`）：所有 rank 共享同一 work_dir 时，旧实现
+    每个 rank 都并发 ``cv2.imwrite`` 同一批文件（segmentation mask 甚至无条件覆盖），
+    可能写出/读到半张损坏图。现在：
+
+    - rank0：原子写（临时文件 + ``os.replace``）全部图像/掩码，校验文件齐全后写
+      「就绪标记」；生成失败则写「失败标记」并抛错，让其它 rank 立刻得到清晰原因；
+    - 非 rank0：不写任何 PNG，轮询等待就绪标记（超时/失败标记 → 清晰 ``RuntimeError``），
+      随后构建与 rank0 相同的样本列表；
+    - 单进程（非分布式）：行为与旧实现一致（生成并返回；写盘改为原子替换）。
+
+    ``RANK`` / ``WORLD_SIZE`` 在 ``dist.init_process_group`` 之前就由 torchrun 注入，
+    而本函数在 ``tools/train.py`` 中早于 ``Trainer`` 构造执行，因此 rank 判定同时看
+    进程组与 torchrun 环境变量（见 ``_is_rank0_process``）。
 
     Args:
         split: 数据集划分标识（``train`` / ``val``）。**必须区分** ——
             v1.0.0 的 train 与 val 共用同一目录和 ``img_%04d.png`` 命名，
             于是验证集的前 N 张就是训练集的前 N 张，验证指标天然含泄漏
             （ADR-0009 的 D13）。
+        wait_timeout: 非 rank0 等待 rank0 生成就绪的超时秒数（默认 600s）。
+        poll_interval: 非 rank0 轮询间隔秒数（默认 0.05s）。
+
+    Raises:
+        ValueError: ``task_type`` 不在支持的合成数据任务内。
+        RuntimeError: rank0 写盘失败、非 rank0 等超时/收到 rank0 失败标记，或文件缺失。
     """
-    import cv2
+    if task_type not in _SYNTHETIC_TASK_TYPES:
+        raise ValueError(
+            f"合成数据不支持 task_type={task_type!r}；"
+            f"可选: {sorted(_TASK_MAPPING)}。新增任务类型时必须同时在此登记。"
+        )
 
     tmp_dir = cache_dir or os.path.join(".cache", "synthetic", task_type)
     os.makedirs(tmp_dir, exist_ok=True)
     # 稳定的划分种子；不能用内置 hash()（对 str 按进程随机化）
     split_seed = sum(ord(c) for c in str(split)) * 100003
+    world_size = _distributed_world_size()
+    is_rank0 = _is_rank0_process()
+    ready_marker, failed_marker = _synthetic_markers(
+        tmp_dir, task_type, num_samples, num_classes, image_size, split
+    )
+    image_paths = [os.path.join(tmp_dir, f"{split}_img_{i:04d}.png") for i in range(num_samples)]
+    mask_paths = (
+        [os.path.join(tmp_dir, f"{split}_mask_{i:04d}.png") for i in range(num_samples)]
+        if task_type == "segmentation"
+        else []
+    )
+    expected_files = image_paths + mask_paths
+
+    if world_size > 1 and not is_rank0:
+        _wait_for_synthetic_data(
+            ready_marker,
+            failed_marker,
+            tmp_dir=tmp_dir,
+            split=split,
+            timeout=wait_timeout,
+            poll_interval=poll_interval,
+        )
+
     samples = []
-    for i in range(num_samples):
-        rng = np.random.default_rng([split_seed, i])
-        img = rng.integers(0, 255, (image_size, image_size, 3), dtype=np.uint8)
-        path = os.path.join(tmp_dir, f"{split}_img_{i:04d}.png")
-        if not os.path.exists(path):
-            cv2.imwrite(path, img)
-        if task_type == "classification":
-            samples.append({"image": path, "label": i % num_classes})
-        elif task_type == "detection":
-            half = max(2, image_size // 2)
-            x1, y1 = (int(v) for v in rng.integers(0, half, 2))
-            x2 = x1 + int(rng.integers(1, half))
-            y2 = y1 + int(rng.integers(1, half))
-            samples.append(
-                {
-                    "image": path,
-                    "boxes": np.array(
-                        [[float(x1), float(y1), float(x2), float(y2)]], dtype=np.float32
-                    ),
-                    "labels": np.array([i % num_classes], dtype=np.int64),
-                }
-            )
-        elif task_type == "segmentation":
-            mask = (rng.random((image_size, image_size)) * num_classes).astype(np.uint8)
-            mask_path = os.path.join(tmp_dir, f"{split}_mask_{i:04d}.png")
-            cv2.imwrite(mask_path, mask)
-            samples.append({"image": path, "mask": mask_path})
-        elif task_type == "simclr":
-            # 自监督：标签由 SimCLRTransforms 对同一图像生成的双视角（image1 / image2）提供，
-            # Sample 只需给出 image 即可，不需要 label / boxes / mask。
-            samples.append({"image": path})
-        else:
-            raise ValueError(
-                f"合成数据不支持 task_type={task_type!r}；"
-                f"可选: {sorted(_TASK_MAPPING)}。新增任务类型时必须同时在此登记。"
-            )
+    try:
+        if is_rank0 and world_size > 1:
+            # 清理上次运行遗留的标记：失败标记必须先删，否则其它 rank 会误判本次失败；
+            # 就绪标记也删掉，让等待者以本次 rank0 完成为准（原子替换保证旧文件完整）。
+            _remove_marker_if_exists(failed_marker)
+            _remove_marker_if_exists(ready_marker)
+        for i in range(num_samples):
+            rng = np.random.default_rng([split_seed, i])
+            img = rng.integers(0, 255, (image_size, image_size, 3), dtype=np.uint8)
+            path = image_paths[i]
+            if is_rank0:
+                _write_png_atomic(path, img)
+            if task_type == "classification":
+                samples.append({"image": path, "label": i % num_classes})
+            elif task_type == "detection":
+                half = max(2, image_size // 2)
+                x1, y1 = (int(v) for v in rng.integers(0, half, 2))
+                x2 = x1 + int(rng.integers(1, half))
+                y2 = y1 + int(rng.integers(1, half))
+                samples.append(
+                    {
+                        "image": path,
+                        "boxes": np.array(
+                            [[float(x1), float(y1), float(x2), float(y2)]], dtype=np.float32
+                        ),
+                        "labels": np.array([i % num_classes], dtype=np.int64),
+                    }
+                )
+            elif task_type == "segmentation":
+                mask_path = mask_paths[i]
+                if is_rank0:
+                    mask = (rng.random((image_size, image_size)) * num_classes).astype(np.uint8)
+                    _write_png_atomic(mask_path, mask)
+                samples.append({"image": path, "mask": mask_path})
+            elif task_type == "simclr":
+                # 自监督：标签由 SimCLRTransforms 对同一图像生成的双视角（image1 / image2）提供，
+                # Sample 只需给出 image 即可，不需要 label / boxes / mask。
+                samples.append({"image": path})
+
+        if is_rank0 and world_size > 1:
+            _verify_synthetic_files(expected_files, tmp_dir=tmp_dir, split=split)
+            _write_marker_atomic(ready_marker, "ok\n")
+    except Exception as exc:
+        if is_rank0 and world_size > 1:
+            # 让正在等待的其它 rank 立刻拿到失败原因，而不是干等到超时。
+            _remove_marker_if_exists(ready_marker)
+            _write_marker_atomic(failed_marker, f"{type(exc).__name__}: {exc}\n", best_effort=True)
+        raise
+
+    if world_size > 1 and not is_rank0:
+        _verify_synthetic_files(expected_files, tmp_dir=tmp_dir, split=split)
+
     return CustomDataset(samples=samples, task_type=task_type, transforms=transforms)
 
 
@@ -481,19 +690,28 @@ def parse_devices(value):
 
 
 def _is_rank0_process() -> bool:
-    """当前进程是否负责写全局唯一产物（非 DDP 或 DDP rank0）。
+    """当前进程是否负责写全局唯一产物（非 DDP、DDP rank0 或 torchrun rank0）。
 
     ``training.export_best_onnx`` 只允许 rank0 导出：DDP 下所有 rank 并发写同一
-    ``best.onnx`` / sidecar 会截断或损坏文件（BUG-010 / ``DR-ART-07``）。
-    未初始化 ``torch.distributed``（单进程/非 DDP）时照旧返回 True。
+    ``best.onnx`` / sidecar 会截断或损坏文件（BUG-010 / ``DR-ART-07``）；合成数据
+    PNG 同样只允许 rank0 写（`BUG-031`）。
+
+    torchrun 在 ``dist.init_process_group`` **之前**就注入 ``RANK`` / ``WORLD_SIZE``，
+    而合成数据在 ``Trainer`` 构造（进程组初始化）之前构建；此时若只看
+    ``dist.is_initialized()``，所有 rank 都会被当作 rank0。因此：进程组已初始化时
+    以 ``dist.get_rank()`` 为准；未初始化时回退环境变量（``distributed_rank_from_env``）；
+    两者都没有（单进程/非分布式）时返回 True。
     """
     try:
         import torch.distributed as dist
     except ImportError:  # pragma: no cover - torch 为本项目硬依赖
         return True
-    if not (dist.is_available() and dist.is_initialized()):
-        return True
-    return dist.get_rank() == 0
+    if dist.is_available() and dist.is_initialized():
+        return dist.get_rank() == 0
+    from dvisionix.training.workdir import distributed_rank_from_env
+
+    rank = distributed_rank_from_env()
+    return rank is None or rank == 0
 
 
 def export_best_onnx(cfg, work_dir: str, logger=None):
