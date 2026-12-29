@@ -1,0 +1,23 @@
+# S1-M 顺序链样例：既有 SequentialBackbone → FPN → YOLOHead，由受控链校验端口与连接。
+# in_channels_list 由唯一上游输出通道注入；不声明 task_type，不进入训练门禁。
+model:
+  type: chain_model
+  stages:
+    - role: backbone
+      type: sequential_backbone
+      stages:
+        - {type: conv_norm_act, in_channels: 3, out_channels: 8, stride: 2}
+        - {type: conv_norm_act, in_channels: 8, out_channels: 8, stride: 2}
+      features_only: true
+      in_channels: 3
+      input_size: 16
+    - role: neck
+      type: fpn
+      in_channels: [8, 8]
+      out_channels: 8
+      num_outs: 2
+    - role: head
+      type: yolo_head
+      num_classes: 2
+      strides: [2, 4]
+      num_convs: 1

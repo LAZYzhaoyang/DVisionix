@@ -137,8 +137,12 @@ loss: {type: "yolo_detection"}      # LOSSES
 | `multi_task_classifier` | 共享骨干 + 每任务分类头，按样本路由（见 [10-task-classification-multitask.md](10-task-classification-multitask.md)） |
 | `segmentation_model` | 骨干 + 可选 neck + 分割头（含 MaskFormer 系 full 模式） |
 | `swin_unet` | Swin-UNet 组合器（骨干 + 解码器） |
+| `chain_model` | **S1-M 试验性**：固定顺序 stages（每段含 `role/type`），连接四态严格校验；无任务/预测/导出声明，不是可训练官方配置 |
+| `shared_tower_model` | **S1-M 试验性**：固定双输入共享同一 encoder 与共享层，默认输出按 `query`/`reference` 命名；无任务/预测/导出声明 |
 
 > 已退出的历史 Toy 模型（`simple_cnn`/`simple_segmentation`/`grid_detection`）与 `DetHead` 不再注册/导出，无兼容层；测试所需载体是 `tests/fixtures/isolated_models.py` 的 `Isolated*` 夹具（`isolated_*` 独立键，只在测试作用域注册/清理，不进入 `MODELS`/生产配置/发行物，`DR-MODEL-09`）。
+
+> S1-M 试验性受控组合/适配器（`conv2d`/`linear`/`batch_norm2d`/`relu`/`gelu`/`flatten`、`identity`/`sequential`/`repeat`/`residual`/`parallel`/`select`/`add`/`concat`、`select_level`/`token_to_feature_map`/`global_avg_pool`/`linear_projection`/`l2_normalize`）复用 `LAYERS`，契约见 [04-models.md](../contracts/04-models.md) `C-MOD-23`；其可运行小合成样例在 `tests/fixtures/s1_m/`（无任务能力，不参与 `configs/**` 可训练自动发现）。
 
 ### 4.8 损失（`LOSSES`）
 

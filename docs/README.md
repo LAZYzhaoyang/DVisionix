@@ -46,7 +46,7 @@
 | 文档 | 受众 | 内容 | 更新触发 | 状态 |
 |---|---|---|---|---|
 | `00-overview.md` | maintainer/agent | 定位、目标、非目标、系统边界、运行形态、关键依赖、术语表、读者路径 | 项目目标、边界、依赖变化时 | 生效 |
-| `01-module-map.md` | maintainer/agent | 分层图、模块职责、注册表全景、组件清单、依赖方向、扩展点 | 模块增删、分层或注册表变化时 | 生效 |
+| `01-module-map.md` | maintainer/agent | 分层图、模块职责、注册表全景、组件清单、依赖方向、扩展点（含 S1-M 试验性 `spec`/`composer` 分层） | 模块增删、分层或注册表变化时 | 生效 |
 | `02-data-flow.md` | maintainer/agent | 端到端链路（mermaid）：config→构建→训练→评估→ckpt→推理→导出；4 任务路径与产物 | 链路或产物变化时 | 生效 |
 | `03-training-runtime.md` | maintainer/agent | Trainer 生命周期、回调顺序、DDP/AMP/累积/resume/workdir | 训练运行时行为变化时 | 生效 |
 | `04-quality-gates.md` | maintainer/agent | 测试分层与 markers、CI、分层检查器、打包发布、基线数字策略 | 门禁 / CI / 发布流程变化时 | 生效 |
@@ -60,9 +60,9 @@
 | `README.md` | maintainer/agent | 契约体系、`C-xxx` ID、稳定性等级、修改流程、inventory 说明 | 契约规范变化时 | 生效 |
 | `00-conventions.md` | agent | 命名、类型/形状、异常族、返回与副作用、设备/dtype、可选依赖降级、API 稳定性标签 | 全局约定变化时 | 生效 |
 | `01-config.md` | agent | `Config` API、YAML 继承、CLI 覆盖、schema、默认值、配置哈希 | 配置 API / 键变化时 | 生效 |
-| `02-registry.md` | agent | `Registry` / `build_from_cfg`、注册名规则、别名、错误行为 | 注册机制变化时 | 生效 |
+| `02-registry.md` | agent | `Registry` / `build_from_cfg`、注册名规则、别名、错误行为、S1-M 可选 role 与仅受控上下文的守卫 | 注册机制变化时 | 生效 |
 | `03-data.md` | agent | `Sample`/`BaseDataset`/transforms/DVX schema/parsers/split/collate/presets | 数据 API 或 DVX schema 变化时 | 生效 |
-| `04-models.md` | agent | `BaseModel`、`task_type`/`supported_tasks`/`input_style`/`needs_batch`、`decode`、backbone `out_channels`、head 参数、loss、检测器装配 | 模型 API / 契约变化时 | 生效 |
+| `04-models.md` | agent | `BaseModel`、`task_type`/`supported_tasks`/`input_style`/`needs_batch`、`decode`、backbone `out_channels`、head 参数、loss、检测器装配；S1-M 试验性 spec/组合/固定共享双塔（`C-MOD-23`） | 模型 API / 契约变化时 | 生效 |
 | `05-training.md` | agent | `BaseTask`/`Trainer`/`Callback`/checkpoint/optim/workdir/contract | 训练 API 变化时 | 生效 |
 | `06-metrics.md` | agent | `BaseMetric`/`MetricCollection`/presets/命名/`per_class`/`ignore_index` | 指标 API 变化时 | 生效 |
 | `07-inference.md` | agent | `PreprocessSpec`/`Pipeline`/`Results`/`Predictor`/CLI | 推理 API 变化时 | 生效 |
@@ -79,7 +79,7 @@
 | `data-semantics.md` | agent | classes 顺序 = label id、`data_type` 语义、切分不变量与泄漏警告、`ignore_labels`、伪标签政策 | 数据语义变化时 | 生效 |
 | `training-semantics.md` | agent | rank0 职责、`val_`/`train_` 前缀、monitor 键、早停/EMA/累积语义、seed/rank、workdir、ckpt schema | 训练语义变化时 | 生效 |
 | `config-semantics.md` | agent | 加载优先级、未知键策略、别名、环境变量、配置哈希稳定性 | 配置语义变化时 | 生效 |
-| `model-dev-rules.md` | agent | R1-R7、`decode` R4、`input_style`、`needs_batch`、`out_channels`、注册命名、测试模型隔离 | 模型开发规则变化时 | 生效 |
+| `model-dev-rules.md` | agent | R1-R7、`decode` R4、`input_style`、`needs_batch`、`out_channels`、注册命名、测试模型隔离；S1-M 规格/显式适配/受控角色守卫（`DR-MODEL-14`） | 模型开发规则变化时 | 生效 |
 | `artifact-contract.md` | agent | `history.csv` / `best_metrics.csv` / JSONL / TensorBoard tags / `ema_last.pt` / `best.onnx.json` / rank0 归属 | 产物格式变化时 | 生效 |
 | `testing-rules.md` | agent | markers、fixtures、禁网络、GPU guard、E2E 门禁、seed、断言要求 | 测试规范变化时 | 生效 |
 
@@ -104,6 +104,7 @@
 | `0014-release-gates.md` | maintainer | 发布门禁：release `verify` job（测试 + tag-版本一致性）、sdist 内容契约与发行物版本校验 | 决策记录 | 生效 |
 | `0015-v2.1-p2-correctness-fixes.md` | maintainer | v2.1 P2 正确性修复（`BUG-027`…`BUG-055` 中的 18 条）的决策、允许的语义变更（DDP/RNG/EMA/one_cycle、全景 SQ、MaskAP、多标签、归一化、infer、配置键、split 指纹、尺寸校验、异常族、`ema_last.pt`）与回滚方式 | 决策记录 | 生效 |
 | [0016-next-stage-boundaries.md](decisions/0016-next-stage-boundaries.md) | maintainer/实现团队/agent | 下一阶段架构取舍、新 DVX 与测试模型退出边界（2026-12-28 负责人授权生效；仅目标边界，S0 已实现并通过独立验收，证据包 `delivery-evidence/S0/review-BC/S0-BC-r3-final-review.md`） | 决策状态、关联契约或回滚条件变化时 | 生效 |
+| [0017-s1m-model-spec-composition.md](decisions/0017-s1m-model-spec-composition.md) | maintainer/实现团队/agent | S1-M 试验性模型规格/四态连接、受控角色守卫、固定顺序链与固定共享双塔的范围、取舍、边界与回滚（2026-12-28 负责人批准 S1-M 公共方案；S1-M 获批范围的实现与证据已通过 task-8 独立审查（2026-12-28 最终 PASS，证据包相对标识 `delivery-evidence/S1/M/review/S1-M-r5-final-review.md`）） | 决策状态、关联契约或回滚条件变化时 | 生效 |
 
 ### 2.6 `docs/guides/` — 用户使用文档
 

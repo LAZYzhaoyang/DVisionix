@@ -329,6 +329,28 @@ DINO 训练态去噪契约（`BUG-005` fixed@52a621b，`DR-MODEL-05`）：
 | ATSS 单候选 `std()`（`BUG-067` open） | `ATSSAssigner` 对候选 IoU 用 `mean()+std()`，单候选时 `std()` 为 NaN（无偏方差）→ 阈值 NaN；待修（P2） | `C-MOD-13` |
 | FocalLoss `alpha`（`BUG-068` open） | `FocalLoss.alpha` 仅接受 `Tensor`（标量 float 会报错/不可用）；待修（P2） | `C-MOD-13` |
 
+### 2.9 S1-M 试验性模型规格、受控组合与固定共享双塔
+
+#### C-MOD-23 `dvisionix.models.spec` / 受控 `LAYERS` 组合 / `chain_model` / `shared_tower_model`
+
+> 稳定性：**experimental**（S1-M 公共差异；接口/字段可在 S1 后续阶段调整）。旧模型、旧装配器、官方配置、checkpoint/导出与训练核心契约不变。决策见 [ADR-0017](../decisions/0017-s1m-model-spec-composition.md)，注册角色守卫见 `C-REG-07`，规则见 `DR-MODEL-14`。
+
+| 项 | 现行契约 |
+|---|---|
+| 规格 API | `dvisionix.models.spec` 提供 `TensorSpec`、`FeatureSpec`、`PortSpec`、`ModuleSpec`、`describe_module(module)`、`check_connection(source, target, *, source_path, target_path)`（`ConnectionResult`）。组件可选实现 `module_spec()`、`derive_output_specs(inputs)`；旧属性 `out_channels`/`out_strides`/`num_features`/`out_indices`/`features_only`/`input_style`/`needs_batch`/`supported_tasks` 按已声明值精确映射。既有 `FPN`/`PANet` 亦提供可选钩子（neck 输入通道/层级、输出统一通道与由输入步幅推导的步幅；不改旧 forward/装配），受控链可验证骨干→颈→头。 |
+| 四态与未知 | `compatible` / `adapter_required` / `incompatible` / `unverified`。未声明值（`None`/`"unknown"`）不得判为 `compatible`；显式通配符 `"*"` 才表示接受任意值。结果含 source/target path、reason、actual/expected、hint；`adapter_required` 不自动插适配器。显式 `module_spec` 与旧属性冲突抛 `ConfigError` 并定位字段（如 channels/stride/features_only）。 |
+| 连接拒绝 | 同层数步幅不一致、Token 来源缺 grid/prefix/order（不做 `sqrt(N)` 猜测）、`probability` 连 `raw_score`、语义/值域/归一化不一致、dtype/axes/形状冲突均有定位结果；通道不一致为 `adapter_required`，步幅/语义/值语义冲突为 `incompatible`，缺声明为 `unverified`。 |
+| 受控角色 | 复用 `LAYERS`/`MODELS`，不新增注册表；`Registry(name, *, role=None)` / `register(..., role=None)` 仅在 `controlled_build` 上下文（新链/双塔/新组合构造）核对向下构建与构造递归。阶段 role 词表：`backbone`/`neck`/`head`/`operator`/`block`/`layer`/`adapter`；role 必须匹配注册条目（如 `conv2d`=operator、`sequential`=block、`global_avg_pool`=adapter、`sequential_backbone`=backbone）。旧路径不进入守卫。 |
+| `LAYERS` 新增键 | 原生：`conv2d`/`linear`/`batch_norm2d`/`relu`/`gelu`/`flatten`；组合：`identity`/`sequential`/`repeat`/`residual`/`parallel`/`select`/`add`/`concat`；适配器：`select_level`/`token_to_feature_map`/`global_avg_pool`/`linear_projection`/`l2_normalize`。均按 `DR-MODEL-10` 同时注册类名与 snake_case 键，不新增冲突短名；`LAYERS` 既有键不变。 |
+| `chain_model` | 配置 `model.type: chain_model` + 非空 `model.stages`（每阶段必须 `role/type`；嵌套组合节点 role 可省略）。只做顺序连接；每段输入连接必须 `compatible`，否则 `ConfigError` 含阶段路径/状态/actual/expected/hint。首阶段输入通道/维度必须显式声明；仅当唯一上游输出给出明确通道时，后续阶段才自动注入 `in_channels`/`in_channels_list`/`in_features` 并在 `ChainModel.spec_provenance` 记录来源；组合内部不注入。终止阶段可无输出声明；中间阶段无输出声明拒绝。 |
+| `shared_tower_model` | 配置 `model.type: shared_tower_model` + 必填 `encoder`，可选 `stages`、`inputs`（默认 `["query","reference"]`；若给出必须恰为两个唯一非空名称）。两个输入使用同一 encoder 实例与同一共享 stages 实例；输出按输入名返回映射；缺必需输入抛 `ValueError`；编码器/共享层按 `compatible` 检查；共享阶段可省略可由唯一上游确定的输入通道/维度。模型 `supported_tasks=()`、`task_type=None`，不提供 `predict`/`export`，不声明任务/训练/导出能力。 |
+| 组合严格性 | `repeat` 默认每份参数独立（配置逐份构建/模块实例深拷贝）；`select(key)` 仅映射/有序集合，不猜键；`add` 要求相同语义/通道/来源/步幅/元数据且前向拒绝任何广播形状（如 batch/channel/spatial 1 维）；`concat(dim)` 要求非拼接轴一致、语义/来源/空间/顺序/前缀/归一化/值语义与步幅一致，不做自动 reshape/广播；`residual` 要求分支输出与输入形状完全一致并拒绝广播；`parallel` 返回有序分支列表；`token_to_feature_map` 显式 grid/prefix/order 并校验 token 数（不按 sqrt 猜）；`select_level` 按显式 index，越界/多级静默丢层均拒绝；`l2_normalize` 显式声明 normalization='l2'。 |
+| 配置校验 | `Config.validate_schema` 仅对 `chain_model`/`shared_tower_model` 与新组合节点递归：未知键（含嵌套）、缺 role/type/encoder/必填参数、非法 role 与 role/注册条目不匹配、向上构建（如 block 内放 adapter）、非法 `stages`/`inputs`/`add`/`concat`/`select`/Token 参数、配置环均抛 `ConfigError` 并带路径；旧模型/官方配置走原分支、零告警行为不变。`inputs` 省略按默认合法；`stages` 省略/`null` 对双塔表示仅 encoder。 |
+| 交付与隔离 | 可运行小合成配置样例：`tests/fixtures/s1_m/component_demo.yaml`、`chain_demo.yaml`、`shared_tower_demo.yaml`，由 `tests/test_models/test_s1_chain_shared.py` 加载、`validate_schema` 并真实前向。它们无任务能力，**不放入** `configs/**` 可训练自动发现范围；既有默认/官方配置文件未修改。 |
+| 旧路径保护 | 旧 `Registry` 调用/异常/选择器/构造错误不包装；旧 `MODELS.build`/`build_model`/FCOS/YOLO/head stride、`BUG-060` 语义、旧默认/官方配置、checkpoint 与导出路径不变；旧模型 forward 不创建 `FeatureSpec`/`ModuleSpec` 或执行新守卫。 |
+| 证据 | `tests/test_models/test_spec.py`、`tests/test_models/test_s1_composer.py`、`tests/test_models/test_s1_chain_shared.py`、`tests/test_config/test_s1_schema.py`、`tests/test_registry/test_s1_role_registry.py`、`tests/test_architecture/test_s1_layering_coverage.py`；`docs/architecture/layers.yaml` 将 `dvisionix.models.composer` 记为 level 0、`dvisionix.models.spec` 记为 level 3（无新增例外；扫描文件 195→197）；仓外证据 `delivery-evidence/S1/M/implementation/`。 |
+| 已知边界 | 不做通用 DAG/命名图/拓扑排序/多实例调用表；不提供训练、预测、导出或检索声明；旧 neck 等无步幅声明时严格连接会得到 `unverified`（需显式声明/适配，本轮不改旧组件）；新增 `MODELS`/`LAYERS` 键与公开导出以运行时 inventory 为准；上层 S1-D/T/R、真实数据、C++ Runtime 与发布不在本契约内。 |
+
 ## 3. 模块级规则
 
 | 规则 | 说明 | 关联 DR |
@@ -347,6 +369,7 @@ DINO 训练态去噪契约（`BUG-005` fixed@52a621b，`DR-MODEL-05`）：
 | 能力声明 | `supported_tasks` 优先于 `task_type`，类属性不被实例覆盖 | `DR-MODEL-11` |
 | 惰性导入 | 组件注册由子包导入触发；新增文件必须挂到可导入链上 | `DR-MODEL-12` |
 | decode 索引 | 展平索引 `idx = loc * C + cls`，类别 `% C`、位置 `// C`（历史缺陷已修，勿回退） | `DR-MODEL-13` |
+| S1-M 规格/受控组合 | 新链/双塔/组合使用 `spec` 四态与显式适配器；仅受控构建链核对 role/递归；旧属性精确映射、未知不猜；`chain_model` 顺序连接、`shared_tower_model` 固定双输入共享；Add/Concat 拒绝广播/来源冲突；不建 DAG | `DR-MODEL-14`、`C-REG-07`、`ADR-0017` |
 
 ## 4. 错误、降级与可选依赖
 
@@ -384,6 +407,7 @@ DINO 训练态去噪契约（`BUG-005` fixed@52a621b，`DR-MODEL-05`）：
 - v2.1 P2 批次（未发版）：MaskFormer/Mask2Former `semantic_logits` 统一为概率图（`BUG-027` fixed@4b9822a）——MaskFormer 两种模式语义输出改变、Mask2Former 由未归一化分数改为归一化概率（mask argmax 不变）、full 模式 `return_probs` 数值改变；历史 MaskFormer 语义训练/结果不可比，下游若把 `semantic_logits` 当 logits 做 `softmax`/sigmoid 需改为直接使用（或 `normalize_semantic_probs` 幂等处理）。`CHANGELOG`/ADR 由 P2 文档批次补写。
 - 模块重构须保持 `from dvisionix.models import <name>` 可用；顶层 `__all__` 新增名字不算
   破坏性变更，删除/改名必须走 ADR + CHANGELOG（同步规则见 `AGENTS.md` §4.3）。
+- S1-M（实验性，未发版）：新增 `spec` API、受控组合、`chain_model`/`shared_tower_model` 与 `LAYERS`/`MODELS` 注册键；旧组件/旧配置/旧 checkpoint/导出语义不变，旧装配器不进入 role/递归守卫。新增模型不声明任务/预测/导出能力；`DR-MODEL-02` 的“可运行配置”由 `tests/fixtures/s1_m/` 专属测试承担，不进入官方训练配置自动发现。
 
 ## 6. 与 inventory 的一致性
 

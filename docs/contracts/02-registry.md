@@ -27,11 +27,11 @@
 
 | 项 | 内容 |
 |---|---|
-| 签名 | `Registry(name: str)`；只读属性 `registry.name -> str`；`len(registry) -> int`；`key in registry -> bool`；`repr(registry)` |
-| 输入 | `name` 仅用于错误信息与 `repr`，不参与键空间；`in` / `len` 针对已注册键 |
-| 输出 | `name` 原样返回；`len` 为键数（**双注册的别名各算一个键**） |
-| 异常 | 无 |
-| 约束 | 注册表是进程内全局可变对象；`repr` 中键列表排序，但键的迭代顺序是插入序（见 `C-REG-02`）；`Registry` 构造不依赖 torch，仅依赖标准库 + `errors` |
+| 签名 | `Registry(name: str, *, role: Optional[str] = None)`；只读属性 `registry.name -> str`、`registry.role -> Optional[str]`；`role_of(key) -> Optional[str]`；`len(registry) -> int`；`key in registry -> bool`；`repr(registry)` |
+| 输入 | `name` 仅用于错误信息与 `repr`，不参与键空间；`role` 可选，缺省 `None`（旧构造等价）；`in` / `len` 针对已注册键 |
+| 输出 | `name` 原样返回；`role` 返回声明角色或 `None`；`role_of(key)` 返回条目角色（注册时 `role=` 覆盖优先，否则注册表默认）；`len` 为键数（**双注册的别名各算一个键**） |
+| 异常 | 传入未知 `role` 时 `RegistryError`（列出可用角色）；旧无 role 调用无新增异常 |
+| 约束 | 注册表是进程内全局可变对象；`repr` 中键列表排序，但键的迭代顺序是插入序（见 `C-REG-02`）；`Registry` 构造不依赖 torch，仅依赖标准库 + `errors`；role 仅用于 `C-REG-07` 的新受控构建链，不改变旧 `build` 语义 |
 | 实现位置 | `dvisionix/registry.py:47-70,185-186` |
 
 ### 2.2 查询
@@ -53,11 +53,11 @@
 
 | 项 | 内容 |
 |---|---|
-| 签名 | `register(obj: Optional[Callable] = None, *, name: Optional[str] = None, force: bool = False) -> Callable` |
-| 输入 | 装饰器用法 `@REG.register()` / `@REG.register(name="snake_case")`；直接调用 `REG.register(SomeClass)`；`name` 缺省用 `obj.__name__` |
+| 签名 | `register(obj: Optional[Callable] = None, *, name: Optional[str] = None, force: bool = False, role: Optional[str] = None) -> Callable` |
+| 输入 | 装饰器用法 `@REG.register()` / `@REG.register(name="snake_case")`；直接调用 `REG.register(SomeClass)`；`name` 缺省用 `obj.__name__`；`role` 可选，缺省继承注册表默认角色 |
 | 输出 | 返回被注册对象本身（装饰器不包装类） |
-| 异常 | `RegistryError`（`BUG-053` fixed@b3264c2）：既无 `name` 也无法从对象推断非空字符串名（空串/空白也算非法）；同名已注册且 `force=False`（`hint` 提示换名或 `force=True`） |
-| 约束 | 同名重复注册默认失败；`force=True` 时**覆盖**已有键；注册发生在 import 子模块时（副作用，`DR-MODEL-12`）；注册本身不做 IO/校验 |
+| 异常 | `RegistryError`（`BUG-053` fixed@b3264c2）：既无 `name` 也无法从对象推断非空字符串名（空串/空白也算非法）；同名已注册且 `force=False`（`hint` 提示换名或 `force=True`）；未知 `role` 同抛 `RegistryError` |
+| 约束 | 同名重复注册默认失败；`force=True` 时**覆盖**已有键（同时更新条目角色）；注册发生在 import 子模块时（副作用，`DR-MODEL-12`）；注册本身不做 IO/校验 |
 | 实现位置 | `dvisionix/registry.py:88-126` |
 
 ### 2.4 从配置构建：选择器优先级
@@ -94,8 +94,21 @@
 | 签名 | `MODELS` / `BACKBONES` / `LAYERS` / `NECKS` / `HEADS` / `DATASETS` / `TRANSFORMS` / `TASKS` / `LOSSES` / `METRICS`（`dvisionix.registry`）；`EXPORTERS`（`dvisionix.export.base`，经 `dvisionix.export` 导出）；`OPTIMIZERS` / `SCHEDULERS`（`dvisionix.training.optim`，经 `dvisionix.training` 导出） |
 | 输入/输出 | 均为 `Registry` 实例；`name` 分别为小写注册表名 |
 | 异常 | 无（访问未导入模块的注册表 = 空表，不是错误——见约束） |
-| 约束 | 根包 `dvisionix.MODELS` 等**懒加载**：访问时先 import `data` / `models` / `metrics` / `training` 再返回注册表；根包不暴露 `LAYERS` / `EXPORTERS` / `OPTIMIZERS` / `SCHEDULERS`，需从定义模块导入。顶层 `import dvisionix` 后所有注册表为空（`DR-MODEL-12`）；测试/工具必须在计数前显式导入全部触发模块 |
+| 约束 | 根包 `dvisionix.MODELS` 等**懒加载**：访问时先 import `data` / `models` / `metrics` / `training` 再返回注册表；根包不暴露 `LAYERS` / `EXPORTERS` / `OPTIMIZERS` / `SCHEDULERS`，需从定义模块导入。顶层 `import dvisionix` 后所有注册表为空（`DR-MODEL-12`）；测试/工具必须在计数前显式导入全部触发模块。S1-M 仅为 `MODELS`/`BACKBONES`/`NECKS`/`HEADS`/`LAYERS`/`LOSSES` 声明默认 role（旧调用不受影响），其余注册表 `role=None`；role 只被 `C-REG-07` 使用 |
 | 实现位置 | `dvisionix/registry.py:201-210`；`dvisionix/__init__.py:38-87`；`dvisionix/export/base.py:41`；`dvisionix/training/optim/{optimizers,schedulers}.py:16` |
+
+### 2.7 可选角色与仅受控上下文的构建守卫
+
+#### C-REG-07 `controlled_build` / 角色与构造递归
+
+| 项 | 内容 |
+|---|---|
+| 签名 | `controlled_build(role: str = "model", path: str = "build")` 上下文管理器；`current_controlled_build()`；`ROLE_LEVELS` 只读映射；均从 `dvisionix.registry` 导出 |
+| 输入 | `role` 取 `ROLE_LEVELS` 中的逻辑角色（`model` / `component` / `backbone` / `neck` / `head` / `classifier` / `detector` / `segmenter` / `adapter` / `block` / `layer` / `operator` / `shared` / `spec` / `infrastructure`）；`path` 为报错定位前缀 |
+| 输出 | 当前上下文状态；`Registry.build` 在上下文内核对角色与递归，返回构造结果；旧路径不进入上下文时行为不变 |
+| 异常 | 上下文内向上/反向构建（目标 level < 当前 builder level）或同一 builder/registry-key 在构造栈中重复出现时抛 `RegistryError`，消息含 `path` 与两个 role/level；目标类构造器自身异常仍不包装 |
+| 约束 | **仅** `chain_model`/`shared_tower_model` 与新增组合（`sequential`/`repeat`/`residual`/`parallel`）的构造路径进入受控上下文；旧 `MODELS.build`/`build_model`/检测器装配/`LAYERS.build` 旧路径不启用，旧选择器/异常/构造错误语义不变；不新增注册表；角色核对只读条目 role，不改变注册内容 |
+| 落点 | `dvisionix/registry.py`（`ROLE_LEVELS`/`controlled_build`/`current_controlled_build` 与 `Registry.build` 守卫分支）；使用：`dvisionix/models/composer.py`；回归：`tests/test_registry/test_registry.py`、`tests/test_registry/test_exceptions.py`、`tests/test_registry/test_s1_role_registry.py`、`tests/test_models/test_s1_chain_shared.py` |
 
 ## 3. 模块级规则
 
@@ -108,6 +121,7 @@
 | 构建不校验 | `build` 只做选择器解析与参数转发，不校验必填参数/类型/取值范围；构造错误由组件类抛出（因此组件的错误类型归 `04`–`08`） | `C-REG-04` |
 | 薄封装 | `build_model` / `build_dataset` / `build_metric` / `build_task` / `build_loss` 等价于对应注册表 `build`；`build_exporter` 在未注册格式时抛 `ConfigError`（列出已注册格式）；`build_optimizer` 默认 `type=adam, lr=1e-3`；`build_scheduler` 返回 `(scheduler, monitor)`；`build_transform` 接受实例/字符串/字典 | 各模块契约 |
 | 计数口径 | 契约与 `_inventory.md` 以运行时 `Registry.keys()` 为准；双注册使「键数 > 实现数」，不能混用；注册表规模等数字只在 `status.md` | `DR-MODEL-10` |
+| 可选角色/受控守卫 | 角色为可选声明；角色层级与构造递归只在 `controlled_build` 上下文执行，旧路径不提高门槛；新装配不得新增注册表或绕过角色检查 | `C-REG-07`、`DR-MODEL-14` |
 
 ## 4. 错误、降级与可选依赖
 

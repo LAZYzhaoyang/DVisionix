@@ -7,6 +7,19 @@
 
 > 下一版本开发中；本段在下一个版本发布前累积变更。
 
+### S1-M 模型规格、受控组合与固定共享双塔（2026-12-28，未发版）
+
+> 对应 2026-12-28 负责人批准的仓外 `S1-CONTRACT-REVIEW.md` **S1-M 公共方案**；本批实现与证据已通过 task-8 独立审查（2026-12-28 最终 PASS，仅 S1-M 获批范围；证据包相对标识 `delivery-evidence/S1/M/review/S1-M-r5-final-review.md`），不表示 S1-D/T/R、完整 AC、真实数据、训练核心或发布已批准。旧模型/旧装配器、默认与官方配置、checkpoint/导出语义保持不变。
+
+- **试验性规格入口**：新增 `dvisionix.models.spec`（`TensorSpec`/`FeatureSpec`/`PortSpec`/`ModuleSpec`、`describe_module`、`check_connection`）；连接结果为 `compatible` / `adapter_required` / `incompatible` / `unverified`，未声明值不猜测，显式通配符与未知严格区分；旧属性精确映射，显式/旧属性冲突抛 `ConfigError` 并定位字段；组件可选 `module_spec()`/`derive_output_specs(inputs)`。
+- **受控角色守卫**：`Registry(name, *, role=None)` 与 `register(..., role=None)` 可选角色；`controlled_build` 仅在 `chain_model`/`shared_tower_model` 与新组合构造路径核对向下构建与构造递归；旧 `Registry`/`build_model`/检测器装配/`BUG-060` 路径不启用，不新增注册表。
+- **复用 `LAYERS` 的受控最小集合**：新增 `conv2d`/`linear`/`batch_norm2d`/`relu`/`gelu`/`flatten`、`identity`/`sequential`/`repeat`/`residual`/`parallel`/`select`/`add`/`concat`、`select_level`/`token_to_feature_map`/`global_avg_pool`/`linear_projection`/`l2_normalize`（类名 + snake_case 双键）。
+- **固定顺序链/共享双塔**：新增 `chain_model`（`stages` 顺序连接、严格连接检查、唯一上游通道的显式注入与来源记录）与 `shared_tower_model`（`encoder/stages/inputs`，默认 `query/reference`，两输入共享同一编码器与共享层；不声明任务/预测/导出能力）；既有 `FPN`/`PANet` 仅增加可选 `module_spec`/`derive_output_specs` 钩子以覆盖骨干→颈→头，旧 forward/装配不变；不支持通用 DAG/命名图/拓扑排序/多实例表。
+- **严格组合语义**：`repeat` 默认独立参数；`add` 前向拒绝广播；`concat(dim)` 检查来源/语义/顺序/步幅与非拼接轴；`token_to_feature_map` 必须显式 grid/prefix/order，不做 `sqrt(N)` 猜测；`select_level`/`select` 越界与缺键明确失败。
+- **配置校验与分层**：`Config.validate_schema` 仅对新模型/新组合递归（未知键、缺 role/type/encoder/必填参数、非法 role、向上构建、配置环等抛 `ConfigError` 并带路径），旧模型/官方配置零告警行为不变；`layers.yaml` 先登记 `models.composer`（level 0）与 `models.spec`（level 3），无新增例外；新模块实际计入分层扫描。
+- **可运行样例与隔离**：小型合成 YAML 样例放 `tests/fixtures/s1_m/`（`component_demo`/`chain_demo`/`shared_tower_demo`），由专属测试真实加载/校验/前向；因新模型无任务能力，不进入 `configs/**` 可训练自动发现范围，不改既有默认/官方配置。
+- **文档与验收**：新增 [ADR-0017](docs/decisions/0017-s1m-model-spec-composition.md)、`C-MOD-23`、`C-REG-07`、`DR-MODEL-14`；同步契约/模型规则/模块地图/指南/状态/清单（清单由生成器重生成）。验证命令、测试映射与实测日志见仓外 `delivery-evidence/S1/M/implementation/` 与 [status.md](docs/todo/status.md)；独立审查已由 task-8 完成（2026-12-28 最终 PASS，仅 S1-M 获批范围；证据包相对标识 `delivery-evidence/S1/M/review/S1-M-r5-final-review.md`）。
+
 ### S0 准备：测试模型退出与默认配置切换（2026-12-28，未发版）
 
 > 对应 2026-12-28 负责人批准的 S0 准备范围（S0-A 测试夹具隔离 + S0-B 生产 Toy 退出/默认配置切换）；

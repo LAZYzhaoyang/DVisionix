@@ -197,6 +197,48 @@ _COMPONENT_LABELS = {
 #: 多任务分类的 ``model.heads`` 是 ``{任务名: 头配置}`` 映射；未写 ``type`` 时默认 ``cls_head``。
 _HEADS_DEFAULT_TYPE = "cls_head"
 
+#: S1-M 新模型/新组合的递归校验元数据（仅用于 ``model`` 段内新类型，
+#: 不改变任何既有组件/配置的校验语义）。
+_S1_ROLE_CATEGORIES = {
+    "backbone": "backbones",
+    "neck": "necks",
+    "head": "heads",
+    "operator": "layers",
+    "layer": "layers",
+    "block": "layers",
+    "adapter": "layers",
+}
+_S1_SEARCH_CATEGORIES = ("layers", "backbones", "necks", "heads")
+_S1_INJECTABLE_PARAMS = ("in_channels", "in_channels_list", "in_features")
+_S1_COMPOSITION_KINDS = {
+    "identity": "identity",
+    "Identity": "identity",
+    "sequential": "sequential",
+    "Sequential": "sequential",
+    "repeat": "repeat",
+    "Repeat": "repeat",
+    "residual": "residual",
+    "Residual": "residual",
+    "parallel": "parallel",
+    "Parallel": "parallel",
+    "select": "select",
+    "Select": "select",
+    "add": "add",
+    "Add": "add",
+    "concat": "concat",
+    "Concat": "concat",
+    "select_level": "select_level",
+    "SelectLevel": "select_level",
+    "token_to_feature_map": "token_to_feature_map",
+    "TokenToFeatureMap": "token_to_feature_map",
+    "global_avg_pool": "global_avg_pool",
+    "GlobalAvgPool": "global_avg_pool",
+    "linear_projection": "linear_projection",
+    "LinearProjection": "linear_projection",
+    "l2_normalize": "l2_normalize",
+    "L2Normalize": "l2_normalize",
+}
+
 
 #: 组件注册表的官方提供者：注册表在对应子包 import 时填充。
 #: ``config`` 是底层模块，不在 import 期依赖上层子包；只在**首次校验**时按需加载，
@@ -407,6 +449,440 @@ def _validate_stages(stages: Any, path: str, registry: Any, warnings: List[str])
             _validate_component(stage, stage_path, registry, _COMPONENT_LABELS["layers"], warnings)
 
 
+def _s1_node_kind(selector: str, target: Any) -> Optional[str]:
+    """新模型/新组合的类型分类；旧类型返回 ``None``。"""
+    name = getattr(target, "__name__", "")
+    if selector in ("chain_model", "ChainModel") or name == "ChainModel":
+        return "chain_model"
+    if selector in ("shared_tower_model", "SharedTowerModel") or name == "SharedTowerModel":
+        return "shared_tower_model"
+    if selector in ("sequential_backbone", "SequentialBackbone") or name == "SequentialBackbone":
+        return "existing_sequential_backbone"
+    return _S1_COMPOSITION_KINDS.get(selector) or _S1_COMPOSITION_KINDS.get(name)
+
+
+def _s1_resolve_node(
+    cfg: Any,
+    path: str,
+    registries: Dict[str, Any],
+    *,
+    require_role: bool,
+) -> tuple:
+    """解析新受控节点 -> (category, selector, target, role)。
+
+    仅校验 schema，不构造模块；角色/注册表选择规则与 composer 保持一致。
+    """
+    if not isinstance(cfg, dict):
+        raise ConfigError(
+            f"{path} 必须是组件配置字典（当前 {type(cfg).__name__}）",
+            hint="新阶段写法: {role: <stage role>, type: <注册名>, ...}",
+        )
+    selector = cfg.get("type")
+    if not isinstance(selector, str) or not selector.strip():
+        raise ConfigError(
+            f"{path} 缺少合法的 type（当前 {selector!r}）",
+            hint="新阶段必须写 type；受控装配不使用 _name_/name 旧选择器",
+        )
+    role = cfg.get("role")
+    if require_role and (not isinstance(role, str) or not role.strip()):
+        raise ConfigError(
+            f"{path} 缺少合法的 role（当前 {role!r}）",
+            hint=f"chain_model 的 stages 必须显式写 role/type；可用 role: {sorted(_S1_ROLE_CATEGORIES)}",
+        )
+    if role is not None:
+        if not isinstance(role, str) or role not in _S1_ROLE_CATEGORIES:
+            raise ConfigError(
+                f"{path} 的 role={role!r} 不适用于受控阶段",
+                hint=f"可用 role: {sorted(_S1_ROLE_CATEGORIES)}；model 不能作为 stage",
+            )
+        category = _S1_ROLE_CATEGORIES[role]
+    else:
+        candidates = [
+            category
+            for category in _S1_SEARCH_CATEGORIES
+            if _registry_ready(registries, category) and selector in registries[category]
+        ]
+        if not candidates:
+            raise ConfigError(
+                f"{path} 引用了未注册的受控组件: {selector!r}",
+                hint="请检查 type 拼写，或补充 role；可用注册表: layers/backbones/necks/heads",
+            )
+        if len(candidates) > 1:
+            raise ConfigError(
+                f"{path} 的 type={selector!r} 同时存在于多个注册表，无法唯一解析",
+                hint="请显式写 role 指定目标组件层",
+            )
+        category = candidates[0]
+        role = "unknown"
+    registry = registries.get(category)
+    if registry is None or not _registry_ready(registries, category):
+        # 注册表缺失时不做臆测：直接拒绝新受控配置，避免“校验通过但构建才炸”。
+        raise ConfigError(
+            f"{path}: 注册表 {category!r} 尚未加载，无法校验受控组件",
+            hint="请先 import dvisionix.models 或使用 Config.validate_schema 的标准加载流程",
+        )
+    target = _get_registered(registry, selector, path, _COMPONENT_LABELS.get(category, category))
+    entry_role = registry.role_of(selector) if hasattr(registry, "role_of") else None
+    if role != "unknown" and entry_role is not None and entry_role != role:
+        raise ConfigError(
+            f"{path}: role={role!r} 与 {selector!r} 的注册角色 {entry_role!r} 不一致",
+            hint="role 必须与注册条目角色一致（operator/block/adapter/backbone/neck/head/layer）",
+        )
+    return category, selector, target, role if role != "unknown" else (entry_role or "unknown")
+
+
+def _s1_required_params(cfg: Dict[str, Any], target: Any, *, allow_injection: bool) -> List[str]:
+    try:
+        parameters = inspect.signature(target).parameters
+    except (TypeError, ValueError):  # pragma: no cover
+        return []
+    missing = []
+    for name, parameter in parameters.items():
+        if parameter.kind in (
+            inspect.Parameter.VAR_POSITIONAL,
+            inspect.Parameter.VAR_KEYWORD,
+        ):
+            continue
+        if parameter.default is not inspect.Parameter.empty:
+            continue
+        if name in cfg:
+            continue
+        if allow_injection and name in _S1_INJECTABLE_PARAMS:
+            continue
+        missing.append(name)
+    return missing
+
+
+def _s1_require_mapping(value: Any, path: str, kind: str) -> Dict[str, Any]:
+    if not isinstance(value, dict):
+        raise ConfigError(
+            f"{path} 必须是 {kind} 配置字典（当前 {type(value).__name__}）",
+            hint="例如 {role: operator, type: conv2d, ...}",
+        )
+    return value
+
+
+def _s1_require_list(value: Any, path: str, *, non_empty: bool = True) -> list:
+    if not isinstance(value, (list, tuple)):
+        raise ConfigError(
+            f"{path} 必须是列表（当前 {type(value).__name__}）",
+            hint="将阶段/分支写成 YAML 列表",
+        )
+    if non_empty and not value:
+        raise ConfigError(f"{path} 不能为空列表", hint="至少提供一个阶段/分支")
+    return list(value)
+
+
+def _s1_validate_node(
+    cfg: Any,
+    path: str,
+    warnings: List[str],
+    registries: Dict[str, Any],
+    *,
+    require_role: bool,
+    allow_injection: bool,
+    seen: set,
+    parent_role: Optional[str] = None,
+) -> None:
+    """递归校验新受控节点：结构键、嵌套键、必需参数、角色与配置环。"""
+    if id(cfg) in seen:
+        raise ConfigError(
+            f"{path}: 检测到配置环（同一配置对象在嵌套路径中重复引用）",
+            hint="新装配不支持递归/循环配置；请展开为无环结构",
+        )
+    if not isinstance(cfg, dict):
+        raise ConfigError(
+            f"{path} 必须是组件配置字典（当前 {type(cfg).__name__}）",
+            hint="新阶段写法: {role: <stage role>, type: <注册名>, ...}",
+        )
+    seen.add(id(cfg))
+    try:
+        category, selector, target, node_role = _s1_resolve_node(
+            cfg, path, registries, require_role=require_role
+        )
+        if parent_role is not None:
+            from ..registry import ROLE_LEVELS
+
+            if (
+                parent_role in ROLE_LEVELS
+                and node_role in ROLE_LEVELS
+                and ROLE_LEVELS[node_role] < ROLE_LEVELS[parent_role]
+            ):
+                raise ConfigError(
+                    f"{path}: 受控装配拒绝向上构建：父 role={parent_role!r} "
+                    f"(level {ROLE_LEVELS[parent_role]}) 不能包含 {selector!r} "
+                    f"(role={node_role!r}, level {ROLE_LEVELS[node_role]})",
+                    hint="只允许同级或向下构建：model -> component -> block/layer/operator；"
+                    "adapter 属于 component 层，请放在模型层而不是 block 内部",
+                )
+        # 未知嵌套键：新类型仍严格要求（不接受 **kwargs 静默吞键）。
+        _check_component_params(
+            cfg,
+            path,
+            target,
+            selector,
+            warnings,
+            strict_kwargs=True,
+            extra_allowed=("role",),
+        )
+        missing = _s1_required_params(cfg, target, allow_injection=allow_injection)
+        if missing:
+            raise ConfigError(
+                f"{path}: 缺少必需构造参数 {missing}（组件 {selector!r}）",
+                hint="补齐参数；只有顶层顺序链/共享层的唯一上游通道可省略并由构建期注入"
+                "（in_channels/in_channels_list/in_features），其余必需参数必须显式声明",
+            )
+        kind = _s1_node_kind(selector, target)
+        if kind == "existing_sequential_backbone":
+            layers_registry = registries.get("layers")
+            if (
+                cfg.get("stages") is not None
+                and layers_registry is not None
+                and len(layers_registry)
+            ):
+                _validate_stages(cfg.get("stages"), f"{path}.stages", layers_registry, warnings)
+            return
+        if kind in ("chain_model", "shared_tower_model"):
+            raise ConfigError(
+                f"{path}: 不允许在受控阶段内嵌套模型 {selector!r}",
+                hint="新装配只支持一个顶层 chain_model/shared_tower_model，避免递归/配置环",
+            )
+        if kind is None:
+            return
+        if kind == "sequential":
+            stages = _s1_require_list(cfg.get("stages"), f"{path}.stages")
+            for index, child in enumerate(stages):
+                _s1_validate_node(
+                    child,
+                    f"{path}.stages[{index}]",
+                    warnings,
+                    registries,
+                    require_role=False,
+                    allow_injection=False,
+                    seen=seen,
+                    parent_role=node_role,
+                )
+            return
+        if kind == "repeat":
+            if "module" not in cfg:
+                raise ConfigError(
+                    f"{path}.module 缺失",
+                    hint="repeat 需要 module 配置与 num_repeats",
+                )
+            num_repeats = cfg.get("num_repeats")
+            if not isinstance(num_repeats, int) or isinstance(num_repeats, bool) or num_repeats < 1:
+                raise ConfigError(
+                    f"{path}.num_repeats 必须是 >=1 的整数（当前 {num_repeats!r}）",
+                    hint="例如 num_repeats: 2",
+                )
+            _s1_validate_node(
+                _s1_require_mapping(cfg["module"], f"{path}.module", "module"),
+                f"{path}.module",
+                warnings,
+                registries,
+                require_role=False,
+                allow_injection=False,
+                seen=seen,
+                parent_role=node_role,
+            )
+            return
+        if kind == "residual":
+            if "branch" not in cfg:
+                raise ConfigError(f"{path}.branch 缺失", hint="residual 需要 branch 配置")
+            _s1_validate_node(
+                _s1_require_mapping(cfg["branch"], f"{path}.branch", "branch"),
+                f"{path}.branch",
+                warnings,
+                registries,
+                require_role=False,
+                allow_injection=False,
+                seen=seen,
+                parent_role=node_role,
+            )
+            return
+        if kind == "parallel":
+            branches = _s1_require_list(cfg.get("branches"), f"{path}.branches")
+            for index, branch in enumerate(branches):
+                _s1_validate_node(
+                    _s1_require_mapping(branch, f"{path}.branches[{index}]", "branch"),
+                    f"{path}.branches[{index}]",
+                    warnings,
+                    registries,
+                    require_role=False,
+                    allow_injection=False,
+                    seen=seen,
+                    parent_role=node_role,
+                )
+            return
+        if kind == "select":
+            if "key" not in cfg:
+                raise ConfigError(f"{path}.key 缺失", hint="select 需要整数索引或非空字符串 key")
+            key = cfg.get("key")
+            if isinstance(key, bool) or not isinstance(key, (int, str)):
+                raise ConfigError(
+                    f"{path}.key 必须是整数或非空字符串（当前 {key!r}）",
+                    hint="例如 key: 0",
+                )
+            if isinstance(key, str) and not key.strip():
+                raise ConfigError(f"{path}.key 不能为空字符串", hint="提供非空 key")
+            return
+        if kind == "concat":
+            if "dim" not in cfg:
+                raise ConfigError(f"{path}.dim 缺失", hint="concat 需要显式 dim（如 dim: 1）")
+            dim = cfg.get("dim")
+            if not isinstance(dim, int) or isinstance(dim, bool):
+                raise ConfigError(
+                    f"{path}.dim 必须是整数（当前 {dim!r}）",
+                    hint="例如 dim: 1 或 dim: -1",
+                )
+            return
+        if kind == "select_level":
+            if "index" not in cfg:
+                raise ConfigError(f"{path}.index 缺失", hint="select_level 需要显式层级 index")
+            index = cfg.get("index")
+            if not isinstance(index, int) or isinstance(index, bool) or index < 0:
+                raise ConfigError(
+                    f"{path}.index 必须是 >=0 的整数（当前 {index!r}）",
+                    hint="例如 index: 1",
+                )
+            return
+        if kind == "token_to_feature_map":
+            if "grid" not in cfg:
+                raise ConfigError(
+                    f"{path}.grid 缺失",
+                    hint="token_to_feature_map 必须显式 grid/prefix/order；不得按 token 数猜测",
+                )
+            grid = cfg.get("grid")
+            if (
+                not isinstance(grid, (list, tuple))
+                or len(grid) != 2
+                or not all(isinstance(v, int) and not isinstance(v, bool) and v > 0 for v in grid)
+            ):
+                raise ConfigError(
+                    f"{path}.grid 必须是正的 (H, W) 整数二元组（当前 {grid!r}）",
+                    hint="例如 grid: [4, 4]",
+                )
+            prefix = cfg.get("prefix")
+            if not isinstance(prefix, int) or isinstance(prefix, bool) or prefix < 0:
+                raise ConfigError(
+                    f"{path}.prefix 必须是 >=0 的整数（当前 {prefix!r}）",
+                    hint="prefix 为开头特殊 token 数；没有特殊 token 时显式写 0",
+                )
+            order = cfg.get("order")
+            if order not in ("row_major", "col_major"):
+                raise ConfigError(
+                    f"{path}.order 必须是 'row_major' 或 'col_major'（当前 {order!r}）",
+                    hint="显式声明 token 排列顺序，不按形状猜测",
+                )
+            return
+        if kind == "linear_projection":
+            if "out_features" not in cfg:
+                raise ConfigError(
+                    f"{path}.out_features 缺失",
+                    hint="linear_projection 需要 out_features 与 in_features"
+                    "（链式唯一上游通道可省略 in_features）",
+                )
+            out_features = cfg.get("out_features")
+            if (
+                not isinstance(out_features, int)
+                or isinstance(out_features, bool)
+                or out_features < 1
+            ):
+                raise ConfigError(
+                    f"{path}.out_features 必须是正整数（当前 {out_features!r}）",
+                    hint="例如 out_features: 4",
+                )
+            if "in_features" in cfg:
+                in_features = cfg.get("in_features")
+                if (
+                    not isinstance(in_features, int)
+                    or isinstance(in_features, bool)
+                    or in_features < 1
+                ):
+                    raise ConfigError(
+                        f"{path}.in_features 必须是正整数（当前 {in_features!r}）",
+                        hint="例如 in_features: 8",
+                    )
+            return
+        return
+    finally:
+        seen.discard(id(cfg))
+
+
+def _validate_s1_model_children(
+    model: Dict[str, Any],
+    selector: str,
+    target: Any,
+    warnings: List[str],
+    registries: Dict[str, Any],
+) -> None:
+    """新模型 ``chain_model`` / ``shared_tower_model`` 的递归结构校验。"""
+    kind = _s1_node_kind(selector, target)
+    if kind not in ("chain_model", "shared_tower_model"):
+        return
+    seen = {id(model)}
+    if kind == "chain_model":
+        if "stages" not in model:
+            raise ConfigError(
+                "model.stages 缺失",
+                hint="chain_model 需要非空 stages 列表（每个阶段含 role/type）",
+            )
+        stages = _s1_require_list(model.get("stages"), "model.stages")
+        for index, stage in enumerate(stages):
+            _s1_validate_node(
+                _s1_require_mapping(stage, f"model.stages[{index}]", "stage"),
+                f"model.stages[{index}]",
+                warnings,
+                registries,
+                require_role=True,
+                allow_injection=(index > 0),
+                seen=seen,
+                parent_role="model",
+            )
+        return
+
+    if "encoder" not in model:
+        raise ConfigError(
+            "model.encoder 缺失",
+            hint="shared_tower_model 需要 encoder 配置；inputs 可省略（默认 query/reference）",
+        )
+    _s1_validate_node(
+        _s1_require_mapping(model.get("encoder"), "model.encoder", "encoder"),
+        "model.encoder",
+        warnings,
+        registries,
+        require_role=False,
+        allow_injection=False,
+        seen=seen,
+        parent_role="model",
+    )
+    if "stages" in model and model.get("stages") is not None:
+        stages = _s1_require_list(model.get("stages"), "model.stages", non_empty=False)
+        for index, stage in enumerate(stages):
+            _s1_validate_node(
+                _s1_require_mapping(stage, f"model.stages[{index}]", "stage"),
+                f"model.stages[{index}]",
+                warnings,
+                registries,
+                require_role=False,
+                allow_injection=True,
+                seen=seen,
+                parent_role="model",
+            )
+    if "inputs" in model and model.get("inputs") is not None:
+        inputs = model.get("inputs")
+        if (
+            not isinstance(inputs, (list, tuple))
+            or len(inputs) != 2
+            or any(not isinstance(name, str) or not name.strip() for name in inputs)
+            or len(set(inputs)) != 2
+        ):
+            raise ConfigError(
+                f"model.inputs 必须是两个唯一非空输入名（当前 {inputs!r}）",
+                hint="默认 query/reference；也可写 [source, target] 等两个唯一名称",
+            )
+
+
 def _validate_model_section(model: Any, warnings: List[str], registries: Dict[str, Any]) -> None:
     """校验 ``model`` 段：静态结构键 + 目标模型构造签名 + 嵌套组件递归。"""
     if model is None:
@@ -434,6 +910,9 @@ def _validate_model_section(model: Any, warnings: List[str], registries: Dict[st
         strict_kwargs=True,
         extra_allowed=extra_allowed,
     )
+    # S1-M 新模型：仅对 chain_model / shared_tower_model 递归校验新 stages/encoder。
+    # 旧模型（含官方配置）不进入此分支。
+    _validate_s1_model_children(model, selector, target, warnings, registries)
     # 嵌套组件（backbone/neck/head/aux_head）逐个按对应注册表校验
     for key, category in _MODEL_COMPONENT_KEYS.items():
         component_cfg = model.get(key)

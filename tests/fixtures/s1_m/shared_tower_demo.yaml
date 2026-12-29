@@ -1,0 +1,14 @@
+# S1-M 固定共享双塔样例：query/reference 共享同一 encoder 与同一组共享层。
+# 不声明任务、预测或导出能力，不进入可训练官方配置自动发现门禁。
+model:
+  type: shared_tower_model
+  encoder:
+    role: block
+    type: sequential
+    stages:
+      - {role: operator, type: conv2d, in_channels: 3, out_channels: 8, kernel_size: 3, padding: 1}
+      - {role: operator, type: relu}
+  stages:
+    - {role: adapter, type: global_avg_pool}
+    - {role: adapter, type: linear_projection, out_features: 4}
+  inputs: [query, reference]

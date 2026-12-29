@@ -5,14 +5,14 @@
 > 更新触发: 注册表 / 公开导出 / CLI / 异常 / 配置键变化后，运行 `python tools/gen_docs_inventory.py` 重新生成
 > 相关: `docs/contracts/README.md`、`docs/todo/status.md`
 > 生成: `python tools/gen_docs_inventory.py`
-> 基线: commit `2875c3e`，生成于 2026-12-28 16:42:40
+> 基线: commit `2875c3e`，生成于 2026-12-28 20:45:16
 
 本文件是契约文档的**覆盖兜底**：契约按模块手写（`01-config.md`…`09-tools-cli.md`），本清单由代码自动生成，
 用于核对「代码里存在的公开 API 是否都在契约/inventory 中出现」。**不要手工编辑本文件**（末尾人工维护区除外）。
 
 ## 1. 注册表（运行时 `Registry.keys()`，唯一计数口径）
 
-- 注册表 **13** 个；注册键 **376** 条；唯一实现 **192** 个。
+- 注册表 **13** 个；注册键 **418** 条；唯一实现 **213** 个。
 - 计数以运行时为准：装饰器行数 ≠ 注册键数（TASKS 为循环注册）；别名键与类名键并存。
 
 ### BACKBONES（26 键）
@@ -96,12 +96,14 @@
 | `UPerNetHead` / `upernet_head` | UPerNetHead | `dvisionix/models/heads/segmentation/upernet.py:14` | UPerNet 解码头：多尺度特征自顶向下融合（FPN 风格）+ 顶层 PPM，输出类别 logits。 |
 | `YOLOHead` / `yolo_head` | YOLOHead | `dvisionix/models/heads/detection/yolo.py:16` | YOLOv8 风格解耦头：cls 分支 + reg 分支（ltrb 距离，除以 stride 归一化）。 |
 
-### LAYERS（58 键）
+### LAYERS（96 键）
 
 | 注册键 | 目标 | 位置 | docstring 首行 |
 |---|---|---|---|
+| `Add` / `add` | Add | `dvisionix/models/composer.py:1395` | 对多个分支逐个元素相加；严格检查形状一致，拒绝广播。 |
 | `C3k2Block` / `c3k2_block` | C3k2Block | `dvisionix/models/layers/c3k2.py:13` | C3k2（YOLOv11）：1x1 分流 -> k 个 3x3 Bottleneck -> concat -> 1x1 输出。 |
 | `CSPLayer` / `csp_layer` | CSPLayer | `dvisionix/models/layers/csp.py:13` | CSP 瓶颈块：主分支（1x1 -> N 个 Bottleneck）+ 短接分支（1x1），concat 后 1x1 输出。 |
+| `Concat` / `concat` | Concat | `dvisionix/models/composer.py:1457` | 按 dim 拼接多个分支；要求来源/语义/非拼接轴一致，不做自动 reshape/广播。 |
 | `ContinuousRelativePositionBias` / `continuous_relative_position_bias` | ContinuousRelativePositionBias | `dvisionix/models/layers/relative_position_bias.py:12` | SwinV2 的 log-spaced 连续相对位置偏置：位置差经 log 编码后由 MLP 映射为每头偏置。 |
 | `ConvNeXtBlock` / `convnext_block` | ConvNeXtBlock | `dvisionix/models/layers/convnext.py:13` | ConvNeXt 块：7x7 深度可分离 -> 逐通道 LN -> 1x1 扩展 -> GELU -> 1x1 收缩 -> 层缩放。 |
 | `ConvNeXtV2Block` / `convnextv2_block` | ConvNeXtV2Block | `dvisionix/models/layers/convnextv2.py:14` | ConvNeXtV2 块：7x7 DWConv -> LayerNorm2d -> 1x1 扩展 -> GELU -> 1x1 收缩 -> GRN -> DropPath。 |
@@ -113,19 +115,36 @@
 | `EELANLayer` / `eelan_layer` | EELANLayer | `dvisionix/models/layers/elan.py:54` | E-ELAN（YOLOv7 风格）层：双支路各自串行 3x3，支路 2 交叉接收支路 1 的中间输出。 |
 | `ELANLayer` / `elan_layer` | ELANLayer | `dvisionix/models/layers/elan.py:15` | ELAN 块：1x1 分双支路，一支串行 N 个 3x3，与另一支路及各中间输出 concat 后 1x1 输出。 |
 | `GRN` / `grn` | GRN | `dvisionix/models/layers/grn.py:12` | 全局响应归一化（ConvNeXtV2）：官方 ``out = x + gamma * (x * Nx) + beta``。 |
+| `GlobalAvgPool` / `global_avg_pool` | GlobalAvgPool | `dvisionix/models/composer.py:1864` | 单级特征图 -> 全局平均池化向量；多级输入须先 select_level。 |
+| `Identity` / `identity` | Identity | `dvisionix/models/composer.py:711` | 恒等组合。 |
+| `L2Normalize` / `l2_normalize` | L2Normalize | `dvisionix/models/composer.py:1986` | 显式 L2 归一化；不改变通道数/来源元数据，只声明 normalization='l2'。 |
 | `LayerNorm2d` / `layer_norm2d` | LayerNorm2d | `dvisionix/models/layers/norm.py:12` | 逐通道 LayerNorm（channels_first，(B, C, H, W) 上对每个通道做 LN）。 |
+| `LinearProjection` / `linear_projection` | LinearProjection | `dvisionix/models/composer.py:1924` | 向量的显式线性投影（feature_vector -> feature_vector）。 |
 | `MBConvBlock` / `mbconv_block` | MBConvBlock | `dvisionix/models/layers/mbconv.py:13` | MBConv（MobileNetV2/V3 倒残差）块。 |
 | `MLP` / `mlp` | MLP | `dvisionix/models/layers/basic.py:74` | 两层 MLP（Linear -> Act -> Dropout -> Linear -> Dropout）。 |
 | `MixFFN` / `mix_ffn` | MixFFN | `dvisionix/models/layers/transformer.py:85` | MixFFN（SegFormer）：LN -> 3x3 深度卷积 -> MLP 扩展/收缩 -> 残差。 |
 | `MultiScaleDeformableAttention` / `multi_scale_deformable_attention` | MultiScaleDeformableAttention | `dvisionix/models/layers/deformable_attention.py:18` | 多尺度可变形注意力。 |
 | `MultiScaleDeformableAttentionV2` / `multi_scale_deformable_attention_v2` | MultiScaleDeformableAttentionV2 | `dvisionix/models/layers/deformable_attention.py:106` | 多尺度可变形注意力 V2：在 compact 版基础上增强——分层参考点 + 按层尺度归一采样偏移。 |
+| `NativeBatchNorm2d` / `batch_norm2d` | NativeBatchNorm2d | `dvisionix/models/composer.py:530` | 最小原生 BatchNorm2d 包装。 |
+| `NativeConv2d` / `conv2d` | NativeConv2d | `dvisionix/models/composer.py:403` | 最小原生 Conv2d 包装（受控 LAYERS 条目）。 |
+| `NativeFlatten` / `flatten` | NativeFlatten | `dvisionix/models/composer.py:626` | 最小原生 Flatten 包装（默认从 dim 1 展平）。 |
+| `NativeGelu` / `gelu` | NativeGelu | `dvisionix/models/composer.py:617` | 无参数激活的共同规格/前向实现。 |
+| `NativeLinear` / `linear` | NativeLinear | `dvisionix/models/composer.py:484` | 最小原生 Linear 包装（feature_vector -> feature_vector）。 |
+| `NativeRelu` / `relu` | NativeRelu | `dvisionix/models/composer.py:608` | 无参数激活的共同规格/前向实现。 |
 | `PSABlock` / `psa_block` | PSABlock | `dvisionix/models/layers/psa.py:13` | PSA（Position-Sensitive Attention，YOLOv11）：1x1 分流 -> 分组自注意力 -> concat -> 1x1。 |
+| `Parallel` / `parallel` | Parallel | `dvisionix/models/composer.py:1006` | 并行分支组合：返回按 branches 顺序排列的输出列表。 |
 | `PatchExpand` / `patch_expand` | PatchExpand | `dvisionix/models/layers/patch_ops.py:41` | Swin-UNet PatchExpand：LayerNorm -> Linear(2x) -> PixelShuffle(2)（通道减半、空间翻倍）。 |
 | `PatchMerging` / `patch_merging` | PatchMerging | `dvisionix/models/layers/patch_ops.py:13` | 2x2 patch 合并：通道 x4 -> LayerNorm -> Linear -> 2x，空间减半。 |
 | `QuerySelection` / `query_selection` | QuerySelection | `dvisionix/models/layers/query_selection.py:12` | 混合 query 选择：按类别分数取 top-k encoder token 作为 decoder query，并输出 anchor 框。 |
+| `Repeat` / `repeat` | Repeat | `dvisionix/models/composer.py:843` | 重复同一模块结构；默认每份参数独立（逐个构建/深拷贝）。 |
+| `Residual` / `residual` | Residual | `dvisionix/models/composer.py:931` | 残差组合：output = input + branch(input)，不做 PyTorch 广播。 |
 | `ReversibleBlock` / `reversible_block` | ReversibleBlock | `dvisionix/models/layers/reversible.py:13` | 可逆残差块：y1 = x1 + F(x2)；y2 = x2 + G(y1)；逆向 x2 = y2 - G(y1)，x1 = y1 - F(x2)。 |
 | `SEBlock` / `se` | SEBlock | `dvisionix/models/layers/basic.py:105` | Squeeze-and-Excitation 通道注意力模块。 |
+| `Select` / `select` | Select | `dvisionix/models/composer.py:1311` | 从分支序列/映射中选择一个输出（按 key/index）。 |
+| `SelectLevel` / `select_level` | SelectLevel | `dvisionix/models/composer.py:1656` | 从多级特征序列中选择 index 对应层级（不静默丢层）。 |
+| `Sequential` / `sequential` | Sequential | `dvisionix/models/composer.py:730` | 顺序组合；子阶段接受模块实例或受控配置字典。 |
 | `SwinV2Block` / `swinv2_block` | SwinV2Block | `dvisionix/models/layers/swinv2.py:21` | SwinV2 块：cosine window 注意力 + 连续相对位置偏置 + res-post-norm + MLP。 |
+| `TokenToFeatureMap` / `token_to_feature_map` | TokenToFeatureMap | `dvisionix/models/composer.py:1741` | 将 spatial tokens 转为特征图；必须显式提供 grid/prefix/order。 |
 | `WindowAttention` / `window_attention` | WindowAttention | `dvisionix/models/layers/window_attention.py:138` | 窗口多头注意力（Swin 家族共享）。输入 (B, N, C)（N = 窗口内 token 数）。 |
 | `timm_conv_norm_act` | _TimmLayerFactory | `external` | 把 ``create_timm_layer`` 适配为可注册到 LAYERS 的可调用工厂。 |
 | `timm_drop_path` | _TimmLayerFactory | `external` | 把 ``create_timm_layer`` 适配为可注册到 LAYERS 的可调用工厂。 |
@@ -186,11 +205,12 @@
 | `SegmentationMetrics` / `segmentation_metrics` | SegmentationMetrics | `dvisionix/metrics/presets.py:207` | 分割默认指标组合：mIoU / pixel_accuracy。 |
 | `TopKAccuracy` / `top_k_accuracy` | TopKAccuracy | `dvisionix/metrics/classification.py:193` | Top-K 准确率（要求输入为 (B, C) logits）。 |
 
-### MODELS（30 键）
+### MODELS（34 键）
 
 | 注册键 | 目标 | 位置 | docstring 首行 |
 |---|---|---|---|
 | `CenterNetDetector` / `centernet` | CenterNetDetector | `dvisionix/models/detectors/centernet.py:15` | CenterNet：骨干单尺度特征 -> CenterNetHead（heatmap/wh/offset）-> 峰值解码。 |
+| `ChainModel` / `chain_model` | ChainModel | `dvisionix/models/composer.py:2039` | 受控顺序链模型：``stages`` 逐阶段连接，仅做顺序必须兼容的连接。 |
 | `DETRDetector` / `detr` | DETRDetector | `dvisionix/models/detectors/detr.py:12` | DETR：backbone（单层特征）-> DETRHead（transformer + 类别/框 FFN）。 |
 | `DINODetrDetector` / `dinodetr` | DINODetrDetector | `dvisionix/models/detectors/dino.py:12` | DINO-lite：多尺度骨干 -> DINODetrHead（去噪训练需要 batch，needs_batch=True）。 |
 | `DeformableDETRDetector` / `deformable_detr` | DeformableDETRDetector | `dvisionix/models/detectors/deformable_detr.py:12` | Deformable DETR-lite：多尺度骨干 -> DeformableDETRHead -> 复用 detr_decode。 |
@@ -202,6 +222,7 @@
 | `RTDETRFullDetector` / `rtdetr_full` | RTDETRFullDetector | `dvisionix/models/detectors/rtdetr_full.py:12` | RT-DETR 增强版：多尺度骨干 -> RTDETRFullHead（可变形编码器 + IoU-aware 选择）-> 复用 detr_decode。 |
 | `RetinaNetDetector` / `retinanet` | RetinaNetDetector | `dvisionix/models/detectors/retinanet.py:27` | RetinaNet anchor-based 单阶段检测器。 |
 | `SegmentationModel` / `segmentation_model` | SegmentationModel | `dvisionix/models/segmenters/base.py:17` | 骨干 + 分割头组合模型（可选 neck）。 |
+| `SharedTowerModel` / `shared_tower_model` | SharedTowerModel | `dvisionix/models/composer.py:2101` | 固定 query/reference 双输入共享编码器与共享层模型。 |
 | `SwinUNet` / `swin_unet` | SwinUNet | `dvisionix/models/segmenters/swin_unet.py:15` | Swin-UNet 完整装配：SwinBackbone（多尺度 encoder）+ SwinUNetDecoder（PatchExpand + 跳连）。 |
 | `YOLODetector` / `yolo` | YOLODetector | `dvisionix/models/detectors/yolo.py:15` | YOLOv8 风格单阶段检测器（复用 backbone + neck + YOLOHead）。 |
 | `YOLOv9Detector` / `yolo_v9` | YOLOv9Detector | `dvisionix/models/detectors/yolov9.py:15` | YOLOv9-lite：E-ELAN/可逆骨干 + neck + 主 YOLOHead + 浅层 PGI 辅助头（仅训练）。 |
@@ -210,8 +231,8 @@
 
 | 注册键 | 目标 | 位置 | docstring 首行 |
 |---|---|---|---|
-| `FPN` / `fpn` | FPN | `dvisionix/models/necks/fpn.py:16` | Feature Pyramid Network。 |
-| `PANet` / `panet` | PANet | `dvisionix/models/necks/panet.py:36` | PANet 颈部：输入多尺度特征列表（自底向上、高分辨率到低分辨率）。 |
+| `FPN` / `fpn` | FPN | `dvisionix/models/necks/fpn.py:17` | Feature Pyramid Network。 |
+| `PANet` / `panet` | PANet | `dvisionix/models/necks/panet.py:37` | PANet 颈部：输入多尺度特征列表（自底向上、高分辨率到低分辨率）。 |
 | `PixelDecoder` / `pixel_decoder` | PixelDecoder | `dvisionix/models/necks/pixel_decoder.py:13` | 轻量 FPN 像素解码器：多尺度特征自顶向下融合到统一通道。 |
 
 ### OPTIMIZERS（4 键）
@@ -286,9 +307,9 @@
 
 - 导出：`Sample`、`ImageInfo`、`ImageMode`、`NormalizationSpec`、`BaseDataset`、`CustomDataset`、`DVXDataset`、`DVXDatasetSpec`、`SplitResult`、`load_spec`、`transforms`、`presets`、`detection_collate`、`segmentation_collate`、`BaseTransform`、`TransformPipeline`、`build_transform`、`build_pipeline`、`ImageResize`、`RandomHorizontalFlip`、`RandomVerticalFlip`、`RandomCrop`、`CenterCrop`、`ColorJitter`、`ImageNormalize`、`ToTensor`、`BoxSyncResize`、`BoxSyncRandomHorizontalFlip`、`BoxSyncRandomCrop`、`BoxSyncPad`、`LabelToTensor`、`BoxesToTensor`、`MaskToTensor`、`AlbumentationsWrapper`、`ClassificationTransforms`、`DetectionTransforms`、`SegmentationTransforms`、`DATASETS`、`build_dataset`
 
-### `dvisionix.models`（157 项）
+### `dvisionix.models`（178 项）
 
-- 导出：`BaseModel`、`TASK_TYPES`、`model_task_types`、`TimmBackbone`、`TimmClassifier`、`SequentialBackbone`、`FeatureBackboneBase`、`ConvNeXtBackbone`、`CSPDarknetBackbone`、`MobileNetV3Backbone`、`ViTBackbone`、`SwinBackbone`、`ConvNeXtV2Backbone`、`EfficientNetLiteBackbone`、`MiTBackbone`、`SwinV2Backbone`、`list_timm_models`、`build_layer`、`build_norm_layer`、`build_activation_layer`、`ConvNormAct`、`MLP`、`SEBlock`、`DropPath`、`create_timm_layer`、`list_timm_layers`、`nms`、`batched_nms`、`box_iou`、`fcos_decode`、`retinanet_decode`、`yolo_decode`、`detr_decode`、`maskformer_decode`、`LinearClassifier`、`MultiTaskClassifier`、`SegmentationModel`、`SwinUNet`、`SingleStageDetector`、`AnchorGenerator`、`FCOSDetector`、`RetinaNetDetector`、`YOLODetector`、`DETRDetector`、`DINODetrDetector`、`RTDETRDetector`、`RTDETRFullDetector`、`CenterNetDetector`、`NMSFreeYOLODetector`、`YOLOv9Detector`、`DeformableDETRDetector`、`FPN`、`PANet`、`ClsHead`、`SegHead`、`FCNHead`、`DeepLabV3Head`、`UNetDecoder`、`SegFormerHead`、`MaskFormerHead`、`ArcFaceHead`、`MultiLabelHead`、`CosFaceHead`、`SphereFaceHead`、`AdaFaceHead`、`FCOSHead`、`RetinaNetHead`、`YOLOHead`、`DETRHead`、`RTDETRHead`、`BaseLoss`、`LossComposer`、`build_loss`、`build_losses`、`compute_loss`、`CrossEntropy`、`FocalLoss`、`BinaryCrossEntropy`、`DistillationLoss`、`DiceLoss`、`MaskFormerLoss`、`CombinedSegmentationLoss`、`GridAssigner`、`GridDetectionLoss`、`ObjectnessLoss`、`GIoULoss`、`CIoULoss`、`L1BoxLoss`、`FCOSAssigner`、`MaxIoUAssigner`、`ATSSAssigner`、`TaskAlignedAssigner`、`SigmoidFocalLoss`、`FCOSDetectionLoss`、`RetinaNetLoss`、`DETRLoss`、`YOLOLoss`、`C3k2Block`、`CSPLayer`、`ConvNeXtBlock`、`ConvNeXtV2Block`、`ContinuousRelativePositionBias`、`DeformableDecoderLayer`、`DeformableEncoderLayer`、`DenoisingQueryGenerator`、`EELANLayer`、`ELANLayer`、`GRN`、`LayerNorm2d`、`MBConvBlock`、`MixFFN`、`MultiScaleDeformableAttention`、`MultiScaleDeformableAttentionV2`、`PSABlock`、`PatchExpand`、`PatchMerging`、`PositionEmbeddingSine`、`QuerySelection`、`ReversibleBlock`、`SwinV2Block`、`WindowAttention`、`window_partition`、`window_reverse`、`PixelDecoder`、`BiSeNetHead`、`CenterNetHead`、`CircleLossHead`、`CurricularFaceHead`、`DINODetrHead`、`DeepLabV3PlusHead`、`DeformableDETRHead`、`Mask2FormerHead`、`NMSFreeYOLOHead`、`NormFaceHead`、`PartialFCHead`、`PSPHead`、`RTDETRHead`、`RTDETRFullHead`、`SegFormerV2Head`、`SegFormerV3Head`、`SimCLRHead`、`SwinUNetDecoder`、`UPerNetHead`、`CenterNetLoss`、`CircleLoss`、`DINOLoss`、`FeatureDistillLoss`、`InfoNCELoss`、`OneToOneYOLOLoss`、`YOLOv9Loss`、`MODELS`、`NECKS`、`HEADS`、`LAYERS`、`build_model`、`build_neck`、`build_head`
+- 导出：`BaseModel`、`TASK_TYPES`、`model_task_types`、`TimmBackbone`、`TimmClassifier`、`SequentialBackbone`、`FeatureBackboneBase`、`ConvNeXtBackbone`、`CSPDarknetBackbone`、`MobileNetV3Backbone`、`ViTBackbone`、`SwinBackbone`、`ConvNeXtV2Backbone`、`EfficientNetLiteBackbone`、`MiTBackbone`、`SwinV2Backbone`、`list_timm_models`、`build_layer`、`build_norm_layer`、`build_activation_layer`、`ConvNormAct`、`MLP`、`SEBlock`、`DropPath`、`create_timm_layer`、`list_timm_layers`、`nms`、`batched_nms`、`box_iou`、`fcos_decode`、`retinanet_decode`、`yolo_decode`、`detr_decode`、`maskformer_decode`、`LinearClassifier`、`MultiTaskClassifier`、`SegmentationModel`、`SwinUNet`、`SingleStageDetector`、`AnchorGenerator`、`FCOSDetector`、`RetinaNetDetector`、`YOLODetector`、`DETRDetector`、`DINODetrDetector`、`RTDETRDetector`、`RTDETRFullDetector`、`CenterNetDetector`、`NMSFreeYOLODetector`、`YOLOv9Detector`、`DeformableDETRDetector`、`FPN`、`PANet`、`ClsHead`、`SegHead`、`FCNHead`、`DeepLabV3Head`、`UNetDecoder`、`SegFormerHead`、`MaskFormerHead`、`ArcFaceHead`、`MultiLabelHead`、`CosFaceHead`、`SphereFaceHead`、`AdaFaceHead`、`FCOSHead`、`RetinaNetHead`、`YOLOHead`、`DETRHead`、`RTDETRHead`、`BaseLoss`、`LossComposer`、`build_loss`、`build_losses`、`compute_loss`、`CrossEntropy`、`FocalLoss`、`BinaryCrossEntropy`、`DistillationLoss`、`DiceLoss`、`MaskFormerLoss`、`CombinedSegmentationLoss`、`GridAssigner`、`GridDetectionLoss`、`ObjectnessLoss`、`GIoULoss`、`CIoULoss`、`L1BoxLoss`、`FCOSAssigner`、`MaxIoUAssigner`、`ATSSAssigner`、`TaskAlignedAssigner`、`SigmoidFocalLoss`、`FCOSDetectionLoss`、`RetinaNetLoss`、`DETRLoss`、`YOLOLoss`、`C3k2Block`、`CSPLayer`、`ConvNeXtBlock`、`ConvNeXtV2Block`、`ContinuousRelativePositionBias`、`DeformableDecoderLayer`、`DeformableEncoderLayer`、`DenoisingQueryGenerator`、`EELANLayer`、`ELANLayer`、`GRN`、`LayerNorm2d`、`MBConvBlock`、`MixFFN`、`MultiScaleDeformableAttention`、`MultiScaleDeformableAttentionV2`、`PSABlock`、`PatchExpand`、`PatchMerging`、`PositionEmbeddingSine`、`QuerySelection`、`ReversibleBlock`、`SwinV2Block`、`WindowAttention`、`window_partition`、`window_reverse`、`PixelDecoder`、`BiSeNetHead`、`CenterNetHead`、`CircleLossHead`、`CurricularFaceHead`、`DINODetrHead`、`DeepLabV3PlusHead`、`DeformableDETRHead`、`Mask2FormerHead`、`NMSFreeYOLOHead`、`NormFaceHead`、`PartialFCHead`、`PSPHead`、`RTDETRHead`、`RTDETRFullHead`、`SegFormerV2Head`、`SegFormerV3Head`、`SimCLRHead`、`SwinUNetDecoder`、`UPerNetHead`、`CenterNetLoss`、`CircleLoss`、`DINOLoss`、`FeatureDistillLoss`、`InfoNCELoss`、`OneToOneYOLOLoss`、`YOLOv9Loss`、`ChainModel`、`SharedTowerModel`、`NativeConv2d`、`NativeLinear`、`NativeBatchNorm2d`、`NativeRelu`、`NativeGelu`、`NativeFlatten`、`Identity`、`Sequential`、`Repeat`、`Residual`、`Parallel`、`Select`、`Add`、`Concat`、`SelectLevel`、`TokenToFeatureMap`、`GlobalAvgPool`、`LinearProjection`、`L2Normalize`、`MODELS`、`NECKS`、`HEADS`、`LAYERS`、`build_model`、`build_neck`、`build_head`
 - ⚠️ 重复项：`RTDETRHead`
 
 ### `dvisionix.training`（35 项）
@@ -404,14 +425,14 @@
 |---|---|
 | `AnnotationError` | 42  |
 | `CheckpointError` | 8  |
-| `ConfigError` | 84  |
+| `ConfigError` | 214  |
 | `DVisionixError` | 0 ⚠️ 定义未使用 |
 | `DatasetError` | 5  |
 | `DatasetSpecError` | 110  |
 | `ExportError` | 10  |
 | `InferenceError` | 42  |
 | `ModelOutputMismatchError` | 0 ⚠️ 定义未使用 |
-| `RegistryError` | 6  |
+| `RegistryError` | 9  |
 | `SplitError` | 79  |
 | `TaskDataMismatchError` | 12  |
 | `TaskModelMismatchError` | 1  |
@@ -453,9 +474,9 @@
 
 ## 6. 测试口径（静态统计，供 `status.md` 复算）
 
-- 测试文件：136 个 `test_*.py`
-- `def test_`：1604 条；`parametrize` 装饰器：89 处；`skipif`：38 处；`importorskip`：55 处
-- marker 出现次数：`cuda`×10、`ddp`×15、`filterwarnings`×1、`integration`×42、`parametrize`×89、`skipif`×38、`slow`×13、`unit`×250、`xfail`×1
+- 测试文件：142 个 `test_*.py`
+- `def test_`：1692 条；`parametrize` 装饰器：106 处；`skipif`：38 处；`importorskip`：55 处
+- marker 出现次数：`cuda`×10、`ddp`×15、`filterwarnings`×1、`integration`×42、`parametrize`×106、`skipif`×38、`slow`×13、`unit`×256、`xfail`×1
 
 > 收集数公式：功能参数化展开需运行 pytest 才能精确；本清单只提供静态可复算项，最终数字以 `docs/todo/status.md` 与 CI 产物为准。
 

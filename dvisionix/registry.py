@@ -20,13 +20,89 @@
 
 import difflib
 import warnings
-from typing import Any, Callable, Dict, Iterable, Optional
+from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional
 
 # 基础设施层内 registry 依赖 errors 异常族：``errors`` 是所有层的共同底座，注册表抛
 # ``RegistryError`` 才能让调用方用 ``except DVisionixError`` 统一捕获（BUG-053）。
 # 同层跨模块 import 已按 DR-MODEL-01 在 docs/architecture/layers.yaml 登记 R2 例外。
 # 直接导入后 ``from dvisionix.registry import RegistryError`` 仍可用（兼容旧调用方）。
 from .errors import RegistryError
+
+#: 新受控装配链使用的逻辑角色 -> 机器层级（数字越小越上层）。
+#: 旧 Registry 调用在未启用 ``controlled_build`` 时不读取本表，语义保持不变。
+ROLE_LEVELS: Dict[str, int] = {
+    "model": 0,
+    "component": 1,
+    "backbone": 1,
+    "neck": 1,
+    "head": 1,
+    "classifier": 1,
+    "detector": 1,
+    "segmenter": 1,
+    "adapter": 1,
+    "block": 2,
+    "layer": 2,
+    "operator": 2,
+    "shared": 3,
+    "spec": 3,
+    "infrastructure": 4,
+}
+
+
+class _ControlledBuildState:
+    """一次受控构建的状态（ContextVar 隔离，不污染旧路径）。"""
+
+    def __init__(self, root_role: str, path: str) -> None:
+        self.root_role = root_role
+        self.path = path
+        self.stack: List[Dict[str, Any]] = []
+
+
+_CONTROLLED_BUILD: ContextVar[Optional[_ControlledBuildState]] = ContextVar(
+    "dvisionix_controlled_build", default=None
+)
+
+
+def _validate_role(role: Any, *, where: str) -> Optional[str]:
+    """校验可选角色；``None`` 表示不声明。未知角色明确报错（不猜测层级）。"""
+    if role is None:
+        return None
+    if not isinstance(role, str) or role not in ROLE_LEVELS:
+        raise RegistryError(
+            f"{where}: 未知 role={role!r}",
+            hint=f"可用 role: {sorted(ROLE_LEVELS)}；role 仅用于新受控构建链，"
+            "不声明时保持旧 Registry 行为",
+        )
+    return role
+
+
+@contextmanager
+def controlled_build(role: str = "model", path: str = "build") -> Iterator[_ControlledBuildState]:
+    """启用新受控构建链的角色/递归守卫。
+
+    只有显式进入本上下文后，``Registry.build`` 才会核对:
+
+    - 目标条目 role 的机器层级不得高于当前构建者（禁止反向/向上依赖）；
+    - 同一 builder 或同一 registry/key 不得出现在当前构造栈中（构造递归）。
+
+    旧 ``MODELS.build`` / ``build_model`` / 检测器装配等路径从不进入本上下文，
+    因而其异常类型、消息和合法组合保持原样。
+    """
+    validated = _validate_role(role, where="controlled_build")
+    assert validated is not None
+    state = _ControlledBuildState(validated, path)
+    token = _CONTROLLED_BUILD.set(state)
+    try:
+        yield state
+    finally:
+        _CONTROLLED_BUILD.reset(token)
+
+
+def current_controlled_build() -> Optional[_ControlledBuildState]:
+    """返回当前受控构建状态；不在受控上下文时返回 ``None``。"""
+    return _CONTROLLED_BUILD.get()
 
 
 def _closest_name(key: str, candidates: Iterable[str]) -> Optional[str]:
@@ -51,14 +127,25 @@ class Registry:
         name: 注册表名称（仅用于报错提示）。
     """
 
-    def __init__(self, name: str) -> None:
+    def __init__(self, name: str, *, role: Optional[str] = None) -> None:
         self._name = name
         self._registry: Dict[str, Callable[..., Any]] = {}
+        self._role = _validate_role(role, where=f"Registry({name!r})")
+        self._roles: Dict[str, Optional[str]] = {}
 
     @property
     def name(self) -> str:
         """注册表名称。"""
         return self._name
+
+    @property
+    def role(self) -> Optional[str]:
+        """注册表默认逻辑角色（未声明时为 ``None``）。"""
+        return self._role
+
+    def role_of(self, key: str) -> Optional[str]:
+        """条目逻辑角色：显式 ``register(role=...)`` 优先，否则注册表默认角色。"""
+        return self._roles.get(key, self._role)
 
     def __contains__(self, key: str) -> bool:
         return key in self._registry
@@ -91,6 +178,7 @@ class Registry:
         *,
         name: Optional[str] = None,
         force: bool = False,
+        role: Optional[str] = None,
     ) -> Callable[..., Any]:
         """注册一个类/函数。可作为装饰器或直接调用。
 
@@ -101,6 +189,7 @@ class Registry:
             ... class B: ...
             >>> MODELS.register(SomeClass)
         """
+        validated_role = _validate_role(role, where=f"Registry({self._name!r}).register")
 
         def _do_register(target: Callable[..., Any]) -> Callable[..., Any]:
             key = name if name is not None else getattr(target, "__name__", None)
@@ -118,6 +207,7 @@ class Registry:
                     "或确认可安全覆盖时传 force=True",
                 )
             self._registry[key] = target
+            self._roles[key] = validated_role if validated_role is not None else self._role
             return target
 
         if obj is not None:
@@ -187,7 +277,47 @@ class Registry:
 
         kwargs = dict(default_kwargs)
         kwargs.update(cfg)
-        return builder(**kwargs)
+
+        state = _CONTROLLED_BUILD.get()
+        frame: Optional[Dict[str, Any]] = None
+        if state is not None:
+            target_role = (
+                self._roles.get(obj_type, self._role) if isinstance(obj_type, str) else self._role
+            )
+            source_role = state.stack[-1]["role"] if state.stack else state.root_role
+            if target_role is not None and source_role is not None:
+                source_level = ROLE_LEVELS[source_role]
+                target_level = ROLE_LEVELS[target_role]
+                if target_level < source_level:
+                    raise RegistryError(
+                        f"{state.path}: 受控构建拒绝反向依赖：当前 role={source_role!r}"
+                        f"（level {source_level}）不能构建 {self._name}:{obj_type!r}"
+                        f"（role={target_role!r}, level {target_level}）",
+                        hint="请按 Model -> Component -> Block/Layer/Operator 方向构建；"
+                        "旧装配路径未启用该守卫，新受控装配请检查阶段 role/type 或构造函数依赖",
+                    )
+            entry_key = (self._name, obj_type if isinstance(obj_type, str) else None)
+            for existing in state.stack:
+                if existing["builder_id"] == id(builder) or (
+                    entry_key[1] is not None and existing["entry"] == entry_key
+                ):
+                    raise RegistryError(
+                        f"{state.path}: 检测到构造递归：{self._name}:{obj_type!r} "
+                        "在当前构造栈中重复出现",
+                        hint="配置或构造器互相递归构建；新受控装配不支持环，"
+                        "请拆分为线性 stages 或显式工厂函数",
+                    )
+            frame = {
+                "role": target_role or source_role,
+                "entry": entry_key,
+                "builder_id": id(builder),
+            }
+            state.stack.append(frame)
+        try:
+            return builder(**kwargs)
+        finally:
+            if state is not None and frame is not None:
+                state.stack.pop()
 
     def __repr__(self) -> str:
         return f"Registry(name={self._name!r}, items={sorted(self._registry.keys())})"
@@ -199,20 +329,24 @@ def build_from_cfg(cfg: Dict[str, Any], registry: Registry, **default_kwargs: An
 
 
 # 全局注册表（各组件模块在导入时向其注册）
-MODELS = Registry("models")
-BACKBONES = Registry("backbones")
-LAYERS = Registry("layers")
-NECKS = Registry("necks")
-HEADS = Registry("heads")
+# 只有模型/组件相关注册表声明默认 role；其余注册表保持 role-less 旧语义。
+MODELS = Registry("models", role="model")
+BACKBONES = Registry("backbones", role="backbone")
+LAYERS = Registry("layers", role="layer")
+NECKS = Registry("necks", role="neck")
+HEADS = Registry("heads", role="head")
 DATASETS = Registry("datasets")
 TRANSFORMS = Registry("transforms")
 TASKS = Registry("tasks")
-LOSSES = Registry("losses")
+LOSSES = Registry("losses", role="component")
 METRICS = Registry("metrics")
 
 __all__ = [
     "Registry",
     "build_from_cfg",
+    "ROLE_LEVELS",
+    "controlled_build",
+    "current_controlled_build",
     "MODELS",
     "BACKBONES",
     "LAYERS",

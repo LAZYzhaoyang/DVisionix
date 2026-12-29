@@ -11,6 +11,7 @@ import torch.nn.functional as F
 
 from ...registry import NECKS
 from ..base import BaseModel
+from ..spec import ANY, FeatureSpec, ModuleSpec
 
 
 @NECKS.register()
@@ -51,6 +52,71 @@ class FPN(BaseModel):
             self.extra_convs.append(
                 nn.Conv2d(out_channels, out_channels, kernel_size=3, stride=2, padding=1, bias=True)
             )
+
+    def module_spec(self) -> ModuleSpec:
+        """S1-M 可选规格：FPN 接受多级特征图，输出统一通道的多级特征图。
+
+        只供新的受控链/`spec` 使用；旧装配器与 forward 行为不变。输出步幅由
+        ``derive_output_specs`` 从输入步幅推导，静态声明中保持未知（不猜测）。
+        """
+        return ModuleSpec(
+            role="neck",
+            inputs={
+                "input": FeatureSpec(
+                    semantic="feature_map",
+                    channels=tuple(int(c) for c in self.in_channels),
+                    stride=ANY,
+                    num_levels=len(self.in_channels),
+                    source=ANY,
+                    normalization=ANY,
+                    value_semantics=ANY,
+                )
+            },
+            outputs={
+                "output": FeatureSpec(
+                    semantic="feature_map",
+                    channels=(int(self.out_channels),) * self.num_outs,
+                    stride=None,
+                    num_levels=self.num_outs,
+                )
+            },
+        )
+
+    def derive_output_specs(self, inputs) -> dict:
+        source = (
+            next(iter(inputs.values()))
+            if inputs
+            else FeatureSpec(semantic=ANY, channels=ANY, stride=ANY, num_levels=ANY)
+        )
+        stride = source.stride
+        levels = None
+        if isinstance(stride, tuple) and len(stride) == len(self.in_channels):
+            levels = list(stride)
+        elif isinstance(stride, int) and len(self.in_channels) == 1:
+            levels = [stride]
+        out_stride = None
+        if levels is not None:
+            if len(levels) >= self.num_outs:
+                out_stride = tuple(levels[: self.num_outs])
+            else:
+                extra = []
+                last = levels[-1]
+                for _ in range(self.num_outs - len(levels)):
+                    last = last * 2
+                    extra.append(last)
+                out_stride = tuple(levels + extra)
+        return {
+            "output": FeatureSpec(
+                semantic="feature_map",
+                channels=(int(self.out_channels),) * self.num_outs,
+                stride=out_stride,
+                source=source.source,
+                space=source.space,
+                normalization=source.normalization,
+                value_semantics=source.value_semantics,
+                num_levels=self.num_outs,
+            )
+        }
 
     def forward(self, inputs):
         """FPN 前向：多尺度特征 -> 自顶向下融合后的多尺度特征列表。"""

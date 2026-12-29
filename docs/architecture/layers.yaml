@@ -8,6 +8,7 @@ layers:
   - level: 0
     name: assembly            # 组合层
     packages: [dvisionix.models.detectors, dvisionix.models.classifiers, dvisionix.models.segmenters]
+    modules: [dvisionix.models.composer]  # S1-M：chain/shared_tower 装配 + 新算子/组合/适配器
   - level: 1
     name: component           # 组件层
     packages: [dvisionix.models.heads, dvisionix.models.losses, dvisionix.models.backbones, dvisionix.models.necks]
@@ -17,7 +18,7 @@ layers:
     modules: [dvisionix.models.postprocess]
   - level: 3
     name: shared              # 共享基类/契约
-    modules: [dvisionix.models.base]
+    modules: [dvisionix.models.base, dvisionix.models.spec]  # S1-M：试验性模型规格
   - level: 4
     name: infrastructure
     modules: [dvisionix.registry, dvisionix.errors, dvisionix.utils]

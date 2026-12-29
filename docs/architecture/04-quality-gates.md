@@ -62,6 +62,7 @@ marker 注册在 `pyproject.toml` 的 `[tool.pytest.ini_options].markers`，并�
 | 门禁文件 | 门禁对象 | 关键断言 | 成本 |
 |---|---|---|---|
 | `tests/test_architecture/test_layering.py` | R1-R3 分层 | 真实仓库 `violations == []`；迷你包能抓到 R1/R2/R3；登记例外后放行；相对导入绝对化；CLI `--json`/`--no-fail` 与退出码 0/1/2 | 秒级（纯 AST，不 import torch） |
+| `tests/test_architecture/test_s1_layering_coverage.py` | S1-M 分层覆盖 | `spec`（level 3）/`composer`（level 0）在 `layers.yaml` 实际映射；仓库零违规且扫描文件数包含新增文件（S0 基线 195 → S1-M 197） | 秒级（纯 AST） |
 | `tests/test_model_contracts.py` | `decode` 统一契约 | MODELS 中所有 detectors 模块的检测器：`decode` 存在、前两个位置参数为 `(preds, image_hw)`、接受 `score_threshold`/`iou_threshold`/`max_detections`；注册表非空自检 | 秒级 |
 | `tests/test_e2e_configs.py` | 装配层可训练性 | 自动发现的可训练配置各完整执行 `tools/train.py main()`（1 epoch），断言 `history.csv` 与 `config.resolved.yaml` 存在；合成数据 train/val 不重叠且可复现；发现逻辑自检。只断言「能跑完」不等于「训练正确」（`TD-025`） | 慢（受配置数影响） |
 | `tests/test_packaging.py` | 发行物 | 构建 wheel 与 sdist；断言 `config/defaults/*.yaml` 在包内、`tests/` 不在包内、`Requires-Dist` 声明运行时依赖、干净安装后可 `Config.from_default()`；sdist 内容契约（含 CHANGELOG/configs、不含 tests）与 wheel/sdist 版本 == `__version__`（`ADR-0014`） | 慢（构建 wheel + sdist） |
@@ -102,6 +103,7 @@ flowchart TD
 
 - **自动发现**：不维护白名单，新增 `configs/` 下的训练配置会自动进门禁；`test_config_discovery_is_sane` 防止发现逻辑退化成空集合或漏掉整个任务域。
 - **排除规则**：`TEMPLATE_CONFIGS` 是前置条件型模板（`hparam_search` 缺 `task_type` 属预期、`linear_eval` 需手工 checkpoint）；`configs/datasets/` 与 `configs/examples/` 是**数据规格模板与外部真实数据模板**，不作为训练配置。
+- **S1-M 非训练样例**：`chain_model`/`shared_tower_model` 不声明任务能力，其小合成样例放在 `tests/fixtures/s1_m/`，由 `tests/test_models/test_s1_chain_shared.py` 加载、schema 校验并真实前向；它们不进入 `configs/**` 可训练自动发现范围，也不改动既有默认/官方配置，因此无需降低 E2E 门禁。
 - **`KNOWN_BROKEN` + `xfail(strict=True)`**：暂时不可训练的配置必须登记为严格 xfail；修复后它立刻变成 XPASS 失败，迫使移除条目，不会长期遗留「永久红」的豁免。
 - **真实执行**：门禁不打桩，直接调用 `tools/train.py` 的 `main()`，经历配置解析、数据/模型/任务/回调装配与 1 个 epoch 训练——这正是 v1.0.0「组件测试全绿但部分官方配置跑不通」的补丁（见 `ADR-0011`）。
 - **运行成本**：E2E 属 `slow`；快速反馈命令用 `-m "not slow"`，CI 全量 job 仍会跑。

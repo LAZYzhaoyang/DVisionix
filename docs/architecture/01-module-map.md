@@ -3,7 +3,7 @@
 > 状态: 生效
 > 受众: maintainer / agent
 > 更新触发: 新增/删除/移动子包或模块、分层清单 `layers.yaml` 或其例外变化、注册表增删或键风格变化、组件类目变化时**必须**同步
-> 相关: `docs/architecture/layers.yaml`、`ADR-0003`、`ADR-0015`、`DR-MODEL-01`、`DR-MODEL-02`、`DR-MODEL-08`、`DR-MODEL-09`、`docs/contracts/02-registry.md`、`docs/contracts/04-models.md`、`BUG-053`、`BUG-065`、`BUG-071`、`BUG-073`、`BUG-074`、`BUG-075`
+> 相关: `docs/architecture/layers.yaml`、`ADR-0003`、`ADR-0015`、`ADR-0017`、`DR-MODEL-01`、`DR-MODEL-02`、`DR-MODEL-08`、`DR-MODEL-09`、`DR-MODEL-14`、`docs/contracts/02-registry.md`、`docs/contracts/04-models.md`、`BUG-053`、`BUG-065`、`BUG-071`、`BUG-073`、`BUG-074`、`BUG-075`
 
 ## 1. 范围与读者
 
@@ -19,10 +19,10 @@
 
 | level | name | 成员（`packages`/`modules`） | 职责 |
 |---|---|---|---|
-| 0 | `assembly` 组合层 | `models/detectors`、`models/classifiers`、`models/segmenters` | 把骨干/颈部/头部组装成可训练模型，持有 `decode` 薄桥接 |
+| 0 | `assembly` 组合层 | `models/detectors`、`models/classifiers`、`models/segmenters`、`models/composer`（S1-M 试验性链/双塔/组合） | 把骨干/颈部/头部组装成可训练模型，持有 `decode` 薄桥接；新受控组合只做固定顺序链与固定共享双塔，不建通用 DAG |
 | 1 | `component` 组件层 | `models/heads`、`models/losses`、`models/backbones`、`models/necks` | 单一职责组件；每类一文件；组件间共享实现必须下沉 |
 | 2 | `foundation` 基础层 | `models/layers`、`models/postprocess` | 通用算子、NMS/IoU、共享解码纯函数 |
-| 3 | `shared` 共享层 | `models/base` | `BaseModel`、`model_task_types` 等共享契约 |
+| 3 | `shared` 共享层 | `models/base`、`models/spec`（S1-M 试验性规格） | `BaseModel`、`model_task_types` 等共享契约；`spec` 提供端口规格、`describe_module`、`check_connection` 与四态结果 |
 | 4 | `infrastructure` | `registry`、`errors`、`utils` | 注册表、异常族、设备/日志工具 |
 
 ```mermaid
@@ -30,7 +30,7 @@ flowchart TB
   ASM["assembly level 0<br/>detectors / classifiers / segmenters"]
   CMP["component level 1<br/>heads / losses / backbones / necks"]
   FND["foundation level 2<br/>layers / postprocess"]
-  SHR["shared level 3<br/>models.base"]
+  SHR["shared level 3<br/>models.base / models.spec"]
   INF["infrastructure level 4<br/>registry / errors / utils"]
   ASM --> CMP
   CMP --> FND
@@ -43,6 +43,7 @@ flowchart TB
 图后解释：
 
 - 实线是「典型调用方向」：组合器装配组件，组件使用算子，算子只依赖 torch 与注册表。虚线表示 R1 允许上层直接使用任意下层（层号单调不减）；指向 level 3/4 的依赖**始终放行**，因为它们是公共底座。
+- S1-M 新增 `dvisionix.models.spec`（level 3）与 `dvisionix.models.composer`（level 0），均已在 `layers.yaml` 显式登记，无新增 layering exception；新模块被分层检查实际计入（新文件数核对见 [status.md](../todo/status.md)）。`composer` 复用 `LAYERS`/`MODELS`，不新增注册表；`spec` 只做声明/推导/连接检查，不执行前向。
 - 图上只画 `dvisionix.models` 子树与三个基础设施模块——**这正是清单的全部覆盖范围**。`data/`、`training/`、`config/`、`metrics/`、`export/`、`inference/`、`models/__init__.py` 不在清单中，检查器完全跳过（结构性缺口见 `TD-024`，详见 [tech-debt.md](../todo/tech-debt.md)）。
 - 按文件计，库内部分源码不在分层判定范围内（`models/__init__.py` 与上述目录；测试夹具在 `tests/` 不属于库内）；精确扫描与计数见 `docs/todo/status.md` 的分层检查记录。这表示「R1-R3 通过」不等于全库依赖方向正确。
 - **已登记例外（5 条例外，含 R2）**：`layers.yaml` 的 `exceptions` 段登记 4 条 R3（骨干共享基类、NMS-free 头继承 YOLO 头、losses 子包/顶层共享 base 等）与 **1 条 R2**：`registry → errors`（`BUG-053` 收口 `8c2bad9`）。`registry` 与 `errors` 同属 infrastructure 层（level 4），`errors` 是所有层的共同底座；登记例外后 `registry.py` 恢复直接 `from .errors import RegistryError`，不再用 `from dvisionix import errors as _errors` 绕过。例外命中数/违规数/扫描文件数统一见 [status.md](../todo/status.md)（本页不复制现状数字）。
@@ -62,7 +63,7 @@ R1-R3 的判定语义（详见 [`tools/check_layering.py`](../../tools/check_lay
 | `config/` | YAML 加载与 `_base_` 继承、深合并与 `_delete_`、点号访问、CLI 覆盖、schema 校验（顶层/`training`/`checkpoint` 告警，`model`/`data`/`loss`/`metrics` 子键白名单校验，`BUG-049` fixed；`checkpoint.*` 全量接线与 `data.return_meta` 拒绝、`training.pretrained_backbone` 旧位置兼容，`BUG-050` fixed；`task`/`training.ema` 未知子键仍不校验，`BUG-062`/`BUG-069` open）、`config.resolved.yaml` | `config/config.py`、`config/schema.py`、`config/defaults/*.yaml` |
 | `registry.py` + `errors.py` | 13 个全局注册表与 `Registry.build`（未命中/重复注册/非法构建统一抛 `RegistryError`，含可用名与拼写建议，`BUG-053` fixed）；领域异常族（`ConfigError`/`DatasetSpecError`/`SplitError`/`TaskDataMismatchError`/`CheckpointError`/`RegistryError`/`ExportError`…，均可 `except DVisionixError`） | `registry.py`、`errors.py` |
 | `data/` | `Sample` 契约、`BaseDataset`、DVX 规格与切分（group/session 感知切分 + `SplitResult.fingerprint`/`sample_count` 陈旧校验，`BUG-051` fixed；det 分层按主类+框数）、labelme/folder 解析（伪标签阈值、`image_size_check` 尺寸校验默认 `error`，`BUG-052` fixed；void 像素）、栅格化、原子/几何同步/第三方变换、归一化单一来源 `resolve_normalization`（`BUG-045` fixed）、数据集预设（原生 id → 连续 label 映射）、collate | `data/sample.py`、`data/base.py`、`data/spec/`、`data/parsers/`、`data/transforms/`、`data/presets.py`、`data/collate.py`、`data/dvx_dataset.py` |
-| `models/` | 模型基类与任务能力声明；算子层、骨干、颈部、头、损失、检测器、组合器、后处理原语；MaskFormer/Mask2Former `semantic_logits` 概率口径与共享 `maskformer_semantic_probs`（`BUG-027` fixed）；测试专用模型已移出本包至 `tests/fixtures/` | `models/base.py`、`models/layers/`、`models/backbones/`、`models/necks/`、`models/heads/`、`models/losses/`、`models/detectors/`、`models/classifiers/`、`models/segmenters/`、`models/postprocess.py` |
+| `models/` | 模型基类与任务能力声明；算子层、骨干、颈部、头、损失、检测器、组合器、后处理原语；S1-M 试验性 `spec`/`composer`（原生算子、组合、适配器、`chain_model`/`shared_tower_model`，旧路径不变）；MaskFormer/Mask2Former `semantic_logits` 概率口径与共享 `maskformer_semantic_probs`（`BUG-027` fixed）；测试专用模型已移出本包至 `tests/fixtures/` | `models/base.py`、`models/spec.py`、`models/composer.py`、`models/layers/`、`models/backbones/`、`models/necks/`、`models/heads/`、`models/losses/`、`models/detectors/`、`models/classifiers/`、`models/segmenters/`、`models/postprocess.py` |
 | `training/` | 统一 Trainer（per-rank RNG 派生、DDP `drop_last`、`one_cycle` step 级、compile 运行期回退、优化步 EMA 标记、空 loader 边界）、Task 体系、回调（含 `ema_last` 仅 rank0 原子写，`BUG-055` fixed）、优化器/调度器注册表（plateau monitor 构建期校验）、checkpoint 契约、三级契约校验、workdir、装配层（`checkpoint.*` 接线）、检测评估 | `training/trainer.py`、`training/tasks/`、`training/callbacks/`、`training/optim/`、`training/checkpoint.py`、`training/contract.py`、`training/workdir.py`、`training/builder.py`、`training/evaluation.py` |
 | `metrics/` | 原子指标、`MetricCollection`、预设组合、检测/分割/全景评估实现；**多标签指标 `metrics/multilabel.py`**（5 个多标签指标类 + `MultiLabelMetrics` 预设，`BUG-041` fixed）；Panoptic 严格 `>0.5`/COCO SQ（`BUG-038` fixed）、MaskAP 缓存优化（`BUG-039` fixed）、torchmetrics 哨兵清洗（`BUG-040` fixed） | `metrics/base.py`、`metrics/collection.py`、`metrics/{classification,multilabel,segmentation,detection,panoptic}.py`、`metrics/presets.py` |
 | `inference/` | 预处理规格与流水线（`resolve_normalization`/`resolve_preprocess_spec_from_config` 与训练/导出同源，`BUG-045` fixed）、统一 `Results`（`schema_version=1` 与 `load` 校验，`BUG-047` fixed）、三任务 Predictor、结果序列化/可视化 | `inference/preprocess.py`、`inference/results.py`、`inference/predictors.py` |

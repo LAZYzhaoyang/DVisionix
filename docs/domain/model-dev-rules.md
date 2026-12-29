@@ -3,11 +3,13 @@
 > 状态: 生效
 > 受众: agent
 > 更新触发: 修改 `models/` 分层、组合器装配、decode/input_style/needs_batch/out_channels 协议、注册表或组件文件组织时必须同步本页
-> 相关: `DR-MODEL-01`–`DR-MODEL-13`、`ADR-0002`、`ADR-0003`、`ADR-0012`、`ADR-0013`、`ADR-0015`、`BUG-011`、`BUG-016`~`BUG-027`（fixed）、`BUG-058`/`060`/`066`/`067`/`068`（open）、`TD-034`、[docs/architecture/01-module-map.md](../architecture/01-module-map.md)、[docs/architecture/layers.yaml](../architecture/layers.yaml)
+> 相关: `DR-MODEL-01`–`DR-MODEL-14`、`ADR-0002`、`ADR-0003`、`ADR-0012`、`ADR-0013`、`ADR-0015`、`ADR-0017`、`BUG-011`、`BUG-016`~`BUG-027`（fixed）、`BUG-058`/`060`/`066`/`067`/`068`（open）、`TD-034`、[docs/architecture/01-module-map.md](../architecture/01-module-map.md)、[docs/architecture/layers.yaml](../architecture/layers.yaml)
 
-`models/` 是分层规则最集中、历史缺陷最多的地方。本页把旧 CodePlan 第四章的 R1-R7（历史快照见 `docs/archive/legacy-codeplan.md`）与 P1 收割出的 13 条规则对齐，并明确「哪些由机器检查、哪些只能靠人工/测试」；`DR-MODEL-03/05` 已在 v2.0.2 正确性批次转为生效（`ADR-0012`），`DR-MODEL-04` 也在 v2.1 P1 批次转为生效（`BUG-023` fixed@acdf076，`ADR-0013`）；P1 结束时 13 条规则全部生效，**P2 后 12 条生效、1 条待修**（`DR-MODEL-06`→`BUG-060` open），剩余风险还有 `DR-MODEL-09` 等无机器门禁项与 §1.3 的未决缺口。
+`models/` 是分层规则最集中、历史缺陷最多的地方。本页把旧 CodePlan 第四章的 R1-R7（历史快照见 `docs/archive/legacy-codeplan.md`）与 P1 收割出的 13 条规则对齐，并明确「哪些由机器检查、哪些只能靠人工/测试」；`DR-MODEL-03/05` 已在 v2.0.2 正确性批次转为生效（`ADR-0012`），`DR-MODEL-04` 也在 v2.1 P1 批次转为生效（`BUG-023` fixed@acdf076，`ADR-0013`）；P1 结束时 13 条规则全部生效，**P2 后 12 条生效、1 条待修**（`DR-MODEL-06`→`BUG-060` open），剩余风险还有 `DR-MODEL-09` 等无机器门禁项与 §1.3 的未决缺口。S1-M 增补 `DR-MODEL-14`（当前 14 条；前 13 条状态不变）。
 
 **P2 批次（`ADR-0015`，未发版）对本页的影响**：① 分层唯一变化是登记 `registry.py → errors.py` 的 R2 例外（基础设施层内依赖，`BUG-053` 收口 `8c2bad9`），规则语义不变；② MaskFormer/Mask2Former `semantic_logits` 统一为**语义概率图**（`BUG-027` fixed@4b9822a），属 head 输出契约/数值语义变更（见 `contracts/04-models.md` `C-MOD-22`），不改变 `DR-MODEL-03/07`；③ 13 条规则中 12 条「生效」、1 条「待修」（`DR-MODEL-06`→`BUG-060` open）；另有 4 条未决缺口不违反规则文本（`BUG-058`/`066`/`067`/`068` open，见 §1.3）——不得把「规则生效」误读为「无缺口」。
+
+**S1-M 批次（`ADR-0017`，未发版）对本页的影响**：新增试验性 `dvisionix.models.spec`、受控角色守卫、固定顺序链/共享双塔；仅新增 `DR-MODEL-14`，不改变 `DR-MODEL-01`～`13` 的既有语义/状态（`DR-MODEL-06` 仍因 `BUG-060` 待修）。新行为只在 `chain_model`/`shared_tower_model` 与新增组合的构建路径、`spec` API 生效；旧装配器/旧配置/旧 checkpoint/导出及旧 forward 不提高门槛。
 
 ## 1. 规则总表
 
@@ -42,6 +44,7 @@ R1-R7 的定义来自旧 CodePlan 第四章（历史来源，原文见 `docs/arc
 | `DR-MODEL-11` | 能力声明：`supported_tasks` 非空优先于 `task_type`；`task_type` 类属性不得被实例 `None` 覆盖 | 能力声明是三级契约的输入，被覆盖会误报/漏报 | `models/base.py:34-51,92-121`；`training/contract.py:94-110` | `tests/test_training/test_contracts.py:179-206` | 生效 |
 | `DR-MODEL-12` | 顶层 `import dvisionix` 不得拉起 torch/视觉重依赖；注册表只在 import 对应子模块后填充 | 惰性导入是启动性能与可选依赖降级的保证 | `dvisionix/__init__.py:30-92` | `tests/test_registry/test_registry.py`、`docs/todo/status.md` | 生效 |
 | `DR-MODEL-13` | decode 的展平索引必须 `labels = idx % C`、`loc = idx // C`（历史已修，仅作回归约束） | v1.1 曾把位置数当除数，导致标签与框同时错位 | `models/detectors/fcos.py:114-123`；`models/detectors/yolo.py:97-106` | `tests/test_models/test_decode_correctness.py` | 生效 |
+| `DR-MODEL-14` | S1-M 新链/双塔/组合使用 `spec` 四态与显式适配；仅受控构建链核对 role 向下与构造递归；旧属性精确映射、显式冲突报错、未知不猜；`chain_model` 顺序连接、`shared_tower_model` 固定双输入共享；`repeat` 独立参数、`add`/`concat` 拒绝广播/来源冲突；不建通用 DAG/命名图 | 未验证/形状相同不能替代语义；旧装配器不能被新守卫抬高门槛 | `models/spec.py`、`models/composer.py`、`registry.py`（role/`controlled_build`）、`config/schema.py`（仅新模型递归）、`docs/architecture/layers.yaml` | `tests/test_models/test_spec.py`、`tests/test_models/test_s1_composer.py`、`tests/test_models/test_s1_chain_shared.py`、`tests/test_config/test_s1_schema.py`、`tests/test_registry/test_s1_role_registry.py`、`tests/test_architecture/test_s1_layering_coverage.py` | 生效（`ADR-0017`；S1-M 获批范围已通过 task-8 独立审查（2026-12-28 最终 PASS，证据包相对标识 `delivery-evidence/S1/M/review/S1-M-r5-final-review.md`）） |
 
 ### 1.3 P2 后未决缺口（open，映射到规则/契约）
 
@@ -200,6 +203,17 @@ R1-R7 的定义来自旧 CodePlan 第四章（历史来源，原文见 `docs/arc
 | 违反后果 | 标签与框同时错位 → 所有检测指标与推理结果不可信，且训练指标正常、难以发现。 |
 | 关联 | `DR-BOX-05`、`DR-MODEL-03`、`ADR-0009`。 |
 
+### DR-MODEL-14 S1-M 规格/受控组合与固定共享双塔（实验性，旧路径不变）
+
+| 字段 | 内容 |
+|---|---|
+| 规则 | ① `dvisionix.models.spec` 的连接结果只能是 `compatible`/`adapter_required`/`incompatible`/`unverified` 四态；未声明值不得判 `compatible`，显式通配符 `"*"` 才表示任意；旧属性按声明精确映射，显式与旧属性冲突抛 `ConfigError`；Token 转图/连接必须显式 grid/prefix/order，禁止按 token 数开方猜测；`probability` 与 `raw_score` 不得直连。② 仅 `chain_model`/`shared_tower_model` 与新增组合构造器进入 `controlled_build`：核对 role 向下构建与同一 builder/registry-key 的构造递归；旧 `Registry`/`build_model`/检测器装配不进入守卫。③ `chain_model` 只做顺序连接，`adapter_required`/`incompatible`/`unverified` 在构造期失败且不自动插适配器；只在唯一上游明确通道时注入 `in_channels`/`in_channels_list`/`in_features` 并记录来源；不做 DAG/命名图/拓扑排序/多实例表。④ `shared_tower_model` 两个输入共享同一 encoder 与同一组共享层，返回按输入命名结果，不声明任务/预测/导出。⑤ `repeat` 默认独立参数；`add` 拒绝任何广播形状；`concat(dim)` 拒绝非拼接轴冲突、来源/顺序/步幅/语义不一致；`select_level`/`select` 越界/缺键明确失败。⑥ 新模型配置由 `Config.validate_schema` 递归校验（仅新类型），旧模型/官方配置零告警不变；样本配置在 `tests/fixtures/s1_m/`，不改变既有默认/官方配置。 |
+| 原因 | 形状相同不能替代语义；缺失声明/隐式适配/广播会造成静默错误；共享双塔必须保证参数只属于一份并被正确恢复；新守卫不得波及旧模型与历史 BUG-060 语义（`ADR-0016`、`ADR-0017`）。 |
+| 代码位置 | 规格/连接：`models/spec.py`；受控算子/组合/适配器/链/双塔：`models/composer.py`；角色/受控上下文：`registry.py`；仅新类型递归校验：`config/schema.py`；可选既有 neck 钩子：`models/necks/fpn.py`、`panet.py`（旧前向不变）；分层：`docs/architecture/layers.yaml`；公开导出：`models/__init__.py`；样本：`tests/fixtures/s1_m/`。 |
+| 检查方式 | 新用例：`tests/test_models/test_spec.py`、`test_s1_composer.py`、`test_s1_chain_shared.py`、`test_config/test_s1_schema.py`、`test_registry/test_s1_role_registry.py`、`test_architecture/test_s1_layering_coverage.py`；旧回归：`test_registry`、`test_head_input_style.py` 等既有套件、官方配置/全量测试；实测命令与日志在仓外 `delivery-evidence/S1/M/implementation/`。仍有机器未覆盖：角色/递归/四态语义仅对新受控路径测试，不等于旧装配器全面合规。 |
+| 违反后果 | 未知规格被误判兼容、适配/网格/值语义错接、Add/Concat 隐式广播或跨来源合并、共享参数重复/丢失、schema 半残配置绕过、旧路径被改变或性能回退。 |
+| 关联 | `C-MOD-23`、`C-REG-07`、`ADR-0017`、`DR-MODEL-01/02/04/06/10/12`；不改变 `BUG-060` 的 open 状态。 |
+
 ## 3. 与其他规则的关系
 
 - **与坐标/掩码**：`DR-BOX-04/05` 定义 decode 的输入输出坐标语义，本页 `DR-MODEL-03` 定义其调用契约；两者必须同时满足。
@@ -209,3 +223,4 @@ R1-R7 的定义来自旧 CodePlan 第四章（历史来源，原文见 `docs/arc
 - **门禁边界**：机器门禁只有 `check_layering.py`（R1-R3）+ `tests/test_model_contracts.py`（R4 签名）+ E2E 配置门禁（R6 的「可运行」部分）；`DR-MODEL-09` 另有测试夹具隔离/负向退出/不打包等专项测试补充，但无独立 AST 机器门禁。R4 放置位置、R5、R6 的测试/契约部分、R7 仍靠人工评审——**不要用「CI 绿」证明这些规则成立**。
 - **P2 语义变更（`BUG-027` fixed@4b9822a，`ADR-0015`）**：MaskFormer/Mask2Former 的 `semantic_logits` 统一为语义概率图（值域 `[0,1]`、每像素类和 1；`pred_logits`/`pred_masks` 仍 logits；`maskformer_semantic_probs`/`normalize_semantic_probs` 为唯一公式；`maskformer_decode`/`panoptic_decode`/推理回退共用）。该变更由 `C-MOD-18/22` 与 `07-inference.md` 约束，不属于 R1-R7 的违反；历史 MaskFormer 语义训练/结果不可比。
 - **未决缺口**：`BUG-058`/`060`/`066`/`067`/`068`（见 §1.3）；修复前不得在文档/测试中声称这些边界已覆盖。
+- **S1-M（`DR-MODEL-14`，`ADR-0017`）**：新增规格/受控组合/双塔规则为实验性，只在新构建路径生效；`layers.yaml` 已先登记 `spec`/`composer`（无新增例外）；旧模型与官方配置回归仍必须通过，不得把新路径测试绿当作旧路径或完整 AC 已交付。

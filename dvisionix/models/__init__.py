@@ -31,6 +31,29 @@ from .backbones import (
 )
 from .base import TASK_TYPES, BaseModel, model_task_types
 from .classifiers import LinearClassifier, MultiTaskClassifier
+from .composer import (
+    Add,
+    ChainModel,
+    Concat,
+    GlobalAvgPool,
+    Identity,
+    L2Normalize,
+    LinearProjection,
+    NativeBatchNorm2d,
+    NativeConv2d,
+    NativeFlatten,
+    NativeGelu,
+    NativeLinear,
+    NativeRelu,
+    Parallel,
+    Repeat,
+    Residual,
+    Select,
+    SelectLevel,
+    Sequential,
+    SharedTowerModel,
+    TokenToFeatureMap,
+)
 from .detectors import (
     AnchorGenerator,
     CenterNetDetector,
@@ -316,6 +339,28 @@ __all__ = [
     "InfoNCELoss",
     "OneToOneYOLOLoss",
     "YOLOv9Loss",
+    # S1-M experimental composer
+    "ChainModel",
+    "SharedTowerModel",
+    "NativeConv2d",
+    "NativeLinear",
+    "NativeBatchNorm2d",
+    "NativeRelu",
+    "NativeGelu",
+    "NativeFlatten",
+    "Identity",
+    "Sequential",
+    "Repeat",
+    "Residual",
+    "Parallel",
+    "Select",
+    "Add",
+    "Concat",
+    "SelectLevel",
+    "TokenToFeatureMap",
+    "GlobalAvgPool",
+    "LinearProjection",
+    "L2Normalize",
 ]
 
 # =============================================================================

@@ -1,0 +1,14 @@
+# S1-M 小型合成组件样例：受控 LAYERS/组合/适配器，可真实构建并前向。
+# 该配置只描述模型（无 task_type）：不进入可训练官方配置自动发现门禁。
+model:
+  type: chain_model
+  stages:
+    - role: block
+      type: sequential
+      stages:
+        - {role: operator, type: conv2d, in_channels: 3, out_channels: 8, kernel_size: 3, padding: 1}
+        - {role: operator, type: batch_norm2d, num_features: 8}
+        - {role: operator, type: gelu}
+    - {role: adapter, type: global_avg_pool}
+    - {role: adapter, type: linear_projection, out_features: 4}
+    - {role: adapter, type: l2_normalize}

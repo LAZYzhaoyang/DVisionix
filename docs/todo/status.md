@@ -9,6 +9,7 @@
 >
 > **口径说明（2026-12-15）**：以下数字为 P2 修复批次 + 本次 todo 同步实测；P2 文档批次（契约/ADR/指南/CHANGELOG）与 2026-12-15 新问题登记/审计报告正在并行合入，**文档类数字（篇数/链接/ID/清单）与 `docs/contracts/_inventory.md` 以 `python tools/check_docs.py` 与文档批次收口实测为准**（待 Lead 统一更新）。2026-12-15 真实数据审计数字另见 [real-data-audit.md](real-data-audit.md)（一次性审计实测，非状态基线）。
 > **S0 准备批次（2026-12-28）**：测试模型退出正式库、六个默认/demo 配置切换为内置组件；最新实测见 §3.1。该批次未发版、未宣称 S1/完整 AC/真实数据效果验收；S0-A 与 S0-B/C 已通过独立验收（证据包相对标识 `delivery-evidence/S0/review-BC/S0-BC-r3-final-review.md`）。
+> **S1-M 模型批次（2026-12-28）**：试验性 `spec`、受控组合/固定顺序链/固定共享双塔实现已交付，最新实测见 §3.2；S1-M 获批范围已通过 task-8 独立审查（2026-12-28 最终 PASS，证据包相对标识 `delivery-evidence/S1/M/review/S1-M-r5-final-review.md`），未发版、未交付 S1-D/T/R 或完整 AC-02/03/07，旧模型/默认配置/旧路径保持不变。
 
 ## 1. 版本与发布
 
@@ -22,18 +23,18 @@
 | 最近发布 | **v2.0.2**（2026-12-14，正确性收口；本地发布准备，未 push/未上传 PyPI） | `CHANGELOG.md` 的 `[2.0.2]` 段 |
 | 发布物 | 仍为 v2.0.2 本地构建：`dvisionix-2.0.2-py3-none-any.whl` + `dvisionix-2.0.2.tar.gz`（干净 venv 冒烟通过；构建目录不入库）；源码快照外层 `/data/lzy/DVisionix/DVisionix-v2.0.2.{bundle,tar.gz}`；v2.1 发布物尚未构建 | 发布验证实测 |
 
-## 2. 环境事实（P2 批次于 2026-12-15 复核；环境沿用 2026-12-14 实测）
+## 2. 环境事实（环境沿用 2026-12-14 实测；S1-M 数据于 2026-12-28 task-14 复核）
 
 | 项 | 值 | 验证命令 |
 |---|---|---|
 | 项目 conda 环境 | `/data/lzy/Env/condaEnvs/dvisionix`；Python **3.11.17**；torch **2.14.1+cu130**；CUDA 可用；**7** 张 RTX 5060 Ti | `$ENV/bin/python -V` / `python -c "import torch; ..."` |
 | 默认 shell python | **3.14.7**（miniconda），**无 torch / pytest / ruff** | `python -V`、`python -c "import torch"`（ModuleNotFoundError） |
 | CLI 入口 | `tools/` 10 个脚本（8 个命令行工具 + `check_docs.py`/`gen_docs_inventory.py` 两个文档工具）；8 个命令行工具 `--help` 可用（项目环境内） | `ls tools/*.py`、逐条 `python tools/<x>.py --help` |
-| 分层检查 | **195** 个文件；**5** 条登记例外共命中 **21** 次；**0** 违规（含 P2 收口 `8c2bad9` 新增的 registry→errors R2 例外；测试模型退出后扫描文件数减少） | `python tools/check_layering.py`（2026-12-28 S0-B 复核） |
-| 测试代码规模 | **149** 个测试 `.py` 文件（其中 **136** 个 `test_*.py`）；**1604** 个 `def test_`；**89** 处 `parametrize`；收集用例 **1912**（S0-A 隔离夹具 + S0-B 生产切换新增 20 个节点，6 个历史节点重命名） | 静态 grep 统计与 `pytest tests --collect-only -q`（2026-12-28 实测） |
-| 文档规模（S0 验收收尾后） | `docs/` 下 **85** 篇 md / **15,496** 行（含 archive 11、_templates 7、todo 7、decisions 17）；**当前文档 66 篇**；目录局部导航 12 个（+根 AGENTS.md）；稳定 ID **366** 个（DR 74 / ADR 16 / BUG 82 / TD 55 / LIM 20 / C 119） | `find docs -name '*.md'` / `python tools/check_docs.py --json`（2026-12-28） |
-| 库规模 | **195** 个 .py / **31,621** 行；`tools/` 10 个脚本（S0-B 删除 `dvisionix/models/toy/` 5 个文件） | `find dvisionix -name '*.py'`、`wc -l`（2026-12-28） |
-| 注册表规模（**运行时实测**，import 触发模块后） | 13 个 Registry：MODELS **30** / BACKBONES 26 / NECKS 6 / HEADS **81** / LAYERS 58 / DATASETS 23 / TRANSFORMS 40 / TASKS 8 / LOSSES 48（含 `GridDetectionLoss`/`grid_detection`、`fcos_detection`）/ **METRICS 41** / EXPORTERS 2 / OPTIMIZERS 4 / SCHEDULERS 9；合计 **376 条注册 / 192 个唯一实现**（按对象 id 去重）；S0-B 退出 MODELS 6 键（`SimpleCNN`/`simple_cnn`、`SimpleSegmentationModel`/`simple_segmentation`、`GridDetectionModel`/`grid_detection`）与 HEADS 2 键（`DetHead`/`det_head`） | 项目环境 introspection（2026-12-28 S0-B 复算） |
+| 分层检查 | **197** 个文件；**5** 条登记例外共命中 **21** 次；**0** 违规（S1-M 新增 `models/spec.py`/`models/composer.py` 均已登记并实际计入；无新增例外） | `python tools/check_layering.py`（2026-12-28 S1-M 实测） |
+| 测试代码规模 | **155** 个测试 `.py` 文件（其中 **142** 个 `test_*.py`）；**1692** 个 `def test_`；**106** 处 `parametrize`；收集用例 **2102**（S1-M 6 个测试文件 / **88** 个 `def test_` / **17** 处 parametrize / **190** 个收集节点；task-7 初始交付时为 1667 / 95 / 2012，S1-M 为 63 / 6 / 100，见 §3.2/§6） | 静态 grep 统计与 `pytest tests --collect-only -q`（2026-12-28 task-13 后复算；计数含缩进测试方法） |
+| 文档规模（S1-M 文档同步后） | `docs/` 下 **86** 篇 md / **15,680** 行（含 archive 11、_templates 7、todo 7、decisions 18）；**当前文档 67 篇**；目录局部导航 12 个（+根 AGENTS.md）；稳定 ID **370** 个（DR 75 / ADR 17 / BUG 82 / TD 55 / LIM 20 / C 121）；inventory **492** 行 | `find docs -name '*.md'` / `python tools/check_docs.py --json` / `gen_docs_inventory`（2026-12-28 task-14 后复算；task-15 文档回填后行数 +1） |
+| 库规模 | **197** 个 .py / **36,355** 行；`tools/` 10 个脚本（S1-M 新增 `dvisionix/models/spec.py`、`dvisionix/models/composer.py`） | `find dvisionix -name '*.py'`、`wc -l`（2026-12-28 task-13 后复算） |
+| 注册表规模（**运行时实测**，import 触发模块后） | 13 个 Registry：MODELS **34** / BACKBONES 26 / NECKS 6 / HEADS **81** / LAYERS **96** / DATASETS 23 / TRANSFORMS 40 / TASKS 8 / LOSSES 48（含 `GridDetectionLoss`/`grid_detection`、`fcos_detection`）/ **METRICS 41** / EXPORTERS 2 / OPTIMIZERS 4 / SCHEDULERS 9；合计 **418 条注册 / 213 个唯一实现**（按对象 id 去重）；S1-M 新增 MODELS 4 键（`ChainModel`/`chain_model`、`SharedTowerModel`/`shared_tower_model`）与 LAYERS 38 键（6 原生 + 8 组合 + 5 适配器，各双键）；S0 基线为 MODELS 30 / LAYERS 58 / 376 条 / 192 唯一实现 | 项目环境 introspection（2026-12-28 S1-M 复算；`delivery-evidence/S1/M/implementation/registry-counts.txt`） |
 | 真实数据（仓库外只读） | `project/data/` 4 套：cls / det / multicls / seg（样本 2210 / 1646 / 2458 / 766；默认 ratio 0.8/0.2 seed 42 → 1768/442、1317/329、1967/491、613/153；det 10014 框 / 20 类、seg 4348 polygon / 18 类含 `__background__`）；det 624/1646 JSON 含 `pred_score` 伪标签（37.9%；3223/10014 框）；近重复 group 审计（默认 ratio）：跨 split group/总 group = cls 176/200、det 134/172、multicls 66/66、seg 10/19；**2026-12-15 真实数据审计**：默认 spec 未启用 `group_by`/`pred_score_min`/`exclude_background`；内容级精确重复 sha256：cls 13 组/26、det 0、multicls 263 组/526（logo 38.1%）、seg 8 组/16；seg 默认 mIoU 0.1702 vs `exclude_background` 0.1278；`group_by=filename` 后跨 split 均→0；`group_by=dir` 在 cls/multicls 产生空 val 且 `check_dataset` 仍 ok=true；4 套 `check_dataset` exit 0、尺寸不一致=0；split 指纹可构建；det group 分层生效；**不能宣称 baseline 可信**（详见 [real-data-audit.md](real-data-audit.md)） | P2/P1 只读审计 + 2026-12-15 只读审计（`tools/check_dataset.py`、`/tmp/v21_audit/`，不写数据；数字为一次性审计实测，非状态基线） |
 | 惰性导入事实 | 仅 `import dvisionix` 时 10 个注册表均为 0；使用注册表前必须 import 对应子模块（`models`/`training`/`data`/`metrics`/`export`） | P1 introspection（P2 未改变） |
 
@@ -77,6 +78,26 @@
 >
 > **独立验收（2026-12-28）**：S0-A 与 S0-B/C 均 **PASS**（S0-B/C 无 P0/P1/P2；证据包相对标识 `delivery-evidence/S0/review-BC/S0-BC-r3-final-review.md`）。独立复验摘要：全量非 slow 1884 passed / 1 skipped / 27 deselected、E2E 24 passed、打包 6 passed、负向退出/六配置/新模板 save-resume 通过、文档门禁通过。验收仅覆盖已批准 S0 范围，不批准 S1 API/DVX 规格、旧 DVX 切换、训练核心或发布计划变更；S0 实现与独立验收不等于发布。
 
+### 3.2 S1-M 模型批次实测（2026-12-28，项目 conda 环境，未发版；task-7 基线 + task-9/task-13 修复复测）
+
+| 验证 | 实测结果（来源） |
+|---|---|
+| 全量 pytest（task-7 历史含 slow；task-13 最新仅非 slow） | **task-7 历史全量（含 slow）**：2011 passed / 1 skipped / 0 failed，125 warnings，628.00s；覆盖率 **91.32% ≥ 90%**；收集 **2012**（`python -m pytest tests -q --cov=dvisionix --cov-report=term --cov-fail-under=90`，证据 `delivery-evidence/S1/M/implementation/full-pytest-final.log`）；**task-9/task-13 修复后最新实测（仅 `-m "not slow"`）**：**2074 passed / 1 skipped / 27 deselected**，125 warnings，229.17s；收集 **2102**（证据 `delivery-evidence/S1/M/repair-r2/gates-full-nonslow.txt`）；**含 slow/覆盖率本轮未重跑，不得把非 slow 数字称全量** |
+| 新增 S1-M 测试 | 6 个测试文件、**190** 个收集节点（task-7 基线 100；task-9 P2 修复 +51；task-13 语义通配回归 +39：直接 23 + 真实链 16）；覆盖 spec 四态/旧属性冲突、组合/适配器/Repeat 独立/Add-Concat 反例与梯度、骨干→颈→头（FPN/PANet）顺序链、双塔共享与保存恢复、反向依赖/递归、schema 递归校验、分层覆盖，以及 semantic=ANY 来源/目标两方向、UNKNOWN/None、直接与真实 chain 正反例；最终聚焦 **190 passed**（4.52s，证据 `delivery-evidence/S1/M/repair-r2/gates-focused.txt`）；task-8 独立复验同值 **190 passed**（5.91s，`delivery-evidence/S1/M/review/r4-task13-tests.txt`） |
+| 旧路径回归聚焦 | `tests/test_registry`、`tests/test_config`、`tests/test_models/test_head_input_style.py`、`tests/test_models/test_yolov9_aux_stride.py`、`tests/test_models/test_panet_same_stride.py`、`tests/test_model_contracts.py`、`tests/test_architecture`：**288 passed**（12.31s；task-7 时旧清单 209 passed；本次包含完整 registry/config 目录与架构分层，含官方配置 schema 零告警与旧 registry/异常/head stride/BUG-060/PANet 路径，证据 `delivery-evidence/S1/M/repair-r2/gates-focused.txt`）；task-8 独立复验 **288 passed**（19.46s，`delivery-evidence/S1/M/review/r4-task13-tests.txt`） |
+| 官方配置 E2E | **task-7 历史**：`tests/test_e2e_configs.py`：**24 passed**（task-7 全量最终运行包含并通过；单独复跑 341.52s 为 FPN/PANet 颈钩子加入前的同配置运行；17 个官方配置含 3 个 demo，未新增 configs/** 配置）；task-9/task-13 修复后未重跑 |
+| 打包契约 | `tests/test_packaging.py`：**6 passed**（6.56s；task-13 最终复跑，发行物不含新增测试夹具/旧 Toy、干净安装探针通过；证据 `delivery-evidence/S1/M/repair-r2/gates-focused.txt`） |
+| ruff / black | task-13 最终通过：`ruff check dvisionix tools tests` 0 error；`black --check dvisionix tools tests` 362 files unchanged（证据 `delivery-evidence/S1/M/repair-r2/gates-lint.txt`） |
+| 分层 / 文档 / 清单 | `check_layering` **197 文件 / 5 例外 21 命中 / 0 违规**（新增 `models/spec.py`、`models/composer.py` 均被登记并实际计入）；`check_docs` 0 error / 0 warning；`gen_docs_inventory --check` 通过（492 行，13 注册表 / 418 条 / 213 唯一实现；task-13 重生成仅时间戳 + 测试静态计数，无注册键/API 变化）；`git diff --check` 通过（证据 `delivery-evidence/S1/M/repair-r2/gates-docs.txt`） |
+| 旧 resolved 配置对照 | **task-7 历史**：27 个 `configs/**` YAML 的 `Config.from_yaml` 规范化 JSON sha256 与 S1-M 基线副本完全一致（`43f0a85c...`）；`configs/**`、`dvisionix/config/config.py` 与默认配置文件未改；对照脚本/输出见 `delivery-evidence/S1/M/implementation/baseline-measure.txt`、`current-measure.txt`、`perf-rounds-40.txt`；task-9/task-13 修复后未重跑（两轮均未改旧配置路径） |
+| 旧模型前向/性能 | **task-7 历史**：40 次重复 × 3 轮交替（1 线程，`torch.manual_seed(1234)`；基线副本确认为 58 LAYERS/30 MODELS 旧实现、当前 96/34）：detection 中位基线 3.9627ms → 当前 3.8651ms；classification 中位基线 4.9344ms → 当前 4.9385ms；两模型 state_dict 哈希在基线与当前完全一致；旧模型 forward 代码未改，仅 FPN/PANet 增加可选 spec 钩子（旧装配/前向不变）；将 `spec.describe_module`/`check_connection` 置为抛错后旧 detection/classification 前向仍通过（旧 forward 不调用 spec、无每步规格开销）；task-9/task-13 修复后未重跑，两轮未改旧模型 forward/装配 |
+| 旧路径隔离/范围 | `Checkpoint`/训练核心/数据/推理/导出/默认与官方配置未改；`configs/` 无新增；task-9 仅改新 `spec`/`composer` 与 3 个新测试文件，task-13 仅改新 `models/spec.py`、`test_spec.py`、`test_s1_chain_shared.py`，并增量更新本页 §3.2 与生成清单；无新注册表、无新依赖、无 layering exception；未改 `composer.py`、S1-D 入口与 `"any"` 别名 |
+| mypy（信息性） | 本轮未复跑（S0 基线 165 errors / 55 files 保留为信息性非阻断背景） |
+
+> **未验证/不支持声明**：本批未运行真实数据集训练/效果/完整 GPU 或 NCCL 矩阵；未做发布/上传；S1-D/T/R、完整 AC-02/03/07、通用 DAG/命名图/多实例表、C++ Runtime、检索/向量库均未实现/未批准。新模型（`chain_model`/`shared_tower_model`）不声明任务/预测/导出能力，样例配置在 `tests/fixtures/s1_m/` 且不进入可训练官方配置发现范围。task-9/task-13 修复后仅重跑上表“最新”项；task-7 历史项（含 slow/覆盖率/E2E/旧配置哈希/旧模型性能）未重跑，不当作本轮最新结果。
+>
+> **独立审查（2026-12-28）**：task-8 对 S1-M 获批范围最终 **PASS**（代码无未关闭 P1/P2；证据包相对标识 `delivery-evidence/S1/M/review/S1-M-r5-final-review.md`）。独立专项复验 S1-M 6 个测试文件 **190 passed**、旧路径聚焦 **288 passed**、打包 6 passed、docs/tools 16 passed，文档/清单/分层/lint/diff 门禁通过；审查员未重跑全量 non-slow（最新 **2074 passed / 1 skipped / 27 deselected** 为执行者实测，见 §3.2/§5）与含 slow/覆盖率（task-7 历史 **2011 passed / 1 skipped、91.32%**，task-9/task-13 修复后未复跑）；E2E 24 为 task-7 修复前历史。本结论仅覆盖 S1-M 获批范围与实验性接口，不表示 S1-D/T/R、完整 AC-02/03/07、真实数据、GPU/NCCL 或发布通过；本页 §3.2 执行者专项与 task-7 历史实测仍按原标签区分。
+
 ## 4. 已知阻塞与高风险（详见 [bugs.md](bugs.md)）
 
 - **P0 级**：无（原 v2.0.2 批次 10 条已 fixed；新登记无 P0）。
@@ -94,16 +115,16 @@
 
 | 门禁 | 当前状态 | 备注 |
 |---|---|---|
-| ruff / black | ✅ 全绿（2026-12-15 复核：ruff 0.17.0 / black 26.10.1，`354 files would be left unchanged`） | 见第 3 节 |
-| pytest 全量（含 slow） | ✅ **1911 passed / 1 skipped**（366.55s；覆盖率 92.28% ≥90）；P2 批次旧值 1880/1（191.30s）保留作历史 | `python -m pytest tests -q --cov=dvisionix --cov-report=term --cov-fail-under=90`（2026-12-28） |
+| ruff / black | ✅ 全绿（2026-12-28 task-13 最终复核：`ruff check dvisionix tools tests` 通过；`black --check` 362 files unchanged；ruff/CI 版本双源仍待收口） | 见 §3.2；`delivery-evidence/S1/M/repair-r2/gates-lint.txt` |
+| pytest 全量（含 slow） | ⚠️ **不能作为当前全量门禁结论**：task-7 历史全量 2011 passed / 1 skipped（628.00s；覆盖率 **91.32% ≥90**；收集 2012）；task-9/task-13 修复后**未复跑含 slow/覆盖率**；最新仅非 slow **2074 passed / 1 skipped / 27 deselected**（229.17s，125 warnings，收集 2102；执行者实测，见 §3.2）；S0 旧值 1911/1（366.55s）见 §3.1 | task-7 命令 `python -m pytest tests -q --cov=dvisionix --cov-report=term --cov-fail-under=90`；最新非 slow 证据 `delivery-evidence/S1/M/repair-r2/gates-full-nonslow.txt`（2026-12-28）；task-8 独立 PASS 仅复验 190+288 专项（未重跑全量/覆盖率；`delivery-evidence/S1/M/review/S1-M-r5-final-review.md`） |
 | 2 卡 NCCL 真机回归 | ✅ 2026-12-15：检测训练通过；分类+EMA `save_final` 仅 rank0 写 `ema_last.pt`（4,588,653 B / 22 键 / CPU float32 / 可加载），非 rank0 日志跳过 | P2 批次人工记录；GPU 专属路径不进 CPU CI（`TD-023`） |
-| 分层检查 | ✅ 200 文件 / 5 例外 21 命中 / 0 违规 | `tools/check_layering.py`（2026-12-15 复核；含 `8c2bad9` R2 例外） |
-| 文档检查 | ✅ 0 错误 0 警告（66 篇当前文档 / 1262 链接 / 366 ID / 12 局部导航；`stale_claim_findings=0`） | `python tools/check_docs.py`（2026-12-28 S0-C 实测） |
-| 文档清单漂移 | ✅ `python tools/gen_docs_inventory.py --check` 通过（471 行，已随 S0-C 重生成；13 注册表/376 键/192 唯一实现；METRICS 41） | `python tools/gen_docs_inventory.py --check`（2026-12-28） |
-| 打包契约 | ✅ 6 passed（7.65s；S0-B 单独复跑，含发行物无已退出 Toy/干净安装探针） | `python -m pytest tests/test_packaging.py -q`（2026-12-28） |
+| 分层检查 | ✅ **197** 文件 / 5 例外 21 命中 / 0 违规（新增 `spec`/`composer` 已登记并计入） | `tools/check_layering.py`（2026-12-28 task-14 复测；`delivery-evidence/S1/M/status-closeout/gates.txt`） |
+| 文档检查 | ✅ 0 错误 0 警告（67 篇当前文档 / 1287 链接 / 370 ID / 12 局部导航；`stale_claim_findings=0`） | `python tools/check_docs.py`（2026-12-28 task-14 复测；`delivery-evidence/S1/M/status-closeout/gates.txt`） |
+| 文档清单漂移 | ✅ `python tools/gen_docs_inventory.py --check` 通过（**492 行**，task-13 重生成；13 注册表/**418 条 / 213 唯一实现**；METRICS 41） | `python tools/gen_docs_inventory.py --check`（2026-12-28 task-14 复测；`delivery-evidence/S1/M/status-closeout/gates.txt`） |
+| 打包契约 | ✅ 6 passed（6.56s；task-13 最终复跑，发行物无新夹具/旧 Toy、干净安装探针通过） | `python -m pytest tests/test_packaging.py -q`（2026-12-28 task-13；`delivery-evidence/S1/M/repair-r2/gates-focused.txt`） |
 | 真实数据只读回归 | ✅ 4 套 `check_dataset` exit 0；尺寸不一致=0；split 指纹可构建（2210/1646/2458/766 样本）；det group 分层生效；`tests/test_data/test_acceptance_real_data.py` **8 passed**（本机有数据时；CI 无数据仍 skip，`TD-029`）；默认 spec 未治理 → 不能宣称 baseline 可信（2026-12-15 审计，见 [real-data-audit.md](real-data-audit.md)） | 2026-12-15 本机只读（不写数据） |
 | 发布门禁 | v2.0.2 工程部分 ✅（`ADR-0014`）；**v2.1 发布门禁未达成**：真实数据治理配置固化 + `RM-v2.1-09`（4 套 baseline 可复现 + eval 报告 + 口径 ADR）**已暂缓（用户 2026-12-15）**；新登记 `BUG-056`…`BUG-082`（P1 8 / P2 19）未修；版本暂不决定 → v2.1 不满足发布门禁；见 [real-data-audit.md](real-data-audit.md) §6/§8 | [roadmap.md](roadmap.md) §3；[real-data-audit.md](real-data-audit.md) |
-| 覆盖率 / mypy | S0-B 本地实测覆盖率 **92.28% ≥90**（2026-12-28；CI 仍为发布权威）；mypy **165 errors / 55 files**（信息性、非阻断，S0-B 实测）；旧基线/CI 注释不一致仍记 `BUG-081` open（暂缓修复） | 见 §3.1；`BUG-081` |
+| 覆盖率 / mypy | **task-7 历史覆盖率 91.32% ≥90**（2026-12-28；task-9/task-13 修复后未复跑覆盖率，**不能作为当前覆盖率门禁结论**；CI 仍为发布权威）；mypy 本轮未复跑（S0 基线 165 errors / 55 files 信息性、非阻断）；旧基线/CI 注释不一致仍记 `BUG-081` open（暂缓修复） | 见 §3.2；`BUG-081`；覆盖率历史证据 `delivery-evidence/S1/M/implementation/full-pytest-final.log` |
 
 ## 6. 更新记录
 
@@ -125,3 +146,8 @@
 | 2026-12-15 | **P2 文档同步 + 新问题登记收口**：A/B/C/D 四路完成 P2 的 CHANGELOG `[Unreleased]` 段 + ADR-0015、契约/领域规则（70 条规则 65 生效/5 待修）、指南/架构、`check_docs` 的 `artifact_rank_guard` 规则反转、inventory 重生成（475 行）；`docs/README` 登记 `real-data-audit.md` 与 ADR-0015；`status` 基线/计数收口（82 篇文档/63 当前/365 ID/1168 链接） | P2 文档同步实测（`check_docs` 0/0、`inventory --check`、`test_tools`） |
 | 2026-12-15 | **2026-12-15 新问题登记 + 真实数据审计报告（只读）**：`bugs.md` §5 将占位替换为正式批次 `BUG-056`…`BUG-082`（27 条：P1 8 / P2 19，全部 open、暂缓修复；原 55 条全部 fixed；总 82 = fixed 55 / open 27）；新增 [real-data-audit.md](real-data-audit.md)（4 套数据盘点、默认未启用治理、内容精确重复、`group_by: dir` 空 val、`pred_score` 阈值 sweep、1 epoch 冒烟、可信度结论「不能宣称 baseline 可信」、v2.1 门禁差距、决策记录）；`roadmap.md` 记 v2.1 暂缓 / `RM-v2.1-09` 暂缓 / 新问题批次 `RM-v2.1-10`（暂缓排期）；`tech-debt.md` 新增 TD-055 并更新 TD-050/TD-052/TD-007；`unimplemented.md` LIM-007 关联 `BUG-059`；`README.md` 计数与文件清单；**用户 2026-12-15 决定：新问题暂缓修复、v2.1 治理与 baseline 暂缓、版本暂不决定** | 2026-12-15 新问题登记 / 真实数据审计 / 用户决策 |
 | 2026-12-28 | **S0 准备批次（S0-A 测试夹具 + S0-B 生产 Toy 退出/默认配置切换）+ S0-C 文档同步 + S0 验收收尾**：删除 `dvisionix.models.toy`，退出 MODELS 6 键/HEADS 2 键；六默认/demo 配置改用内置 MobileNetV3/MiT/sequential+PANet+YOLO（检测显式 `yolo_detection`），默认 head 由 `model.num_classes` 注入；保留 `GridAssigner`/`GridDetectionLoss`/FCOS/裸 `DetectionTask` 默认损失；新增测试夹具隔离/负向退出/六配置 CPU 离线/打包 no-toy 测试；全量 1911 passed/1 skipped、覆盖率 92.28%、E2E 24 passed、打包 6 passed、check_layering/check_docs/inventory --check 通过；**S0-A 与 S0-B/C 已通过独立验收（2026-12-28；证据包 `delivery-evidence/S0/review-BC/S0-BC-r3-final-review.md`）；未发版、未交付 S1/完整 AC、未跑真实数据集** | S0-B/S0-C 实测与独立审查（本机项目环境） |
+| 2026-12-28 | **S1-M 模型批次（C1–C4，实验性；task-7 初始交付历史）**：新增 `dvisionix.models.spec`（四态连接/旧属性映射/可选钩子）、`Registry` 可选 role 与受控构建守卫、`LAYERS` 原生/组合/适配器、固定 `chain_model`/`shared_tower_model`、既有 FPN/PANet 可选颈链钩子；仅新模型递归 schema；新增 6 个测试文件 100 节点、3 个合成 YAML 样例；新增 ADR-0017、`C-MOD-23`、`C-REG-07`、`DR-MODEL-14`；全量 2011 passed / 1 skipped（628.00s，覆盖率 91.32%）、新增 100 passed、旧聚焦 209 passed、E2E 24 passed、打包 6 passed、ruff/black 通过、layering 197 文件 0 违规、docs/inventory --check 通过；旧 resolved 配置哈希一致、旧模型 state 哈希一致、旧 forward 不调用 spec；**实现交付时待 task-8 独立审查（后续已独立 PASS，见 §3.2 与 task-15 行）；未发版、未交付 S1-D/T/R 或完整 AC、未跑真实数据/完整 GPU 矩阵、未改默认/官方配置**；本条为 task-7 初始交付历史，其后 task-9/task-13 修复与最新计数见后续行 | S1-M 实测（`delivery-evidence/S1/M/implementation/`） |
+| 2026-12-28 | **S1-M P2 修复（task-9）与清单同步（task-10）**：修复 FeatureSpec/TensorSpec 方向性/未知证据（source/space、grid、items、value_range 方向包含、value_semantics/normalization unknown、TensorSpec rank/shape/dtype/divisible_by/spatial_rule）与 Concat 任意已支持 dim 的静态推导（只更新拼接轴，非拼接轴冲突/不可推导拒绝）；新增 51 个直接与真实链测试（S1-M 151 passed）；全量非 slow 2035 passed / 1 skipped / 27 deselected（执行者实测，未重跑 slow/覆盖率）；旧路径聚焦 288 passed；inventory 由生成器重生成（仅行号/静态计数与时间戳，无注册键/API 变化）；证据 `delivery-evidence/S1/M/repair/`、`inventory-refresh/` | task-9/task-10 实测 |
+| 2026-12-28 | **S1-M 残余 P2 修复（task-13）与验收统计同步**：`check_connection` 在来源/目标 semantic=ANY 时仍按目标已知结构语义与显式字段核验（feature_map stride/num_levels、spatial_tokens prefix/order，UNKNOWN/缺失不判 compatible）；新增 39 个直接与真实链节点（S1-M 190 passed）；全量非 slow 2074 passed / 1 skipped / 27 deselected（执行者实测，未重跑 slow/覆盖率）；旧路径聚焦 288 passed、打包 6 passed；inventory 重生成（静态 `def test_` 1692 / parametrize 106，无注册键/API 变化）；status §3.2 标注 task-7 历史与最新数字；证据 `delivery-evidence/S1/M/repair-r2/` | task-13 实测 |
+| 2026-12-28 | **S1-M 状态收尾（task-14）**：将 §2 测试/库规模与 §5 当前门禁改为 task-13 后实测（collect 2102、总 def test 1692、parametrize 106、S1-M 6 文件 88/17/190、库 36,355 行）；§5 pytest 全量/覆盖率仅保留 task-7 历史并明确修复后未复跑、最新仅非 slow；§6 保留 task-7 初始交付并补 task-9/10/13 记录；无源码/配置/测试变更，文档/清单/分层/diff 门禁通过；task-8 最终 verdict 当时待发布（后续 task-15 已回填独立 PASS，见下条） | task-14 实测（`delivery-evidence/S1/M/status-closeout/`） |
+| 2026-12-28 | **S1-M 验收状态回填（task-15，仅文档）**：task-8 对 S1-M 获批范围最终 PASS（证据包相对标识 `delivery-evidence/S1/M/review/S1-M-r5-final-review.md`）；仅在 ADR-0017 状态、05-next-stage S1-M 进度句、CHANGELOG 与 status 待审处准确回填独立通过，保留 task-7 全量/覆盖率历史标签、最新非 slow 2074 passed / 1 skipped / 27 deselected 与独立专项 190+288；未改设计条文/代码/配置/测试/生成清单；文档/清单/分层/diff 门禁通过；证据 `delivery-evidence/S1/M/closeout/` | task-15 收尾（`delivery-evidence/S1/M/closeout/`） |
