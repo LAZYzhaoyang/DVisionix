@@ -1,9 +1,10 @@
 # -*- coding: utf-8 -*-
 # 作者: Zhaoyang Li
 # 用途: DVX 数据集规格草稿生成器（契约 P1-8）。
-"""DVX 数据集 ``dvx_dataset.yaml`` 草稿生成器（契约 P1-8）。
+"""DVX v2 数据集 ``dvx_dataset.yaml`` 草稿生成器（唯一 v2 格式）。
 
-只做"只读扫描 + 生成草稿"，**绝不**移动/改名/删除任何图片或 JSON：
+只做"只读扫描 + 生成 v2 草稿"，**绝不**移动/改名/删除任何图片或 JSON，也不读取/迁移
+旧 v1 spec：
 
 - 自动推断 ``layout``：存在与图片同名的 ``<stem>.json`` -> ``labelme``，
   否则 -> ``folder_per_class``；显式 ``--layout`` 优先（与推断不一致时提示）。
@@ -45,17 +46,22 @@ _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
-from dvisionix.data.spec.schema import (  # noqa: E402
-    DATA_TYPE_LAYOUTS,
-    DATA_TYPES,
-    LAYOUTS,
-    SEGMENTATION_BACKGROUND_CLASS,
-)
+from dvisionix.data.spec.v2.schema import SEGMENTATION_BACKGROUND_CLASS  # noqa: E402
 from dvisionix.errors import DatasetSpecError, DVisionixError  # noqa: E402
 
-#: 参与草稿统计/类别推断的图片扩展名（与 ParseConfig 默认值一致）
+#: CLI 仍使用 v1 习惯的 data/layout 名称；草稿只输出 v2 结构（source.format/layout）。
+DATA_TYPES = ("classification", "multi_task_classification", "detection", "segmentation")
+LAYOUTS = ("folder_per_class", "labelme")
+DATA_TYPE_LAYOUTS = {
+    "classification": ("folder_per_class",),
+    "multi_task_classification": ("folder_per_class",),
+    "detection": ("labelme",),
+    "segmentation": ("labelme",),
+}
+
+#: 参与草稿统计/类别推断的图片扩展名（v2 source.image_ext 默认值）
 IMAGE_EXTENSIONS = frozenset({".jpg", ".jpeg", ".png", ".bmp"})
-#: 默认忽略的 labelme 标签（与 ParseConfig 默认值一致）
+#: 默认忽略的 labelme 标签（v2 source.labelme.ignore_labels 默认值）
 DEFAULT_IGNORE_LABELS = frozenset({"__ignore__", "__background__"})
 
 
@@ -183,17 +189,40 @@ def _run(args: argparse.Namespace) -> int:
             )
         root_value = _root_relative_to(root, out_path)
     else:
-        root_value = root
+        # v2 root 必须相对 spec 所在目录；stdout 草稿以当前目录为落点。
+        root_value = os.path.relpath(root, os.curdir).replace(os.sep, "/") or "."
 
+    image_ext = sorted(IMAGE_EXTENSIONS)
     document: dict[str, Any] = {
-        "version": 1,
-        "data_type": args.data_type,
-        "layout": layout,
+        "version": 2,
+        "name": os.path.basename(os.path.normpath(root)) or "dataset",
         "root": root_value,
+        "media": {"type": "image"},
     }
+    if layout == "labelme":
+        shape_types = ["rectangle"] if args.data_type == "detection" else ["polygon"]
+        document["source"] = {
+            "format": "labelme",
+            "layout": "labelme",
+            "recursive": True,
+            "image_ext": image_ext,
+            "labelme": {
+                "shape_types": shape_types,
+                "ignore_labels": ["__ignore__", "__background__"],
+                "image_data": "ignore",
+            },
+        }
+    else:
+        document["source"] = {
+            "format": "folder",
+            "layout": "per_class",
+            "recursive": True,
+            "image_ext": image_ext,
+        }
 
     if args.data_type == "multi_task_classification":
         tasks = _discover_tasks(root, args.task_dir)
+        document["semantics"] = {"annotations": ["class"]}
         document["tasks"] = [
             {"name": name, "path": rel_path, "classes": classes}
             for name, rel_path, classes in tasks
@@ -215,13 +244,16 @@ def _run(args: argparse.Namespace) -> int:
             # BUG-009 / DR-DATA-01：分割 0 号必须是 __background__（栅格化背景填 0）
             classes = _with_segmentation_background(classes)
         document["classes"] = classes
+        if args.data_type == "detection":
+            document["semantics"] = {"annotations": ["box"]}
+        elif args.data_type == "segmentation":
+            document["semantics"] = {"annotations": ["polygon"], "ignore_index": 255}
+        else:
+            document["semantics"] = {"annotations": ["class"]}
         _print_class_stats(source, classes, image_count)
         if layout == "labelme":
             _warn_labelme_shape_types(args.data_type, shape_types, json_count, image_count)
 
-    if args.data_type == "segmentation":
-        document["seg_mode"] = "semantic"
-        document["ignore_index"] = 255
     document["splits"] = _default_splits(args.data_type)
 
     text = _render_yaml(document)
@@ -415,16 +447,15 @@ def _load_json(json_path: str) -> dict[str, Any]:
 
 
 def _default_splits(data_type: str) -> dict[str, Any]:
-    """按数据类型给出切分默认值（与 schema.py 的默认值保持一致）。"""
-    splits: dict[str, Any] = {
-        "mode": "ratio",
-        "ratio": {"train": 0.8, "val": 0.2},
+    """v2 group_ratio 默认切分（分类/多任务按类分层，检测/分割不分层）。"""
+    return {
+        "type": "group_ratio",
+        "ratios": {"train": 0.8, "val": 0.2},
         "seed": 42,
+        "stratify": (
+            "class" if data_type in ("classification", "multi_task_classification") else "none"
+        ),
     }
-    splits["stratify"] = (
-        "class" if data_type != "detection" and data_type != "segmentation" else "none"
-    )
-    return splits
 
 
 def _render_yaml(document: dict[str, Any]) -> str:
@@ -436,7 +467,7 @@ def _render_yaml(document: dict[str, Any]) -> str:
         default_flow_style=None,
     )
     lines = [
-        "# DVX 数据集规格草稿（由 tools/init_dataset.py 生成；已扫描目录，未改动任何文件）",
+        "# DVX v2 数据集规格草稿（由 tools/init_dataset.py 生成；已扫描目录，未改动任何文件）",
         body.rstrip("\n"),
         f"# {REMINDER}",
         "",

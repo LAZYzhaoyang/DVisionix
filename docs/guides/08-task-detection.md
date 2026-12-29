@@ -18,7 +18,7 @@
 ## 2. 前置条件
 
 - 项目环境：`conda activate dvisionix`；本机可直接用 `/data/lzy/Env/condaEnvs/dvisionix/bin/python`。示例均为**最小形态**，可直接改路径运行。
-- 数据二选一：**DVX 检测规格**（`data_type: detection` + `layout: labelme`，推荐）或编程式 `CustomDataset`（内存样本，最小样本写法见 §3.3）。
+- 数据二选一：**DVX v2 检测规格**（`semantics.annotations: [box]` + `source.format: labelme` + `source.labelme.shape_types: [rectangle]`，推荐）或编程式 `CustomDataset`（内存样本，最小样本写法见 §3.3）。
 - `model.num_classes` 必须等于数据集类别数（DVX 取 spec 的 `classes` 长度），否则训练开始前 `TaskDataMismatchError` 直接拦下。
 
 ```bash
@@ -44,25 +44,32 @@ collate 必须用 `detection_collate`：`image` stack，`boxes`/`labels` 保留*
 
 ### 3.2 labelme 检测数据（DVX）
 
-- 图片与同名 `<stem>.json` 同目录；`parse.labelme.shape_types` 默认 `{rectangle: detection, polygon: segmentation}`，检测**只保留矩形**，多边形计入 `skipped_shapes`；`ignore_labels` 默认丢弃 `__ignore__`/`__background__`。
+- 图片与同名 `<stem>.json` 同目录；`source.labelme.shape_types: [rectangle]` **必填**，检测**只保留矩形**，多边形计入 `skipped_shapes`；`ignore_labels` 默认丢弃 `__ignore__`/`__background__`。
 - `"shapes": []` 是合法负样本；缺同名 JSON 的图片被跳过并在扫描结束**汇总告警一次**。
 - `classes` 的顺序就是 label id，重名/未知 label 报错；改顺序等于改标签语义（高风险）。
-- JSON 的 `imageWidth/Height` 与图片实际尺寸**默认会被校验**（P2 起，`BUG-052` fixed）：`parse.labelme.image_size_check` 默认 `error`，不一致扫描期抛 `AnnotationError`（含声明/实际尺寸）；`warn` 汇总告警并写 `meta`；`ignore` 保留旧行为。`check_dataset` 即使 spec 设 `ignore` 也强制审计并计入 errors、exit 1——真实数据先跑 `python tools/check_dataset.py --spec <spec> --split-preview`。
-- **伪标签框**：自动标注留下的 `pred_score` 默认不过滤；用 `--pred-score-min 0.5` 先审计过滤后保留比例，确认数据质量后在 spec 写 `parse.labelme.pred_score_min`（见 [04-datasets.md](04-datasets.md) §4.7）。注意：即使 `pred_score_min: null`，带 `pred_score` 的形状也会被强制校验为 `[0,1]`（`BUG-061` open）；阈值语义/审计仍不充分（`BUG-078` open）。
-- **检测切分**：`splits.stratify: class`（P2 起，`BUG-051` fixed）按「主类 + 框数分箱（0/1/2/3/4+；空标注单独成组）」分层，不再退化为随机；`SplitResult` 带 `fingerprint`/`sample_count`，数据增删/改名/换序后旧切分加载期抛 `SplitError`（见 [04-datasets.md](04-datasets.md) §4.4）。
+- JSON 的 `imageWidth/Height` 与图片实际尺寸**默认会被校验**（`BUG-052` 语义保留）：v2 `source.labelme.image_size_check` 默认 `error`，不一致读取期抛 `AnnotationError`（含声明/实际尺寸）；`warn` 汇总告警并写 `SampleRef.meta`；`ignore` 不校验。`check_dataset` 即使 spec 设 `ignore` 也强制审计并计入 errors、exit 1——真实数据先跑 `python tools/check_dataset.py --spec <spec> --split-preview`。
+- **伪标签框**：自动标注留下的 `pred_score` 默认不过滤；用 `--pred-score-min 0.5` 先审计过滤后保留比例，确认数据质量后在 spec 写 `source.labelme.pred_score_min`（见 [04-datasets.md](04-datasets.md) §4.2）。注意：即使 `pred_score_min: null`，带 `pred_score` 的形状也会被强制校验为 `[0,1]`（`BUG-061` open）；阈值语义/审计仍不充分（`BUG-078` open）。
+- **检测切分**：`splits.type: group_ratio` 的 `stratify: class` 按「主类 + 框数分箱（0/1/2/3/4+；空标注单独成组）」分层，不再退化为随机；切分结果写入 `PartitionManifest`（source/partition 指纹绑定），数据增删/改名/换序后旧清单加载期抛 `SplitError`（见 [04-datasets.md](04-datasets.md) §4.4）。
 
 ```yaml
 # dvx_dataset.yaml 片段（完整模板：configs/datasets/detection_labelme.example.yaml）
-version: 1
-data_type: detection
-layout: labelme
+version: 2
+name: my_det
 root: ./data/my_det
-classes: [person, car, bicycle]          # 顺序 = label id
-splits: {mode: ratio, ratio: {train: 0.8, val: 0.2}, seed: 42, stratify: none}
-parse:
+media: {type: image}
+source:
+  format: labelme
+  layout: labelme
   labelme:
+    shape_types: [rectangle]             # 必填；检测仅矩形
     ignore_labels: [__ignore__, __background__]
-    shape_types: {rectangle: detection, polygon: segmentation}
+semantics: {annotations: [box]}
+classes: [person, car, bicycle]          # 顺序 = label id
+splits:
+  type: group_ratio
+  ratios: {train: 0.8, val: 0.2}
+  seed: 42
+  stratify: none
 ```
 
 ### 3.3 编程式最小数据

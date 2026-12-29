@@ -14,6 +14,8 @@
 本文件只测装配层，不构建 Trainer、不执行训练，因此可在 CPU 上快速运行。
 """
 
+import json
+
 import cv2
 import numpy as np
 import pytest
@@ -21,9 +23,31 @@ import torch
 
 from dvisionix.config import Config
 from dvisionix.data import DVXDataset
-from dvisionix.data.transforms import LabelToTensor, ToTensor, TransformPipeline
+from dvisionix.data.transforms import (
+    ClassificationTransforms,
+    DetectionTransforms,
+    LabelToTensor,
+    SegmentationTransforms,
+    ToTensor,
+    TransformPipeline,
+)
 from dvisionix.errors import ConfigError
-from dvisionix.training import ClassificationTask, build_task
+from dvisionix.training import (
+    ClassificationTask,
+    DetectionTask,
+    SegmentationTask,
+    build_task,
+)
+from dvisionix.training.contract import (
+    check_batch_fields,
+    check_task_data,
+    check_task_model,
+)
+from tests.fixtures.isolated_models import (
+    IsolatedGridDetectionModel,
+    IsolatedSimpleCNN,
+    IsolatedSimpleSegmentationModel,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -55,15 +79,17 @@ def dvx_cls_spec(tmp_path):
     spec_path.write_text(
         "\n".join(
             [
-                "version: 1",
-                "data_type: classification",
-                "layout: folder_per_class",
+                "version: 2",
+                "name: smoke_cls",
                 "root: ../data",
+                "media: {type: image}",
+                "source: {format: folder, layout: per_class}",
+                "semantics: {annotations: [class]}",
                 "classes:",
                 *[f"  - {name}" for name in CLASSES],
                 "splits:",
-                "  mode: ratio",
-                "  ratio: {train: 0.8, val: 0.2}",
+                "  type: group_ratio",
+                "  ratios: {train: 0.8, val: 0.2}",
                 "  seed: 42",
                 "  stratify: class",
                 "",
@@ -203,10 +229,12 @@ def dvx_multi_task_spec(tmp_path):
     spec_dir.mkdir(parents=True, exist_ok=True)
     spec_path = spec_dir / "dvx_dataset.yaml"
     lines = [
-        "version: 1",
-        "data_type: multi_task_classification",
-        "layout: folder_per_class",
+        "version: 2",
+        "name: smoke_multi",
         "root: ../data",
+        "media: {type: image}",
+        "source: {format: folder, layout: per_class}",
+        "semantics: {annotations: [class]}",
         "tasks:",
     ]
     for task_name in MULTI_TASK_NAMES:
@@ -218,8 +246,8 @@ def dvx_multi_task_spec(tmp_path):
         ]
     lines += [
         "splits:",
-        "  mode: ratio",
-        "  ratio: {train: 0.5, val: 0.5}",
+        "  type: group_ratio",
+        "  ratios: {train: 0.5, val: 0.5}",
         "  seed: 42",
         "  stratify: class",
         "",
@@ -286,6 +314,10 @@ def test_multi_task_dvx_assembly_routes_by_task(dvx_multi_task_spec):
         task_name: len(MULTI_TASK_CLASSES) for task_name in MULTI_TASK_NAMES
     }
 
+    check_task_data(task, train_loader.dataset)
+    check_batch_fields(task, batch)
+    check_task_model(task, model, train_loader.dataset)
+
     model.eval()
     with torch.no_grad():
         outputs = model(batch["image"], task=batch["task"])
@@ -294,3 +326,217 @@ def test_multi_task_dvx_assembly_routes_by_task(dvx_multi_task_spec):
     assert set(outputs) == set(expected_counts)
     for name, count in expected_counts.items():
         assert outputs[name].shape == (count, len(MULTI_TASK_CLASSES))
+
+    # 训练步：路由式前向 + 逐任务交叉熵可反传
+    model.train()
+    result = task.training_step(model, batch, torch.device("cpu"))
+    assert torch.isfinite(result["loss"]) and result["loss"].requires_grad
+    assert all(f"{name}_loss" in result for name in expected_counts)
+    result["loss"].backward()
+
+
+# ----------------------------------------------------------------------
+# 四类真实数据装配 + 首 batch + 契约 + 前向/损失
+# ----------------------------------------------------------------------
+
+DET_CLASSES = ("cat", "dog")
+SEG_CLASSES = ("__background__", "cat")
+
+
+def _write_labelme(path, shapes, *, width=8, height=8):
+    path.with_suffix(".json").write_text(
+        json.dumps({"imageWidth": width, "imageHeight": height, "shapes": shapes}),
+        encoding="utf-8",
+    )
+
+
+def _rect(label, x1, y1, x2, y2):
+    return {"label": label, "shape_type": "rectangle", "points": [[x1, y1], [x2, y2]]}
+
+
+def _poly(label, points):
+    return {"label": label, "shape_type": "polygon", "points": points}
+
+
+def _write_spec(path, payload):
+    import yaml
+
+    path.write_text(yaml.safe_dump(payload, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    return path
+
+
+@pytest.fixture()
+def dvx_det_spec(tmp_path):
+    """labelme 检测：4 张 8x8 图 + 真实矩形标注，train/val 各 2 张。"""
+    root = tmp_path / "data"
+    rows = [
+        [_rect("cat", 1, 1, 6, 6)],
+        [_rect("dog", 2, 2, 7, 7)],
+        [_rect("cat", 1, 2, 5, 7), _rect("dog", 3, 1, 7, 6)],
+        [],
+    ]
+    for index, shapes in enumerate(rows):
+        path = root / f"img_{index}.jpg"
+        _write_image(path)
+        _write_labelme(path, shapes)
+    return _write_spec(
+        tmp_path / "det.yaml",
+        {
+            "version": 2,
+            "name": "smoke_det",
+            "root": "data",
+            "media": {"type": "image"},
+            "source": {
+                "format": "labelme",
+                "layout": "labelme",
+                "labelme": {"shape_types": ["rectangle"]},
+            },
+            "semantics": {"annotations": ["box"]},
+            "classes": list(DET_CLASSES),
+            "splits": {
+                "type": "group_ratio",
+                "ratios": {"train": 0.5, "val": 0.5},
+                "seed": 42,
+                "stratify": "none",
+            },
+        },
+    )
+
+
+@pytest.fixture()
+def dvx_seg_spec(tmp_path):
+    """labelme 语义分割：4 张 8x8 图 + 真实多边形；train/val 各 2 张。"""
+    root = tmp_path / "data"
+    rows = [
+        [_poly("cat", [[1, 1], [6, 1], [6, 6], [1, 6]])],
+        [_poly("cat", [[2, 2], [5, 2], [5, 5], [2, 5]])],
+        [_poly("cat", [[1, 1], [4, 1], [4, 4], [1, 4]])],
+        [],
+    ]
+    for index, shapes in enumerate(rows):
+        path = root / f"img_{index}.jpg"
+        _write_image(path)
+        _write_labelme(path, shapes)
+    return _write_spec(
+        tmp_path / "seg.yaml",
+        {
+            "version": 2,
+            "name": "smoke_seg",
+            "root": "data",
+            "media": {"type": "image"},
+            "source": {
+                "format": "labelme",
+                "layout": "labelme",
+                "labelme": {"shape_types": ["polygon"]},
+            },
+            "semantics": {"annotations": ["polygon"], "ignore_index": 255},
+            "classes": list(SEG_CLASSES),
+            "splits": {
+                "type": "group_ratio",
+                "ratios": {"train": 0.5, "val": 0.5},
+                "seed": 42,
+                "stratify": "none",
+            },
+        },
+    )
+
+
+def _make_task_config(spec_path, task_type, num_classes):
+    return Config(
+        {
+            "task_type": task_type,
+            "model": {"num_classes": num_classes},
+            "data": {
+                "dataset": "dvx",
+                "spec": str(spec_path),
+                "image_size": 32,
+            },
+            "training": {"num_epochs": 1, "batch_size": 2, "num_workers": 0},
+        }
+    )
+
+
+def test_dvx_classification_forward_and_loss(dvx_cls_spec):
+    """分类：公开 build_data + 任务变换 + 首 batch 契约 + 前向/损失/反传。"""
+    from tools import train as train_tool
+
+    cfg = _make_config(dvx_cls_spec, image_size=32)
+    task = build_task(train_tool.build_task_cfg(cfg))
+    train_loader, val_loader = train_tool.build_data(cfg, task)
+
+    assert isinstance(task, ClassificationTask)
+    assert isinstance(train_loader.dataset.transforms, ClassificationTransforms)
+    assert train_loader.dataset.collate_fn is None
+    assert len(train_loader.dataset) > 0 and len(val_loader.dataset) > 0
+
+    batch = next(iter(train_loader))
+    check_task_data(task, train_loader.dataset)
+    check_batch_fields(task, batch)
+    model = IsolatedSimpleCNN(num_classes=len(CLASSES))
+    check_task_model(task, model, train_loader.dataset)
+
+    result = task.training_step(model, batch, torch.device("cpu"))
+    assert torch.isfinite(result["loss"]) and result["loss"].requires_grad
+    result["loss"].backward()
+
+
+def test_dvx_detection_assembly_forward_and_loss(dvx_det_spec):
+    """检测：labelme v2 -> build_data -> detection_collate -> 契约 -> 网格检测损失。"""
+    from tools import train as train_tool
+
+    cfg = _make_task_config(dvx_det_spec, "detection", len(DET_CLASSES))
+    task = build_task(train_tool.build_task_cfg(cfg))
+    train_loader, val_loader = train_tool.build_data(cfg, task)
+
+    assert isinstance(task, DetectionTask)
+    dataset = train_loader.dataset
+    assert isinstance(dataset, DVXDataset) and dataset.data_type == "detection"
+    assert isinstance(dataset.transforms, DetectionTransforms)
+    assert callable(dataset.collate_fn)
+    assert len(dataset) > 0 and len(val_loader.dataset) > 0
+
+    batch = next(iter(train_loader))
+    assert set(batch) >= {"image", "boxes", "labels"}
+    assert batch["image"].shape == (2, 3, 32, 32) and batch["image"].dtype == torch.float32
+    assert isinstance(batch["boxes"], list) and isinstance(batch["labels"], list)
+    assert batch["boxes"][0].dtype == torch.float32 and batch["boxes"][0].shape[-1] == 4
+    check_task_data(task, dataset)
+    check_batch_fields(task, batch)
+
+    model = IsolatedGridDetectionModel(num_classes=len(DET_CLASSES))
+    check_task_model(task, model, dataset)
+    result = task.training_step(model, batch, torch.device("cpu"))
+    assert torch.isfinite(result["loss"]) and result["loss"].requires_grad
+    assert {"obj_loss", "box_loss", "cls_loss"} <= set(result)
+    result["loss"].backward()
+
+
+def test_dvx_segmentation_assembly_forward_and_loss(dvx_seg_spec):
+    """分割：labelme v2（含 void）-> build_data -> segmentation_collate -> 契约 -> 交叉熵。"""
+    from tools import train as train_tool
+
+    cfg = _make_task_config(dvx_seg_spec, "segmentation", len(SEG_CLASSES))
+    task = build_task(train_tool.build_task_cfg(cfg))
+    train_loader, val_loader = train_tool.build_data(cfg, task)
+
+    assert isinstance(task, SegmentationTask)
+    dataset = train_loader.dataset
+    assert isinstance(dataset, DVXDataset) and dataset.data_type == "segmentation"
+    assert isinstance(dataset.transforms, SegmentationTransforms)
+    assert callable(dataset.collate_fn)
+    assert len(dataset) > 0 and len(val_loader.dataset) > 0
+
+    batch = next(iter(train_loader))
+    assert set(batch) >= {"image", "mask"}
+    assert batch["image"].shape == (2, 3, 32, 32)
+    assert batch["mask"].shape == (2, 32, 32) and batch["mask"].dtype == torch.long
+    assert set(batch["mask"].unique().tolist()) <= {0, 1, 255}
+    check_task_data(task, dataset)
+    check_batch_fields(task, batch)
+
+    model = IsolatedSimpleSegmentationModel(num_classes=len(SEG_CLASSES))
+    check_task_model(task, model, dataset)
+    result = task.training_step(model, batch, torch.device("cpu"))
+    assert torch.isfinite(result["loss"]) and result["loss"].requires_grad
+    assert "acc" in result
+    result["loss"].backward()

@@ -5,7 +5,7 @@
 > 更新触发: 注册表 / 公开导出 / CLI / 异常 / 配置键变化后，运行 `python tools/gen_docs_inventory.py` 重新生成
 > 相关: `docs/contracts/README.md`、`docs/todo/status.md`
 > 生成: `python tools/gen_docs_inventory.py`
-> 基线: commit `2875c3e`，生成于 2026-12-28 20:45:16
+> 基线: commit `2875c3e`，生成于 2026-12-29 03:44:14
 
 本文件是契约文档的**覆盖兜底**：契约按模块手写（`01-config.md`…`09-tools-cli.md`），本清单由代码自动生成，
 用于核对「代码里存在的公开 API 是否都在契约/inventory 中出现」。**不要手工编辑本文件**（末尾人工维护区除外）。
@@ -303,9 +303,9 @@
 
 - 导出：`Config`、`parse_cli_options`
 
-### `dvisionix.data`（39 项）
+### `dvisionix.data`（42 项）
 
-- 导出：`Sample`、`ImageInfo`、`ImageMode`、`NormalizationSpec`、`BaseDataset`、`CustomDataset`、`DVXDataset`、`DVXDatasetSpec`、`SplitResult`、`load_spec`、`transforms`、`presets`、`detection_collate`、`segmentation_collate`、`BaseTransform`、`TransformPipeline`、`build_transform`、`build_pipeline`、`ImageResize`、`RandomHorizontalFlip`、`RandomVerticalFlip`、`RandomCrop`、`CenterCrop`、`ColorJitter`、`ImageNormalize`、`ToTensor`、`BoxSyncResize`、`BoxSyncRandomHorizontalFlip`、`BoxSyncRandomCrop`、`BoxSyncPad`、`LabelToTensor`、`BoxesToTensor`、`MaskToTensor`、`AlbumentationsWrapper`、`ClassificationTransforms`、`DetectionTransforms`、`SegmentationTransforms`、`DATASETS`、`build_dataset`
+- 导出：`Sample`、`ImageInfo`、`ImageMode`、`NormalizationSpec`、`BaseDataset`、`CustomDataset`、`DVXDataset`、`DVXDatasetSpec`、`V2DatasetSpec`、`PartitionManifest`、`SampleRef`、`generate_partition_manifest`、`load_spec`、`transforms`、`presets`、`detection_collate`、`segmentation_collate`、`BaseTransform`、`TransformPipeline`、`build_transform`、`build_pipeline`、`ImageResize`、`RandomHorizontalFlip`、`RandomVerticalFlip`、`RandomCrop`、`CenterCrop`、`ColorJitter`、`ImageNormalize`、`ToTensor`、`BoxSyncResize`、`BoxSyncRandomHorizontalFlip`、`BoxSyncRandomCrop`、`BoxSyncPad`、`LabelToTensor`、`BoxesToTensor`、`MaskToTensor`、`AlbumentationsWrapper`、`ClassificationTransforms`、`DetectionTransforms`、`SegmentationTransforms`、`DATASETS`、`build_dataset`
 
 ### `dvisionix.models`（178 项）
 
@@ -342,19 +342,23 @@
 | `benchmark.py` | `--json` | None |  | 把结果写入 JSON 文件 |
 | `benchmark.py` | `--json-stdout` | — |  | 仅输出 JSON（内部使用） |
 | `benchmark.py` | `--list` | — |  | 列出所有场景 |
-| `check_dataset.py` | `--spec` | None |  | dvx_dataset.yaml 路径（与 --preset 二选一） |
+| `check_dataset.py` | `--spec` | None |  | version: 2 dvx_dataset.yaml 路径（与 --prese |
 | `check_dataset.py` | `--json` | — |  | 以 JSON 输出（stdout 只有 JSON） |
 | `check_dataset.py` | `--preset` | None |  | 公开数据集预设注册名（如 coco / voc_detection / city |
-| `check_dataset.py` | `--preset-root` | None |  | --preset 的数据根目录（预设 root） |
+| `check_dataset.py` | `--preset-root` | None |  | --preset 的数据根目录 |
 | `check_dataset.py` | `--preset-split` | 'train' |  | --preset 使用的 split（train/val，由 train=Tru |
-| `check_dataset.py` | `--preset-year` | None |  | --preset 的年份覆盖（COCO/VOC 的 year 参数） |
-| `check_dataset.py` | `--split-preview` | — |  | 按 spec.splits 构建切分并打印每个 split 的样本数与每类分布 |
-| `check_dataset.py` | `--pred-score-min` | None |  | 临时覆盖 parse.labelme.pred_score_min 做伪标签阈值 |
-| `check_dataset.py` | `--group-audit` | — |  | 按 group/session 审计近重复泄漏（未配置 splits.group |
+| `check_dataset.py` | `--preset-year` | None |  | --preset 的年份覆盖 |
+| `check_dataset.py` | `--split-preview` | — |  | 显示 v2 spec 切分的每个 split 样本数与（分类/多任务）每类分布 |
+| `check_dataset.py` | `--pred-score-min` | None |  | 临时覆盖 source.labelme.pred_score_min 做伪标签阈 |
+| `check_dataset.py` | `--group-audit` | — |  | 审计 group/session 跨 split（未配置 splits.grou |
 | `check_layering.py` | `--root` | None |  | 仓库根目录（默认本脚本上两级） |
 | `check_layering.py` | `--manifest` | None |  | 分层清单路径（默认 <root>/docs/architecture/layer |
 | `check_layering.py` | `--json` | — |  | 以 JSON 输出检查结果 |
 | `check_layering.py` | `--no-fail` | — |  | 有违规时仍返回退出码 0（仅用于报告） |
+| `convert_dataset.py` | `--spec` | — | 是 | version: 2 dvx_dataset.yaml 路径 |
+| `convert_dataset.py` | `--out` | — | 是 | 新的独立输出目录（不得位于源 root 内） |
+| `convert_dataset.py` | `--mode` | — | 是 | reference=仅索引引用源媒体；copy=复制媒体到输出 data/ |
+| `convert_dataset.py` | `--report` | None |  | 可选 JSON 报告路径（排他新建，不得已存在） |
 | `export.py` | `--config` | — | 是 | YAML config path |
 | `export.py` | `--checkpoint` | — | 是 | model checkpoint path (.pt/.pth) |
 | `export.py` | `--output` | — | 是 | output model path, e.g. model.onnx |
@@ -423,17 +427,17 @@
 
 | 异常 | raise 次数 |
 |---|---|
-| `AnnotationError` | 42  |
+| `AnnotationError` | 49  |
 | `CheckpointError` | 8  |
 | `ConfigError` | 214  |
 | `DVisionixError` | 0 ⚠️ 定义未使用 |
-| `DatasetError` | 5  |
-| `DatasetSpecError` | 110  |
+| `DatasetError` | 2  |
+| `DatasetSpecError` | 27  |
 | `ExportError` | 10  |
 | `InferenceError` | 42  |
 | `ModelOutputMismatchError` | 0 ⚠️ 定义未使用 |
 | `RegistryError` | 9  |
-| `SplitError` | 79  |
+| `SplitError` | 9  |
 | `TaskDataMismatchError` | 12  |
 | `TaskModelMismatchError` | 1  |
 
@@ -474,9 +478,9 @@
 
 ## 6. 测试口径（静态统计，供 `status.md` 复算）
 
-- 测试文件：142 个 `test_*.py`
-- `def test_`：1692 条；`parametrize` 装饰器：106 处；`skipif`：38 处；`importorskip`：55 处
-- marker 出现次数：`cuda`×10、`ddp`×15、`filterwarnings`×1、`integration`×42、`parametrize`×106、`skipif`×38、`slow`×13、`unit`×256、`xfail`×1
+- 测试文件：153 个 `test_*.py`
+- `def test_`：1580 条；`parametrize` 装饰器：121 处；`skipif`：35 处；`importorskip`：55 处
+- marker 出现次数：`cuda`×10、`ddp`×15、`filterwarnings`×1、`integration`×39、`parametrize`×121、`skipif`×35、`slow`×13、`unit`×269、`xfail`×1
 
 > 收集数公式：功能参数化展开需运行 pytest 才能精确；本清单只提供静态可复算项，最终数字以 `docs/todo/status.md` 与 CI 产物为准。
 

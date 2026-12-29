@@ -35,7 +35,7 @@
 | `CONV` | `00-conventions.md` | 全局约定（命名/类型/异常/副作用/设备/降级/稳定性） |
 | `CFG` | `01-config.md` | `Config`、schema、CLI 覆盖、默认配置、配置哈希 |
 | `REG` | `02-registry.md` | `Registry` / `build_from_cfg`、注册名、惰性导入 |
-| `DATA` | `03-data.md` | `Sample` / `BaseDataset` / transforms / DVX spec / parsers / split / collate / presets |
+| `DATA` | `03-data.md` | `Sample` / `BaseDataset` / transforms / DVX v2 spec / parsers / split / manifest / conversion / collate / presets |
 | `MOD`、`TRAIN`、`MET`、`INF`、`EXP`、`TOOL` | `04`–`09` | 模型 / 训练 / 指标 / 推理 / 导出 / CLI |
 
 **跨文件引用**：引用他文件的 C-ID 时同时给出文件路径（如 `01-config.md` 的 `C-CFG-07`），不假设 ID 全局唯一；`DR-*` / `ADR-*` / `BUG-*` / `LIM-*` 才是全局稳定 ID。代码注释引用规则只用稳定 ID，不写章节号。
@@ -48,7 +48,7 @@
 | `experimental` | 可随时变更，不保证兼容 | 必须在模块契约显式标注；变更仍需 CHANGELOG |
 | `deprecated` | 保留但将在下个主版本移除 | 必须给出替代方案 + 运行期告警 |
 
-已知标记（P2 批次后）：`deprecated` = 注册表旧选择器 `name`（发出 `DeprecationWarning`）；`experimental` = `EXPORTERS` 的 `tensorrt`（注册但未实现）、DVX `seg_mode: query`（schema 接受、数据层未实现）、`torchmetrics` 后端（`use_torchmetrics`，依赖可选库版本；输出已按 `BUG-040` 清洗）。`MaskAveragePrecision`/`PanopticQuality` 的边界与聚合口径已由 P2 固定为现行契约（`BUG-038`/`BUG-039` fixed），不再列为 experimental 边界偏差。预设 pipeline 类 `ClassificationTransforms` / `DetectionTransforms` / `SegmentationTransforms` 虽保留旧类名（docstring「兼容旧 API」），仍是内置任务的现用预设实现，属 `stable`。
+已知标记（P2 批次后）：`deprecated` = 注册表旧选择器 `name`（发出 `DeprecationWarning`）；`experimental` = `EXPORTERS` 的 `tensorrt`（注册但未实现）、`torchmetrics` 后端（`use_torchmetrics`，依赖可选库版本；输出已按 `BUG-040` 清洗）。`MaskAveragePrecision`/`PanopticQuality` 的边界与聚合口径已由 P2 固定为现行契约（`BUG-038`/`BUG-039` fixed），不再列为 experimental 边界偏差。预设 pipeline 类 `ClassificationTransforms` / `DetectionTransforms` / `SegmentationTransforms` 虽保留旧类名（docstring「兼容旧 API」），仍是内置任务的现用预设实现，属 `stable`。
 
 ### 2.1 示例：从配置/字段反查契约与规则
 
@@ -60,7 +60,7 @@
   → domain/config-semantics.md  消费点表与「未校验键」缺口（BUG-062/069）
 
 例 2：改分割 ignore/void 语义
-  03-data.md C-DATA-06/10        spec 字段 `ignore_index` / `void_labels` / `image_size_check`
+  03-data.md C-DATA-06/07/10    spec 字段 `semantics.ignore_index` / `source.labelme.void_labels` / `source.labelme.image_size_check`
   → domain/coordinates-and-masks.md DR-BOX-06（当前**待修**：自定义 ignore_index 未贯通 → BUG-059）
   → domain/data-semantics.md DR-DATA-07（labelme void/伪标签）
   → 06-metrics.md C-MET-07/08    指标侧过滤与报告口径（默认仍含背景）
@@ -92,7 +92,7 @@
 | 对象 | 位置 | 契约 |
 |---|---|---|
 | `resolve_normalization(mean=None, std=None)` | `dvisionix.data.transforms.normalization`（经 `data.transforms` 导出） | `03-data.md` `C-DATA-05`、`C-DATA-06` |
-| `SplitResult.fingerprint` / `sample_count`、检测 `stratify: class`、`parse.labelme.image_size_check` | `dvisionix.data.spec.split` / `schema` / `parsers.labelme` | `03-data.md` `C-DATA-06/09/10` |
+| `PartitionManifest`（source/partition 指纹）、检测 `group_ratio` 的 `stratify: class`、`source.labelme.image_size_check`、`convert_v2_dataset` | `dvisionix.data.spec/v2/{splits,schema,sources,writer}.py`、`parsers.labelme` | `03-data.md` `C-DATA-06/09/10/14/15` |
 | `MultiLabelAccuracy` / `Precision` / `Recall` / `F1Score` / `AveragePrecision`、`MultiLabelMetrics`（`multi_label_accuracy`…`multi_label_map`、`multi_label_metrics`） | `dvisionix.metrics.multilabel` / `presets` | `06-metrics.md` `C-MET-03/04/12` |
 | `sanitize_torchmetrics_map`、`MaskAveragePrecision` 新内存口径、`PanopticQuality` 严格 `>0.5` + SQ 宏平均 | `dvisionix.metrics.{detection,segmentation,panoptic}` | `06-metrics.md` `C-MET-08/09/10` |
 | `RESULTS_SCHEMA_VERSION=1` / `validate_results_schema`、`resolve_preprocess_spec_from_config`、`PreprocessPipeline.from_task(..., mean=, std=)` | `dvisionix.inference.{results,preprocess}` | `07-inference.md` `C-INF-03/04` |

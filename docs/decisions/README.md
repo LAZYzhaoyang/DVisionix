@@ -55,10 +55,13 @@
 | [ADR-0014](0014-release-gates.md) | 发布门禁：测试 / tag-版本一致性 / sdist 内容契约 / 发行物版本 | 生效 | [.github/workflows/release.yml](../../.github/workflows/release.yml)、[MANIFEST.in](../../MANIFEST.in)、[tests/test_packaging.py](../../tests/test_packaging.py)、`docs/todo/tech-debt.md`（`TD-028`）、ADR-0010 |
 | [ADR-0015](0015-v2.1-p2-correctness-fixes.md) | v2.1 P2 正确性修复与语义变更 | 生效 | [CHANGELOG.md](../../CHANGELOG.md)、`docs/todo/bugs.md`（P2 18 条）、`contracts/`、`domain/`、`guides/`、`TD-043`…`TD-054`、`BUG-056`…`BUG-082`、[real-data-audit.md](../todo/real-data-audit.md) |
 | [ADR-0017](0017-s1m-model-spec-composition.md) | S1-M 试验性模型规格、受控组合与固定共享双塔 | 生效（2026-12-28 负责人批准 S1-M 公共方案；S1-M 获批范围的实现与证据已通过 task-8 独立审查（2026-12-28 最终 PASS，证据包相对标识 `delivery-evidence/S1/M/review/S1-M-r5-final-review.md`）；不代表 S1-D/T/R、完整 AC 或发布） | `contracts/04-models.md`（`C-MOD-23`）、`contracts/02-registry.md`（`C-REG-07`）、`domain/model-dev-rules.md`（`DR-MODEL-14`）、[ADR-0016](0016-next-stage-boundaries.md) |
+| [ADR-0018](0018-single-dvx-v2-switch.md) | S1-D 单一 DVX v2 读取、v1 退场与切分清单 | 生效（2026-12-29 按 S1-CONTRACT-REVIEW S1-D 选择 A 与 lead 切换授权实施；S1-D 获批 A 范围已独立通过：AC-03 身份/划分/三路子集与 AC-08 例外，证据包 `delivery-evidence/S1/D/review/S1-D-r7-task19-final-review.md`；不表示完整 AC-03/AC-08、S1-T/R、真实数据 baseline 或发布） | `contracts/03-data.md`（`C-DATA-06`…`C-DATA-15`）、`contracts/09-tools-cli.md`、`domain/data-semantics.md`、[ADR-0004](0004-dvx-dataset-standard.md)、[ADR-0016](0016-next-stage-boundaries.md) |
 
 > 2026-12-28 负责人授权登记：[ADR-0016](0016-next-stage-boundaries.md) **生效**，记录[下一阶段实施交接](../architecture/05-next-stage.md)的目标边界；仅确认目标边界，S0 的测试模型退出/默认配置切换已按批准实施并通过独立验收（2026-12-28，证据包相对标识 `delivery-evidence/S0/review-BC/S0-BC-r3-final-review.md`），不扩大为 S1 API/DVX 规格审批，旧 DVX 当前支持、训练核心与发布计划不变；具体变更仍需另行评审/批准，不替代现行契约。
 >
 > 2026-12-28 负责人另行批准 S1-M 公共方案：[ADR-0017](0017-s1m-model-spec-composition.md) **生效**，仅覆盖 S1-M 试验性规格/受控组合/固定链与共享双塔；S1-D/T/R、完整 AC、训练核心与发布不在其中，S1-M 获批范围的实现与证据已通过 task-8 独立审查（2026-12-28 最终 PASS，证据包相对标识 `delivery-evidence/S1/M/review/S1-M-r5-final-review.md`）。
+>
+> 2026-12-29 S1-D 切换登记：[ADR-0018](0018-single-dvx-v2-switch.md) **生效**——DVX 只保留 `version: 2` 读取，v1 spec/reader/下标 `SplitResult` 原地拒读并退出；阶段 B 实现、测试迁移与文档/CLI 已切换；S1-D 获批 A 范围（AC-03 身份/划分/三路子集与 AC-08 例外）已独立通过（task-16/r7，证据包 `delivery-evidence/S1/D/review/S1-D-r7-task19-final-review.md`）；不扩大为完整 AC-03/AC-08、S1-T/R、真实数据 baseline 或发布审批。
 >
 > 回填原则：只写「现在仍生效」的决策；历史缺陷过程（D1-D20、N-1..N-14）不入 ADR，
 > 原文在 `docs/archive/v1.1-plan.md`（P4 迁移前为 `docs/history/v1.1_plan.md`），

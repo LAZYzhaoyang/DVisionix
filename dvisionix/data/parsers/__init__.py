@@ -1,25 +1,22 @@
 # -*- coding: utf-8 -*-
 # 作者: Zhaoyang Li
-# 用途: DVX 数据集解析器包（folder_per_class / labelme / 多边形栅格化）。
-"""DVX 数据集解析器（契约 P1-6）。
+# 用途: DVX 公开解析原语（LabelMe 单文件解析 + 多边形栅格化）。
+"""Preserved public DVX parsing primitives.
 
-本包只做三件事，彼此独立、都不移动磁盘上的任何文件：
+- :func:`dvisionix.data.parsers.labelme.parse_labelme_file` - parse one
+  LabelMe JSON with the preserved shape/ignore/void/pseudo-label semantics;
+- :func:`polygons_to_mask` - deterministic polygon rasterization (later shapes
+  overwrite earlier ones; int64 mask).
 
-- ``folder_per_class``（``parsers.folder``）：按"目录名即类别"扫描分类数据集；
-- ``labelme``（``parsers.labelme``）：扫描/解析 labelme JSON，得到框与多边形；
-- ``rasterize``（``parsers.rasterize``）：把多边形按顺序填成 ``(H, W)`` ``int64`` 掩码。
-
-三者都返回 :class:`dvisionix.data.spec.scan.SampleRef`（rasterize 返回掩码），
-统一由 :func:`dvisionix.data.spec.scan.scan_samples` 按 ``spec.layout`` 分派。
+The v1 directory scanners (``scan_labelme``/``scan_folder_per_class``) were
+retired with the v1 spec reader (ADR-0018); canonical records are produced by
+:mod:`dvisionix.data.spec.v2.sources`.
 """
 
-from .folder import scan_folder_per_class
-from .labelme import parse_labelme_file, scan_labelme
+from .labelme import parse_labelme_file
 from .rasterize import polygons_to_mask
 
 __all__ = [
     "parse_labelme_file",
     "polygons_to_mask",
-    "scan_folder_per_class",
-    "scan_labelme",
 ]

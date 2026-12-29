@@ -9,6 +9,8 @@
 - ``presets``：主流公开数据集（CIFAR / ImageNet / COCO / VOC / Cityscapes / ADE20K / ImageFolder）。
 - ``CustomDataset``：用户最简自定义模板。
 - ``collate``：检测 / 分割任务的变长 collate。
+- DVX：唯一 v2 规格/读取（``load_spec`` → ``V2DatasetSpec``；``DVXDataset``；
+  无 v1 reader/SplitResult 回退或迁移）。
 """
 
 from . import (
@@ -20,7 +22,14 @@ from .collate import detection_collate, segmentation_collate
 from .datasets.custom import CustomDataset
 from .dvx_dataset import DVXDataset
 from .sample import ImageInfo, ImageMode, NormalizationSpec, Sample
-from .spec import DVXDatasetSpec, SplitResult, load_spec
+from .spec import (
+    DVXDatasetSpec,
+    PartitionManifest,
+    SampleRef,
+    V2DatasetSpec,
+    generate_partition_manifest,
+    load_spec,
+)
 from .transforms import (  # noqa: E402  预设 pipeline 别名
     # 第三方
     AlbumentationsWrapper,
@@ -62,7 +71,10 @@ __all__ = [
     "CustomDataset",
     "DVXDataset",
     "DVXDatasetSpec",
-    "SplitResult",
+    "V2DatasetSpec",
+    "PartitionManifest",
+    "SampleRef",
+    "generate_partition_manifest",
     "load_spec",
     "transforms",
     "presets",

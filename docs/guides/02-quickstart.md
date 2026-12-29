@@ -39,7 +39,7 @@ python tools/train.py --config configs/classification/demo_synthetic.yaml --work
 - 期望产物：`history.csv`、`best_metrics.csv`、`checkpoints/{best,last}.pt`、`config.resolved.yaml`、`logs/`、`tb/`（完整清单见第 5 节）。
 - **合成数据由 rank0 生成（P2 起，`BUG-031` fixed）**：生成/缓存目录为 `<work_dir>/.cache/synthetic/`。单进程下每张 PNG/mask 经「临时文件 + `os.replace`」原子覆盖（不再跳过已有文件）；DDP 下**仅 rank0 写 PNG/mask**，其它 rank 轮询 `work_dir` 里的 hidden 就绪/失败标记（`.synthetic_ready_*` / `.synthetic_failed_*`，指纹含 `task_type`/`num_samples`/`num_classes`/`image_size`/`split`/`max_boxes`）并校验文件齐全：就绪后继续、失败标记立即报错、默认等待超时 600s。**多 rank 必须共享同一个 `work_dir`**（torchrun 确定性目录天然满足）。
 
-### 3.2 60 秒：DVX 真实数据（init → check → train）
+### 3.2 60 秒：DVX 数据（init → check → train；v2）
 
 ```bash
 # 1) 只读扫描，生成规格草稿（不改动任何原始文件）
@@ -57,7 +57,7 @@ python tools/train.py --config configs/examples/dvx_classification.yaml \
 
 - **`configs/examples/*.yaml` 的 `data.spec` 是占位路径**（如 `./data/cls/dvx_dataset.yaml`），不改就报 spec 不存在；用 `--cfg-options data.spec=<绝对路径>` 最稳。
 - 检测 / 分割 / 多任务换 `configs/examples/dvx_{detection,segmentation,multi_task}.yaml`；单任务的 `model.num_classes` 必须与 spec 类别数一致（多任务由 `model.heads` 自带）。
-- 本机已用 `configs/examples/dvx_classification.yaml` + `project/data/cls` 实跑 1 epoch（111 个 train batch / 28 个 val batch，单卡 RTX 5060 Ti）验证链路；真实数据结论仍需先看 04-datasets 的方法学警示。
+- 生成草稿默认是 **v2**；`project/data/` 四套 spec 仍是 v1，切换后不能直接用于 v2 训练/体检（只读保留，需按 v2 重写）。四类公开入口链路由 `tests/test_training/test_dvx_config_smoke.py` 的确定性样例验证；真实数据结论仍需先看 04-datasets 的方法学警示。
 - 字段、切分与四套真实数据见 [04-datasets.md](04-datasets.md)。
 
 ### 3.3 单图推理
@@ -147,8 +147,8 @@ history = trainer.fit(model)          # history["history"] 每 epoch 一行
 - **`--trusted` 语义**：完整 Trainer checkpoint 必须显式加；推理/导出只读权重时也可先存纯 state_dict。
 - **别把 `resume` 写进 YAML**：`resume` 会进入配置哈希，导致续训被判「配置不一致」；用 `--resume auto`（见 [03-configuration.md](03-configuration.md)）。
 - **多卡先读缺陷清单**：P2 已修 DDP 采样尾样本（`BUG-032`）、resume RNG 按 rank/epoch 派生（`BUG-033`）、EMA 按优化步更新（`BUG-034`）、`one_cycle` step 级与 compile 回退（`BUG-035`）、`ema_last.pt` 仅 rank0 写（`BUG-055`）；验证标量全局加权、scheduler 仅 rank0 step、检测/MaskFormer 验证可用（`BUG-001`/`BUG-002`/`BUG-003`）。**新登记待修**（open，暂缓）见 [../todo/bugs.md](../todo/bugs.md)：如 `BUG-056`（LinearEval DDP）、`BUG-057`（EMA 跨模式/DDP `validate(raw_model)`）、`BUG-064`（DDP 验证整批 gather）、`BUG-070`（空 loader）。
-- **真实数据不要「跑通即验收」**：伪标签过滤（`parse.labelme.pred_score_min`）、group 切分（`splits.group_by`）与分割排除背景（`exclude_background`）都是 v2.1 新增能力但**默认关闭**；不显式配置仍会在伪标签上训练、近重复/内容重复跨 split、mIoU 含背景（见 [04-datasets.md](04-datasets.md) §4.7 与 [../todo/real-data-audit.md](../todo/real-data-audit.md)）；当前**不能宣称真实数据 baseline 可信**，治理配置与 `RM-v2.1-09` 暂缓。
-- **P2 升级注意（v2.1 批次，未发版）**：infer 递归目录输出布局、`data.return_meta` 报错、`image_size_check` 默认 `error`、`SplitResult` 指纹、MaskFormer `semantic_logits` 概率口径、`one_cycle` step 级、DDP `drop_last`、RNG 派生、`ema_last.pt` 仅 rank0 等均为行为变化，迁移清单见 [15-troubleshooting.md](15-troubleshooting.md) §4.8。
+- **真实数据不要「跑通即验收」**：伪标签过滤（v2 `source.labelme.pred_score_min`）、group 切分（`splits.group_by`）与分割排除背景（`exclude_background`）都是已有能力但**默认关闭**；不显式配置仍会在伪标签上训练、近重复/内容重复跨 split、mIoU 含背景（见 [04-datasets.md](04-datasets.md) §4.7 与 [../todo/real-data-audit.md](../todo/real-data-audit.md)）；当前**不能宣称真实数据 baseline 可信**，治理配置与 `RM-v2.1-09` 暂缓。
+- **P2 升级注意（v2.1 批次，未发版）**：infer 递归目录输出布局、`data.return_meta` 报错、`image_size_check` 默认 `error`、v2 `PartitionManifest` 指纹/v1 退出（ADR-0018）、MaskFormer `semantic_logits` 概率口径、`one_cycle` step 级、DDP `drop_last`、RNG 派生、`ema_last.pt` 仅 rank0 等均为行为变化，迁移清单见 [15-troubleshooting.md](15-troubleshooting.md) §4.8。
 - 其他限制见 [../todo/unimplemented.md](../todo/unimplemented.md)。
 
 ## 7. 相关文档

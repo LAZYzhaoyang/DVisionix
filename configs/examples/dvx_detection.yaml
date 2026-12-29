@@ -1,6 +1,6 @@
 # DVX 检测任务示例配置（外部真实数据模板，不参与 CI 端到端门禁）
 #
-# 用途：把一份 dvx_dataset.yaml（data_type: detection，labelme 布局）接进训练入口。
+# 用途：把一份 DVX v2 dvx_dataset.yaml（semantics.annotations: [box]，labelme 布局）接进训练入口。
 # data.spec 是**占位相对路径**，请替换为你的 dvx_dataset.yaml 实际位置（相对执行目录）。
 #
 # 用法::
@@ -10,7 +10,7 @@
 #     --work-dir /tmp/dvx_det --force
 #
 # 要求：
-# - spec 的 data_type 必须是 detection；
+# - spec 必须是 version: 2 且派生类型为 detection（semantics.annotations: [box] + source.labelme.shape_types: [rectangle]）；
 # - num_classes 必须与 spec 的类别数一致（本模板按 DVX 检测 20 类填写）。
 _base_: "../../dvisionix/config/defaults/detection.yaml"
 
@@ -55,7 +55,7 @@ loss:
 
 data:
   dataset: "dvx"
-  # 占位路径：指向你的 dvx_dataset.yaml（root 相对 spec 所在目录解析）
+  # 占位路径：指向你的 v2 dvx_dataset.yaml（root 相对 spec 所在目录解析）
   spec: "./data/det/dvx_dataset.yaml"
   image_size: 512
 

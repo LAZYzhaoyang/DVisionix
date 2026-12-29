@@ -104,7 +104,7 @@ flowchart LR
 
 | 术语 | 含义 | 权威位置 |
 |---|---|---|
-| DVX | DVisionix 标准数据集约定：一个根目录 + 一份 `dvx_dataset.yaml`，同一份规格覆盖分类/labelme 检测与分割/多任务分类 | `ADR-0004`、`docs/contracts/03-data.md` |
+| DVX | DVisionix 标准数据集约定：一个根目录 + 一份 `version: 2` 的 `dvx_dataset.yaml`，同一份规格覆盖分类/labelme 检测与分割/多任务分类；v1 已退出（ADR-0018） | `ADR-0004`、`ADR-0018`、`docs/contracts/03-data.md` |
 | `DVXDataset` | 按 DVX 规格 + `split` 产出 `Sample` 的 Dataset；**未注册**到 `DATASETS`（`DR-DATA-11`） | `docs/contracts/03-data.md` |
 | `Sample` | 数据层字段契约（`image`/`label`/`boxes`/`labels`/`mask`/`meta`…），dataset/transform/collate 共用 | `DR-BOX-01`、`docs/contracts/03-data.md` |
 | `task_type` | 训练任务类型（classification/detection/segmentation/multi_task_classification/simclr），决定 Task 类与 CLI 分派 | `dvisionix/config/schema.py` |
@@ -114,7 +114,7 @@ flowchart LR
 | `needs_batch` | 模型属性：为 `True` 时训练 forward 额外收 `batch`（DINO 去噪需要 GT；须从**未包装**模型读取） | `DR-MODEL-05`（`BUG-005` fixed@52a621b） |
 | rank0 | 分布式下 `rank==0` 的进程：唯一写 `history.csv`/`best_metrics.csv`/日志/`ema_last.pt`/`best.onnx`、唯一做早停决策，epoch 末广播停止 | `DR-TRAIN-01` |
 | worker | `DataLoader` 子进程；`num_workers`/`persistent_workers`/`prefetch_factor` 由配置透传；`seed` 非空时 `persistent_workers` 被禁用、worker 随机性由 `(seed, epoch, rank)` 派生 | `DR-TRAIN-07`、`DR-TRAIN-08` |
-| 切分指纹 | `SplitResult.fingerprint`（按扫描顺序的 `rel_path` sha256）与 `sample_count`：样本增删/改名/换序后旧切分加载期 `SplitError` | `DR-DATA-*`、`BUG-051` fixed |
+| 切分清单 | `PartitionManifest`：`version: 2` + `source_fingerprint` + `partition_fingerprint` + `seed` + `isolate` + `splits`；样本/标注/媒体变化导致陈旧时 `SplitError` | `DR-DATA-*`、`ADR-0018`、`C-DATA-14` |
 | 三级契约 | 任务↔模型能力、任务↔数据 `data_type`、首个 batch 必需字段；训练开始前/首 batch 各校验一次 | `ADR-0005`、`DR-TRAIN-14` |
 | 配置哈希 | 解析后配置的 sha1 前 8 位，进工作目录名、写进 checkpoint，resume 时校验 | `DR-CFG-05`、`DR-TRAIN-11` |
 | sidecar | ONNX 旁的 `<output>.json`：输入输出名/形状、opset、预处理规格、一致性误差 | `docs/contracts/08-export.md`、`DR-ART-07` |
@@ -155,7 +155,7 @@ flowchart LR
 - **新登记 open（27 条，暂缓修复）**：`BUG-056`…`BUG-082`（P1 8 / P2 19，`docs/todo/bugs.md` §5）为 2026-12-15 只读排查发现、**待排期**：含 LinearEval DDP（`BUG-056`）、EMA 跨模式/DDP validate（`BUG-057`）、YOLOv10 空 GT（`BUG-058`）、分割 `spec.ignore_index`（`BUG-059`）、YOLOv9 默认 `aux_strides`（`BUG-060`）、`pred_score` 校验（`BUG-061`）、`ema`/`task` 子键校验（`BUG-062`/`BUG-069`）、`release.yml` 发布条件（`BUG-063`）、DDP 验证整批 gather（`BUG-064`）、`DetectionPredictor` 包装（`BUG-065`）、DINO topk/ATSS/FocalLoss alpha（`BUG-066`…`BUG-068`）、空 loader（`BUG-070`）、ADE20K 布局（`BUG-071`）、`hparam_search` 工作目录（`BUG-072`）、tools 覆盖率（`BUG-073`）、`.gitignore`（`BUG-074`）、inventory 覆盖（`BUG-075`）、真实数据治理（`BUG-076`…`BUG-078`）、文档/CI（`BUG-079`…`BUG-082`）。这些是已确认缺口，不是「已修」；在新批次处理前按各条 workaround 使用。
 - **v2.1 真实数据 baseline 未完成**：`RM-v2.1-09`（评估方法学/baseline）未完成；默认 spec 未启用治理配置（`group_by`/`pred_score_min`/`exclude_background` 默认关闭），审计发现内容级重复跨 split、`group_by: dir` 空 val 等（`BUG-076`…`BUG-078`）；**用户 2026-12-15 决定治理配置与 baseline 暂缓，当前不能宣称真实数据 baseline 可信**（见 [real-data-audit.md](../todo/real-data-audit.md) 与 [status.md](../todo/status.md)）。
 - **正确性证据不足**：GPU/DDP/AMP 在 CPU-only CI 上零覆盖（`TD-023`）；P2 新 DDP 语义主要靠 CPU gloo 2 rank + 手工 2 卡 NCCL 验证（`TD-040`）；真实数据只做过只读审计/短周期冒烟（`TD-029`）；`tools/` 不在覆盖率门禁且 `benchmark` 无测试（`BUG-073`）；`check_docs` 尚未做 inventory→契约覆盖检查（`BUG-075`）。见 [04-quality-gates.md](04-quality-gates.md) 的「已知缺口」。
-- **能力缺口**：多任务推理/导出缺失、ORT/TensorRT 运行时未实现；`seg_mode: query` 未实现；批量推理/量化/FP16/TTA 缺失；letterbox/padding 反变换、公开数据集预设、MaskFormer full 推理、自定义归一化等已修复（`BUG-043`/`BUG-044`/`BUG-045`/`BUG-048` fixed），剩余边界汇总见 `docs/todo/unimplemented.md`。
+- **能力缺口**：多任务推理/导出缺失、ORT/TensorRT 运行时未实现；检索协议/任务（S1-R）未实现；批量推理/量化/FP16/TTA 缺失；letterbox/padding 反变换、公开数据集预设、MaskFormer full 推理、自定义归一化等已修复（`BUG-043`/`BUG-044`/`BUG-045`/`BUG-048` fixed），剩余边界汇总见 `docs/todo/unimplemented.md`。
 - **历史可比性**：P0/P1/P2 的语义/口径变更使历史实验不可直接比较（MaskFormer 语义、全景 PQ/SQ、多标签指标、自定义归一化、DDP 采样/RNG/EMA/`one_cycle`、合成检测 `max_boxes`、切分/尺寸校验等）；统一重跑基线见 `RM-v2.1-09` 与 `TD-052`。
 - **文档债/门禁**：`check_docs` 已含文档-实现口径校验（P2 起 `ema_last.pt` 规则反转为「声称无 rank0 守卫」才报错）；仍有文档/CI 类 open 项（`BUG-079`…`BUG-082`，含旧「v2.1 起/待发布」口径、示例不可复制、status/CI 基线数字、ADR-0010 未标注被 ADR-0014 修订）待下一文档批次收口。
 

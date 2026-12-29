@@ -221,7 +221,7 @@ EMA 的配置键是 `training.ema`，**不是** `training.callbacks`（旧文档
 | 函数 | 签名 | 检查 | 异常 |
 |---|---|---|---|
 | `check_task_model` | `(task, model, dataset=None) -> None` | 模型能力 ∩ `task.accepted_model_tasks` 为空 → 报错；`dataset` 给定时比较类别数：单任务整数、多任务 `{任务: 类别数}` 字典逐任务比对 | `TaskModelMismatchError` / `TaskDataMismatchError` |
-| `check_task_data` | `(task, dataset) -> None` | 数据集有 `data_type` 时必须在 `task.accepted_data_types` 内；无该属性（`CustomDataset`/公开预设）直接放行 | `TaskDataMismatchError` |
+| `check_task_data` | `(task, dataset) -> None` | 数据集有 `data_type` 时必须在 `task.accepted_data_types` 内（`DVXDataset.data_type` 由 v2 语义派生）；无该属性（`CustomDataset`/公开预设）直接放行 | `TaskDataMismatchError` |
 | `check_batch_fields` | `(task, batch) -> None` | batch 必须是 dict 且含 `required_batch_fields`；只在**第一个训练 batch** 校验一次 | `TaskDataMismatchError` |
 
 渐进式规则：任务未声明能力时跳过对应校验（不拿空集合比较）；`num_classes` 校验与能力

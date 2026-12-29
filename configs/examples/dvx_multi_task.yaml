@@ -1,6 +1,6 @@
 # DVX 多任务分类示例配置（P3 路由式多任务；外部真实数据模板，不参与 CI 端到端门禁）
 #
-# 数据规格的 data_type 必须是 multi_task_classification，目录结构为
+# 数据规格为 version: 2 且声明顶层 tasks（派生类型 multi_task_classification），目录结构为
 # ``<任务>/<类别>/*.jpg``；每个样本按自身 task 路由到对应分类头。
 # 因此本配置**没有**全局 model.num_classes —— 类别数由各 head 自带。
 #
@@ -11,7 +11,7 @@
 #     --work-dir /tmp/dvx_multi_task --force
 #
 # 要求：
-# - spec 的 data_type 必须是 multi_task_classification；
+# - spec 必须是 version: 2 且顶层 tasks 与 classes 互斥；
 # - heads 的任务名集合与类别数必须与 spec.tasks 一致（training.contract 会校验）。
 
 experiment_name: "dvx_multi_task"
@@ -39,7 +39,7 @@ task:
 
 data:
   dataset: "dvx"
-  # 占位路径：指向你的多任务 dvx_dataset.yaml（root 相对 spec 所在目录解析）
+  # 占位路径：指向你的多任务 v2 dvx_dataset.yaml（root 相对 spec 所在目录解析）
   spec: "./data/multicls/dvx_dataset.yaml"
   image_size: 224
 

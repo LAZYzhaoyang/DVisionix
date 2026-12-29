@@ -10,7 +10,7 @@
 - **配置驱动 + 统一注册表**：模型 / 骨干 / 颈部 / 头 / 检测器 / 损失 / 指标 / 数据集 / 任务 / 回调均可在 YAML 中按名构建，支持 `_base_` 继承与 `--cfg-options` 覆盖。
 - **Task/Trainer 解耦**：任务逻辑（训练步/验证步/优化器/指标）封装在 `BaseTask`，通用 `Trainer` 执行循环；自定义任务/组件可通过注册表扩展，无需改训练代码。
 - **三级契约校验**：任务↔模型能力、任务↔数据 `data_type`、batch 必需字段三级校验，错配在训练开始前给出可操作提示。
-- **数据层 DVX 标准**：一个根目录 + 一份 `dvx_dataset.yaml` 覆盖分类 / labelme 检测与分割 / 多任务分类，切分非破坏（ratio / dir / list），配套 `init_dataset` 草稿与 `check_dataset` 只读体检。
+- **数据层 DVX v2 标准**：一个根目录 + 一份 `version: 2` 的 `dvx_dataset.yaml` 覆盖分类 / LabelMe 检测与语义分割 / 路由多任务分类，切分非破坏（`group_ratio` / `source` / 指纹 `manifest`），配套 `init_dataset` 草稿、`check_dataset` 只读体检与 `convert_dataset` 独立转换（reference/copy）；旧 v1 规格明确拒读、不双读/不迁移（[ADR-0018](docs/decisions/0018-single-dvx-v2-switch.md)）。
 - **训练工程**：AMP、梯度累积、DDP（单机多卡）、完整状态断点续训、EMA/早停/checkpoint 回调、工作目录默认隔离在代码库外；可选 `torch.compile` 与 `channels_last`。
 - **推理链路**：`PreprocessSpec` / `PreprocessPipeline` 复用验证期预处理，统一 `Results` 把几何量反变换回原图坐标，分类/检测/分割三任务 `Predictor` + `tools/infer.py` CLI。
 - **可扩展导出**：`BaseExporter` / `EXPORTERS` / `ExportResult` 导出体系，ONNX（trace / dynamo）导出 + 一致性校验 + `<output>.json` sidecar；TensorRT 为扩展点占位。
@@ -58,7 +58,7 @@ python tools/export.py --config configs/classification/demo_synthetic.yaml \
   --output /tmp/cls.onnx --verify --trusted
 ```
 
-用真实数据：先用 `tools/init_dataset.py` 生成 DVX 规格草稿、`tools/check_dataset.py` 体检，再改配置里的 `data.spec` 训练。完整流程见 [快速开始](docs/guides/02-quickstart.md) / [数据指南](docs/guides/04-datasets.md) / [训练指南](docs/guides/05-training.md) / [推理](docs/guides/12-inference.md) / [导出部署](docs/guides/13-export-deployment.md)。
+用真实数据：先用 `tools/init_dataset.py` 生成 **v2** DVX 规格草稿、`tools/check_dataset.py` 体检（可选 `tools/convert_dataset.py` 转独立标准集），再改配置里的 `data.spec` 训练。注意仓库外 `project/data` 四套 spec 仍是 v1，切换后不能直接用于 v2 训练/体检（只读保留，需按 v2 重写）。完整流程见 [快速开始](docs/guides/02-quickstart.md) / [数据指南](docs/guides/04-datasets.md) / [训练指南](docs/guides/05-training.md) / [推理](docs/guides/12-inference.md) / [导出部署](docs/guides/13-export-deployment.md)。
 
 ## 文档地图
 
@@ -80,7 +80,7 @@ python tools/export.py --config configs/classification/demo_synthetic.yaml \
 
 - 当前健康度、环境事实与测试基线以 [docs/todo/status.md](docs/todo/status.md) 为**全项目唯一来源**；本文件不复制数字。
 - 已知缺陷与规避方式见 [docs/todo/bugs.md](docs/todo/bugs.md)；明确未实现的能力边界见 [docs/todo/unimplemented.md](docs/todo/unimplemented.md)；技术债见 [docs/todo/tech-debt.md](docs/todo/tech-debt.md)。
-- 概览：单卡训练链路可用；**v2.0.2 正确性收口已发布**（2026-12-14，P0 10 条 + P1 27 条修复；逐条验收见 [docs/todo/bugs.md](docs/todo/bugs.md)，语义变更见 [ADR-0012](docs/decisions/0012-v2.0.2-correctness-fixes.md) / [ADR-0013](docs/decisions/0013-v2.1-p1-correctness-fixes.md)）；**P2 18 条修复已入库但未发版**（v2.1 批次，见 [ADR-0015](docs/decisions/0015-v2.1-p2-correctness-fixes.md) 与 [CHANGELOG.md](CHANGELOG.md) 的 `[Unreleased]` 段），含 breaking 行为变更（MaskFormer/Mask2Former 语义输出、DDP 采样/RNG、EMA/one_cycle、全景指标、多标签指标、infer 输出与 Results schema、自定义归一化等），升级或对比历史实验前必读；剩余已登记缺陷为 2026-12-15 新排查的 27 条（P1 8 / P2 19，含 LinearEval DDP、EMA 跨模式、YOLOv10 空 GT 等，状态 open、待排期，见 [docs/todo/bugs.md](docs/todo/bugs.md) §5）；v2.1 真实数据 baseline 尚未完成——默认 spec 未启用 `splits.group_by`/`parse.labelme.pred_score_min`/分割 `exclude_background`，仍不能宣称 baseline 可信，治理配置与 `RM-v2.1-09` 已暂缓（见 [docs/todo/real-data-audit.md](docs/todo/real-data-audit.md)）。多卡（DDP）验证/检测/MaskFormer 等 P0 级缺陷已修复，但 P2 工程项带来多卡采样/验证口径变化（`drop_last` 等，见 ADR-0015）；真实数据链路的方法学保护（伪标签过滤、group 感知切分、排除背景类）需按指南显式开启；GPU / DDP / AMP 在 CPU-only CI 中零覆盖，相关结论必须以真机验证为准。开始新工作前先读 `docs/todo/`。
+- 概览：单卡训练链路可用；**v2.0.2 正确性收口已发布**（2026-12-14，P0 10 条 + P1 27 条修复；逐条验收见 [docs/todo/bugs.md](docs/todo/bugs.md)，语义变更见 [ADR-0012](docs/decisions/0012-v2.0.2-correctness-fixes.md) / [ADR-0013](docs/decisions/0013-v2.1-p1-correctness-fixes.md)）；**P2 18 条修复已入库但未发版**（v2.1 批次，见 [ADR-0015](docs/decisions/0015-v2.1-p2-correctness-fixes.md) 与 [CHANGELOG.md](CHANGELOG.md) 的 `[Unreleased]` 段），含 breaking 行为变更（MaskFormer/Mask2Former 语义输出、DDP 采样/RNG、EMA/one_cycle、全景指标、多标签指标、infer 输出与 Results schema、自定义归一化等），升级或对比历史实验前必读；剩余已登记缺陷为 2026-12-15 新排查的 27 条（P1 8 / P2 19，含 LinearEval DDP、EMA 跨模式、YOLOv10 空 GT 等，状态 open、待排期，见 [docs/todo/bugs.md](docs/todo/bugs.md) §5）；v2.1 真实数据 baseline 尚未完成——历史 v1 spec 未启用 `splits.group_by`/`parse.labelme.pred_score_min`/分割 `exclude_background`，仍不能宣称 baseline 可信，治理配置与 `RM-v2.1-09` 已暂缓（见 [docs/todo/real-data-audit.md](docs/todo/real-data-audit.md)）。多卡（DDP）验证/检测/MaskFormer 等 P0 级缺陷已修复，但 P2 工程项带来多卡采样/验证口径变化（`drop_last` 等，见 ADR-0015）；真实数据链路的方法学保护（伪标签过滤、group 感知切分、排除背景类）需按指南显式开启；GPU / DDP / AMP 在 CPU-only CI 中零覆盖，相关结论必须以真机验证为准。**S1-D 单一 DVX v2 切换（2026-12-29，未发版；[ADR-0018](docs/decisions/0018-single-dvx-v2-switch.md)）**：公开 DVX 读取/切分/CLI/模板/测试/文档只保留 `version: 2`；v1 spec 与下标 `SplitResult` 退出、旧格式原地拒读（无兼容层），`project/data` 只读且仍是 v1；四类公开入口装配与损失反传已由确定性样例验证；S1-D 获批 A 范围（AC-03 身份/划分/三路子集与 AC-08 例外）已独立通过（2026-12-29，证据包 `delivery-evidence/S1/D/review/S1-D-r7-task19-final-review.md`），不表示完整 AC-03/AC-08、S1-T/R、真实数据 baseline 或发布已批准。开始新工作前先读 `docs/todo/`。
 
 ## 版本说明
 

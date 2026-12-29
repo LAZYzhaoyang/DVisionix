@@ -3,7 +3,7 @@
 > 状态: 草稿
 > 受众: agent / 维护者
 > 更新触发: 修改 `tools/` 下任一 CLI 的参数 / 默认值 / 退出码 / 产物 / 必填校验，或新增入口脚本时**必须**同步
-> 相关: `docs/contracts/00-conventions.md`、`01-config.md`、`07-inference.md`、`08-export.md`、`ADR-0012`、`ADR-0013`、`BUG-012`、`BUG-013`、`BUG-030`、`BUG-031`、`BUG-042`、`BUG-044`、`BUG-047`、`BUG-048`、`BUG-050`、`BUG-052`、`BUG-053`（fixed）、`BUG-063`/`065`/`069`/`072`/`073`/`077`/`078`（open）、`TD-049`、`docs/todo/status.md`
+> 相关: `docs/contracts/00-conventions.md`、`01-config.md`、`07-inference.md`、`08-export.md`、`ADR-0012`、`ADR-0013`、`ADR-0018`（S1-D v2 CLI/`convert_dataset`）、`BUG-012`、`BUG-013`、`BUG-030`、`BUG-031`、`BUG-042`、`BUG-044`、`BUG-047`、`BUG-048`、`BUG-050`、`BUG-052`、`BUG-053`（fixed）、`BUG-063`/`065`/`069`/`072`/`073`/`077`/`078`（open）、`TD-049`、`docs/todo/status.md`
 
 本文件规定 `tools/` 下入口脚本的命令行契约（参数、必填组合、内容校验、产物、退出码）。
 `tools/check_docs.py` 是 P6 文档门禁工具，不属于本文件覆盖的运行入口；`tools/AGENTS.md`
@@ -12,7 +12,7 @@
 ## 1. 范围与稳定性
 
 - 覆盖：`train.py` / `infer.py` / `export.py` / `init_dataset.py` / `check_dataset.py` /
-  `benchmark.py` / `hparam_search.py` / `check_layering.py` 的参数与退出码契约。
+  `convert_dataset.py` / `benchmark.py` / `hparam_search.py` / `check_layering.py` 的参数与退出码契约。
 - 不覆盖：被调用库代码的内部行为（见 `04`–`08` 对应契约）；输出日志格式（人类可读，非
   契约）；`configs/` 中的具体配置内容。
 - 稳定性：参数名 / 必填性 / 退出码 / 产物路径属 `stable`，破坏性变更须 ADR + CHANGELOG +
@@ -32,7 +32,7 @@
 | `--cfg-options` | `nargs="*"`，元素形如 `a.b.c=value`；按点号路径写入配置；值按 bool（`true/false`）→ null（`null/none`）→ int → float → YAML 子集（`[...]`/`{...}`）→ 字符串顺序解析；缺 `=` 抛 `ValueError`。仅 train/infer/export 暴露 |
 | `--trusted` | 仅 infer/export（train 无）：控制 `torch.load(weights_only=not trusted)`。完整 Trainer checkpoint 含优化器/RNG 等非张量状态，**必须** `--trusted`；该开关等价于允许 pickle 反序列化，只对来源可信文件使用 |
 | 工作目录 | 训练产物默认在代码库外 `~/dvisionix_runs/<experiment>/<时间戳>-<配置哈希>/`（`DVISIONIX_WORK_DIR` / `--work-dir` 覆盖）；推理/导出/检查类脚本只写显式 `--output`/`--json`/`--out` 指定路径；数据与训练产物不得入库 |
-| 退出码总原则 | **无统一「成功 0 / 失败 1」契约**：train/infer/export 不捕获异常（traceback + 1）；export 仅 verify 不一致主动 `sys.exit(1)`；init_dataset/check_dataset 捕获 `DVisionixError`/`OSError` 打印中文提示并返回 1；hparam_search 吞 trial 失败恒 0；benchmark 隔离模式场景失败仍 0；check_layering 清单/目录错误返回 2。argparse 参数错误恒为 2。`ExportError`/`RegistryError` 均为 `DVisionixError`（`ExportError` 兼 `RuntimeError`），可被统一捕获 |
+| 退出码总原则 | **无统一「成功 0 / 失败 1」契约**：train/infer/export 不捕获异常（traceback + 1）；export 仅 verify 不一致主动 `sys.exit(1)`；init_dataset/check_dataset/convert_dataset 捕获 `DVisionixError`/`OSError` 打印中文提示并返回 1；hparam_search 吞 trial 失败恒 0；benchmark 隔离模式场景失败仍 0；check_layering 清单/目录错误返回 2。argparse 参数错误恒为 2。`ExportError`/`RegistryError` 均为 `DVisionixError`（`ExportError` 兼 `RuntimeError`），可被统一捕获 |
 | 产物数字 | 版本/测试数/覆盖率等状态数字只在 `docs/todo/status.md`；CLI 输出中的运行数字（耗时、max_diff、样本数）属运行时输出，不是项目状态 |
 
 逐脚本退出码矩阵（触发条件）：
@@ -43,7 +43,8 @@
 | infer | 全部图片成功 | 任意未捕获异常（`ConfigError`/`FileNotFoundError`/`CheckpointError`/`InferenceError`…） | argparse |
 | export | 导出成功（含 `--verify` 通过） | `--verify` 不一致；`ExportError`/`CheckpointError`/`ConfigError` 等未捕获异常 | argparse |
 | init_dataset | 草稿生成/打印成功 | 领域异常或 `OSError` | argparse |
-| check_dataset | `ok=True` | `ok=False`（含 JSON 声明尺寸与图片实际尺寸不一致、跨 split group 违规等）或领域异常 | argparse |
+| check_dataset | `ok=True` | `ok=False`（含 JSON 声明尺寸与图片实际尺寸不一致、source/group 审计发现违规等）或领域异常 | argparse |
+| convert_dataset | 转换成功（`reference`/`copy`） | 领域异常/`OSError`（spec 非法、输出冲突/位于源 root/非空、报告已存在、转换失败等） | argparse |
 | benchmark | 正常输出 / `--list` | 非隔离模式下场景异常未捕获 | argparse（含未知场景） |
 | hparam_search | 汇总写出（**含全部 trial 失败**） | 自身未捕获异常（如 param-spec 非法） | argparse |
 | check_layering | 无违规或 `--no-fail` | 存在分层违规 | 清单/目录错误（`ManifestError`） |
@@ -98,12 +99,12 @@
 
 | 项 | 契约 |
 |---|---|
-| 必填 | `--root` / `--data-type`（choices：`classification` / `multi_task_classification` / `detection` / `segmentation`） |
+| 必填 | `--root` / `--data-type`（choices：`classification` / `multi_task_classification` / `detection` / `segmentation`；**仅用于选择扫描/派生规则，输出只写 v2**） |
 | 可选 / 默认 | `--layout`（choices：`folder_per_class` / `labelme`，默认 None→自动推断）；`--task-dir`（append，相对 `--root` 的任务子目录，可重复）；`--out`（默认 None→打印到 stdout）；`--force`（允许覆盖已存在 `--out`） |
-| 内容校验 | 只读扫描数据目录，**绝不**移动/改名/删除/写入数据目录；`--task-dir` 必须为非空相对路径且不含 `..`（否则 `DatasetSpecError`）；`data_type` 与 `layout` 的合法组合由 `schema.DATA_TYPE_LAYOUTS` 校验；输出末尾提示人工确认 classes 顺序（顺序即 label id，`DR-DATA-01`） |
-| 产物 | `--out` 给定时写 YAML 草稿（已存在且无 `--force` 报错）；否则 stdout 输出 YAML，stderr 输出类别/样本摘要与告警；`--data-type segmentation` 草稿的 `classes[0]` 固定为 `__background__`（新增公开常量 `SEGMENTATION_BACKGROUND_CLASS`），labelme 同名背景标签去重（`BUG-009` fixed@751da65） |
+| 内容校验 | 只读扫描数据目录，**绝不**移动/改名/删除/写入数据目录；`--task-dir` 只用于多任务且必须为非空相对路径且不含 `..`（否则 `DatasetSpecError`）；`data_type` 与 `layout` 的合法组合在入口校验（分类/多任务→folder，检测/分割→labelme）；输出末尾提示人工确认 `classes` 顺序（顺序即 label id，`DR-DATA-01`） |
+| 产物 | 只输出 **v2** YAML 草稿：`version: 2`、`name`（root basename）、`root`（**相对 spec 所在目录**；`--out` 时相对 out 目录，stdout 时相对当前目录）、`media: {type: image}`、`source`（folder `per_class` 或 labelme `shape_types`/`ignore_labels`/`image_data` 显式选项）、`semantics`（class/box/polygon + `ignore_index: 255`）、`classes` 或 `tasks`、`splits: {type: group_ratio, ratios: {train: 0.8, val: 0.2}, seed: 42, stratify: class\|none}`；`--out` 已存在且无 `--force` 报错；`--data-type segmentation` 的 `classes[0]` 固定 `__background__` 并去重（`BUG-009` 语义）；不迁移 v1 spec/不读取旧文件 |
 | 退出码 | 成功 0；`DVisionixError` 或 `OSError` → 1（打印到 stderr）；argparse 2 |
-| 已知偏差 | 无（`BUG-009` 分割草稿缺背景已修复；草稿类别顺序仍需人工确认，见 `DR-DATA-01`） |
+| 已知偏差 | 无；草稿类别顺序仍需人工确认（`DR-DATA-01`）；草稿 v1 专用字段不再输出，旧 spec 不会被转换/写回 |
 
 ### 2.6 `tools/check_dataset.py`
 
@@ -112,11 +113,11 @@
 | 项 | 契约 |
 |---|---|
 | 必填 | `--spec <dvx_dataset.yaml>` 与 `--preset <公开数据集注册名>` **二选一**（同时给出或都不给 → argparse `parser.error` 退出码 2）；`--preset` 必须同时给 `--preset-root` |
-| 可选 | `--json`（store_true，stdout 只有 JSON）；`--split-preview`（store_true，按 `spec.splits` 构建切分并打印/输出）；预设模式：`--preset-root <DIR>` / `--preset-split {train,val}`（默认 `train`）/ `--preset-year <YEAR>`（COCO/VOC 覆盖）；DVX 审计：`--pred-score-min <FLOAT>`（临时覆盖 `parse.labelme.pred_score_min` 做伪标签阈值审计，不改 spec 文件）、`--group-audit`（按 group/session 审计近重复泄漏；spec 配置了 `splits.group_by` 时自动启用） |
-| 内容校验 | 只读；DVX 模式检查 spec 合法性、标注扫描（缺 JSON 图片跳过并告警、跳过形状统计、越界/退化框、void/伪标签统计）、类别表、切分预览（空 train 等）；**尺寸一致性（`BUG-052` fixed@8317b81）**：体检模式即使 spec 写 `error`/`ignore` 也在进程内改 `warn` 扫描收集**全部**不一致样本，写入 `quality.image_size_mismatch_samples` / `image_size_mismatch_examples`（最多 10 个，前 3 个进 errors 文本），**计入 errors**（存在即 `ok=False`、exit 1），不写回 spec 文件；`--pred-score-min` 触发伪标签审计（`quality.pseudo_labels`：带分数样本比例、丢弃形状数、保留比例）；`--group-audit` 输出 `group_audit`（group 总数、跨 split group 数与样本数、示例）；预设模式（`BUG-048` fixed@76215ed）构建预设数据集并校验 label 越界/`id2label`/`raw_id_to_label` 映射；**warning 不影响退出码**，严重问题（spec/扫描失败、未知类别、类别表为空、切分失败/空 train、group 审计发现 ratio+group_by 跨 split、**尺寸不一致**、label 映射越界）计入 `ok=False` |
-| 产物 | stdout 文本报告，或 `--json` 时合法 JSON（致命错误也保证 JSON 可解析；DVX 报告字段：`ok/spec_path/root/data_type/layout/seg_mode/ignore_index/num_classes/classes/total_samples/quality/split_preview/group_audit?/errors/warnings`；预设模式含 `preset/preset_root/split/...`）；不写文件 |
+| 可选 | `--json`（store_true，stdout 只有 JSON）；`--split-preview`（显示 v2 切分的 split 计数与每类分布）；预设模式：`--preset-root <DIR>` / `--preset-split {train,val}`（默认 `train`）/ `--preset-year <YEAR>`（COCO/VOC 覆盖）；DVX 审计：`--pred-score-min <FLOAT>`（临时覆盖 `source.labelme.pred_score_min` 做伪标签阈值审计，不改 spec 文件；仅 labelme 来源）、`--group-audit`（按 group/session 审计近重复泄漏；spec 配置了 `splits.group_by` 时自动启用） |
+| 内容校验 | 只读；`--spec` 先经唯一 v2 loader（v1/缺版本/混合旧键/未知键直接拒绝并输出错误/退出码 1），再以 `build_v2_dataset` 读取（需能解析 spec 声明的切分；group_ratio 无法满足声明分区/隔离时为致命错误）、统计类别表与每类样本/目标数、公式/质量审计（缺 JSON、跳过形状、越界/退化框、void/伪标签、folder 未归类/root-loose、`imageData`、尺寸一致性）；**尺寸一致性（`BUG-052` fixed@8317b81）**：体检模式即使 spec 写 `error`/`ignore` 也在进程内改 `source.labelme.image_size_check=warn` 扫描收集**全部**不一致样本，写入 `quality.image_size_mismatch_samples` / `image_size_mismatch_examples`（最多 10 个，前 3 个进 errors 文本），**计入 errors**（存在即 `ok=False`、exit 1），不写回 spec 文件；`--pred-score-min` 触发伪标签审计（`quality.pseudo_labels`：带分数样本比例、丢弃形状数、保留比例）；`--group-audit` 输出 `group_audit`（group 总数、跨 split group 数与样本数、示例；source/manifest 只审计，group_ratio 跨组为错误）；预设模式（`BUG-048` fixed@76215ed）构建预设数据集并校验 label 越界/`id2label`/`raw_id_to_label` 映射；**warning 不影响退出码**，严重问题（spec/v1 拒读/读取失败、未知类别、类别表为空、切分失败、group 审计错误、**尺寸不一致**、label 映射越界）计入 `ok=False` |
+| 产物 | stdout 文本报告，或 `--json` 时合法 JSON（致命错误也保证 JSON 可解析）；DVX 报告字段：`ok/spec_path/root/data_type/source_format/layout/ignore_index/num_classes/classes/total_samples/quality/split_preview/group_audit?/errors/warnings`（`classes` 为含 `num_classes/per_class_samples/per_class_objects/missing` 的映射；`split_preview` 仅在 `--split-preview` 时出现；**无 `seg_mode`**）；预设模式含 `preset/preset_root/split/...`；不写文件 |
 | 退出码 | `ok=True` → 0；`ok=False` 或领域异常 → 1（致命错误经 `_report_fatal`/`_report_preset_fatal`；预设模式捕获 `DVisionixError`（含 `RegistryError` 的未注册预设、`ConfigError` 等）及 `OSError`/`ImportError`/`KeyError`）；argparse 2 |
-| 已知偏差 | ① `--pred-score-min` 阈值语义与审计不足：不区分「过滤后空 GT」与「原本空 GT」、缺 per-split/per-class 伪标签构成（`BUG-078` open）；② `pred_score_min=None` 默认路径仍强制校验 `pred_score∈[0,1]`（`BUG-061` open）；③ 内容级精确重复（sha256）未纳入审计（`BUG-076` open）；④ `splits.group_by: dir` 在 `folder_per_class` 上产生空 val 仍 `ok=true` 仅 warning（`BUG-077` open）；⑤ ADE20K 预设目录布局与官方不符（`BUG-071` open）；⑥ 伪标签/group 审计默认开关仍需显式开启（`--pred-score-min`/`--group-audit` 或 spec 配置）；⑦ warning 不影响退出码（如空 val 仅 warning 即 `BUG-077` 表现） |
+| 已知偏差 | ① `--pred-score-min` 阈值审计口径不足：不区分「过滤后空 GT」与「原本空 GT」、缺 per-split/per-class 伪标签构成（`BUG-078` open）；② `pred_score_min=None` 默认路径仍强制校验 `pred_score∈[0,1]`（`BUG-061` open）；③ 内容级精确重复（sha256）未纳入审计（`BUG-076` open）；④ `splits.group_by: dir` 在 `folder_per_class` 上旧 v1 会空 val；v2 group_ratio 对此按不可满足分区**拒绝**（不再 `ok=true` 放行）；⑤ ADE20K 预设目录布局与官方不符（`BUG-071` open）；⑥ 伪标签/group 审计默认开关仍需显式开启（`--pred-score-min`/`--group-audit` 或 spec 配置）；⑦ v1 spec 在本入口拒读，旧 `data_type`/`layout`/`seg_mode`/`parse` 字段不再出现在报告 |
 
 ### 2.7 `tools/benchmark.py`
 
@@ -157,6 +158,19 @@
 | 退出码 | 无违规 → 0；有违规且未 `--no-fail` → 1；`ManifestError`（清单/目录错误）→ 2；argparse 2 |
 | 约束 | `docs/architecture/layers.yaml` 是 R1-R3 唯一事实来源；新增例外先登记再改代码（`DR-MODEL-01`） |
 
+### 2.10 `tools/convert_dataset.py`
+
+#### C-TOOL-10 convert_dataset
+
+| 项 | 契约 |
+|---|---|
+| 必填 | `--spec <dvx_dataset.yaml>`（仅 `version: 2`）；`--out <DIR>`（新的独立输出目录）；`--mode {reference,copy}` |
+| 可选 | `--report <FILE>`（可选 JSON 报告，排他新建；已存在即失败） |
+| 内容校验 | 调用 `convert_v2_dataset`：源只读；拒绝 `--out` 等于/位于源 root、非空输出、symlink 逃逸；不迁移 v1 spec/清单；输出 v2 `dvx_dataset.yaml`（JSONL 规范来源 + 固定 `PartitionManifest` 分区）与媒体引用/副本；直接、引用、复制三路 source/partition 逻辑指纹一致 |
+| 产物 | 输出目录：`dvx_dataset.yaml`、`data/`（copy 模式）或引用路径、可选报告 JSON；stdout 打印 mode/out/spec/指纹；不写源数据 |
+| 退出码 | 成功 0；`DVisionixError`/`OSError` → 1（stderr 中文提示）；argparse 2 |
+| 已知偏差 | 无；不提供 v1 spec 迁移；对既有 `project/data` 只读输入不自动写回（默认 v1 spec 会在加载期拒绝，需先有 v2 spec） |
+
 ## 3. 模块级规则
 
 | 规则 | 说明 | 关联 DR |
@@ -164,10 +178,10 @@
 | 入口只做装配 | CLI 不重复实现库内前后处理/指标/解码，一律调用库 API | — |
 | 配置驱动 | 参数优先于配置、配置优先于默认；`--cfg-options` 在加载后覆盖 | `DR-CFG-01` |
 | 产物在库外 | 训练/推理/导出产物不得写入仓库（`--output` 显式路径除外） | `DR-CFG-06`、`DR-ART-01` |
-| 数据只读 | `init_dataset` / `check_dataset` 只读扫描 `project/data/`；任何工具不得修改数据目录 | `DR-DATA-03` |
+| 数据只读 | `init_dataset` / `check_dataset` 只读扫描 `project/data/`；`convert_dataset` 只写独立 `--out`，不得写源 root/数据目录；任何工具不得修改数据目录 | `DR-DATA-03`、`C-DATA-15` |
 | 数字归属 | 项目状态数字只在 `docs/todo/status.md`，CLI 文档只引用不复制 | — |
 | 退出码是契约 | 逐脚本矩阵（C-TOOL-01）变更属破坏性变更，须同步 `docs/guides/` 与 CHANGELOG（`AGENTS.md` §4.3） | — |
-| 工具测试与异常捕获缺口 | `benchmark.py` 无专项测试、`tools/` 不在覆盖率门禁（`BUG-073` open）；统一 CLI 异常捕获/退出码契约仅 `check_dataset`/`init_dataset` 覆盖（`TD-049`）；`train/infer/export` 仍不捕获异常；`hparam_search` 吞 trial 失败、`benchmark` 隔离模式吞场景失败——不得以退出码 0 判断「全部成功」 | `BUG-073`、`TD-049` |
+| 工具测试与异常捕获缺口 | `benchmark.py` 无专项测试、`tools/` 不在覆盖率门禁（`BUG-073` open）；统一 CLI 异常捕获/退出码契约仅 `check_dataset`/`init_dataset`/`convert_dataset` 覆盖（`TD-049`）；`train/infer/export` 仍不捕获异常；`hparam_search` 吞 trial 失败、`benchmark` 隔离模式吞场景失败——不得以退出码 0 判断「全部成功」 | `BUG-073`、`TD-049` |
 
 ## 4. 错误、降级与可选依赖
 
@@ -183,11 +197,12 @@
   warning/ERROR 条目；使用方不得以退出码 0 判断「全部成功」。
 - 已修复（v2.0.2 P0 批次 `ADR-0012`）：`BUG-007`（预设 split/显式 `data.split` 被拒）、`BUG-009`（init_dataset 分割背景）、`BUG-010`（train 自动导出 ONNX 的 DDP 竞争）不再列为待修。
 - 已修复（v2.0.2/v2.1 P1 批次 `ADR-0013`）：`BUG-030`（train 的 `metrics`/`loss` list/dict 配置形态）、`BUG-042`（dynamo 导出切 eval，仅 Python API 路径）、`BUG-044`（infer 对 full 模式 dict 输出崩溃）、`BUG-048`（`check_dataset --preset*` 类别映射校验）、`BUG-011`（train 装配期 `validate_aux_strides`）不再列为待修。
-- 已修复（v2.1 P2 批次，未发版）：`BUG-031`（DDP 合成数据仅 rank0 生成 PNG + ready/failed 标记 + 失败传播 + 单进程原子覆盖）、`BUG-047`（infer 输出镜像相对目录 / 同 stem 冲突 `ConfigError` / 阈值优先级 / `schema_version=1`）、`BUG-050`（`checkpoint.*` 接线 / `training.pretrained_backbone` 兼容迁移 / `data.max_boxes` / `data.return_meta` 拒绝）、`BUG-052`（`check_dataset` 尺寸不一致计入 errors 并 exit 1）、`BUG-053`（`RegistryError`/`ExportError` 接入，`check_dataset` 可捕获）、`BUG-055`（`ema_last.pt` 仅 rank0 写盘）不再列为待修；`BUG-051`（split 指纹/检测分层）见 `03-data.md`。
+- 已修复（v2.1 P2 批次，未发版）：`BUG-031`（DDP 合成数据仅 rank0 生成 PNG + ready/failed 标记 + 失败传播 + 单进程原子覆盖）、`BUG-047`（infer 输出镜像相对目录 / 同 stem 冲突 `ConfigError` / 阈值优先级 / `schema_version=1`）、`BUG-050`（`checkpoint.*` 接线 / `training.pretrained_backbone` 兼容迁移 / `data.max_boxes` / `data.return_meta` 拒绝）、`BUG-052`（`check_dataset` 尺寸不一致计入 errors 并 exit 1）、`BUG-053`（`RegistryError`/`ExportError` 接入，`check_dataset` 可捕获）、`BUG-055`（`ema_last.pt` 仅 rank0 写盘）不再列为待修；`BUG-051`（split 指纹/检测分层）见 `03-data.md`。S1-D 切换后 `check_dataset`/`init_dataset` 只处理 v2 spec，新增 `convert_dataset`（`C-TOOL-10`）；旧 v1 输入在原入口直接拒读（`ADR-0018`）。
 - 已知缺口（仍 open，P1/P2 暂缓）：`BUG-063`（release 条件误发风险，发布流程）、`BUG-065`（`DetectionPredictor` 包装模型）、`BUG-069`（`task` 段校验）、`BUG-072`（hparam 默认 `work_root="runs"` 写仓库内）、`BUG-073`（`benchmark` 零测试 / `tools` 覆盖率）、`BUG-077`（空 val 仍 `ok=true`）、`BUG-078`（伪标签阈值语义/审计）、`BUG-061`（`pred_score` 默认路径校验）、`BUG-071`（ADE20K 布局）、`BUG-076`（内容重复审计）；hparam 旧结果复用 / `--repeat` 未用见 `docs/todo/tech-debt.md`；CLI 统一异常捕获见 `TD-049`。
 
 ## 5. 兼容性
 
+- **S1-D（ADR-0018，未发版；破坏性）**：`check_dataset`/`init_dataset` 只接受/产出 v2；v1 spec 与旧 `data_type`/`layout`/`seg_mode`/`parse` 参数不再静默兼容；报告移除 `seg_mode` 并新增 `source_format`、`classes` 结构、`quality` 诊断；`init_dataset` 始终输出 v2 与相对 root；新增 `convert_dataset`（`C-TOOL-10`）。`--preset*`、`--json`、`--split-preview`、`--pred-score-min`、`--group-audit` 保留。旧 v1 参数/报告字段消费方需迁移；回退只能整体回退（见 ADR-0018）。
 - 参数名/默认值/退出码变更属**破坏性变更**：必须 ADR + CHANGELOG + `docs/guides/` +
   `docs/domain/artifact-contract.md`（若涉及产物）。新增可选参数不算破坏性变更。
 - v2.0.2 正确性批次（`ADR-0012`）：train 入口新增「预设数据键冲突」错误（`data.split`/

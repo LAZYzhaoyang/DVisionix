@@ -1,204 +1,190 @@
 # -*- coding: utf-8 -*-
 # 作者: Zhaoyang Li
-# 用途: 分割数据集 __background__ 语义回归测试（BUG-009 / DR-DATA-01）。
-"""分割数据集 ``__background__`` 语义回归测试（BUG-009 / DR-DATA-01）。
+# 用途: 语义分割背景类与 init/check_dataset v2 草稿（旧 BUG-009 意图迁移）。
+"""v2 segmentation background + init_dataset/check_dataset tests."""
 
-栅格化背景固定填 0（``rasterize`` 的 ``background=0``），因此分割类别表的 0 号
-必须是 ``__background__``；否则标注到的第 1 个前景类占住 0 号，背景像素被当成
-该前景类，标签语义错误、mIoU 偏乐观。
-
-本文件锁定：
-
-- ``tools/init_dataset.py --data-type segmentation`` 草稿的 ``classes[0]`` 为
-  ``__background__``（labelme 里若出现同名标签也不重复）；
-- ``data/spec/schema.py`` 的分割规格校验：``classes[0] != "__background__"`` 时
-  ``load_spec`` 抛 ``DatasetSpecError``（带可操作 hint）；
-- ``init_dataset -> check_dataset`` 端到端类别数 = N + 1。
-"""
+from __future__ import annotations
 
 import json
 import os
-import sys
 
-import cv2
-import numpy as np
 import pytest
 import yaml
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-
-from dvisionix.data.spec.schema import load_spec
+from dvisionix.data.spec import load_spec
 from dvisionix.errors import DatasetSpecError
+from tests.test_data._v2_helpers import write_image, write_yaml
 
-_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
-
-def _write_image(path: str, size=(8, 8)) -> str:
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    img = np.random.randint(0, 255, (*size, 3), dtype=np.uint8)
-    cv2.imwrite(path, img)
-    return path
+pytestmark = pytest.mark.unit
 
 
-def _write_labelme(path: str, shapes, height=8, width=8) -> str:
-    document = {
-        "version": "5.0.1",
-        "flags": {},
-        "shapes": shapes,
-        "imagePath": os.path.basename(path),
-        "imageData": None,
-        "imageHeight": height,
-        "imageWidth": width,
+def _labelme_root(tmp_path, *, shapes, width=16, height=12):
+    root = tmp_path / "data"
+    root.mkdir(parents=True, exist_ok=True)
+    path = root / "a.jpg"
+    write_image(path, size=(width, height))
+    (root / "a.json").write_text(
+        json.dumps({"imageWidth": width, "imageHeight": height, "shapes": shapes}),
+        encoding="utf-8",
+    )
+    return root
+
+
+def _shape(label, shape_type="polygon"):
+    return {"label": label, "shape_type": shape_type, "points": [[1, 1], [8, 1], [8, 8]]}
+
+
+def _seg_payload(classes=("__background__", "cat")):
+    return {
+        "version": 2,
+        "name": "seg",
+        "root": "data",
+        "source": {
+            "format": "labelme",
+            "layout": "labelme",
+            "labelme": {"shape_types": ["polygon"]},
+        },
+        "media": {"type": "image"},
+        "semantics": {"annotations": ["polygon"], "ignore_index": 255},
+        "classes": list(classes),
     }
-    with open(path, "w", encoding="utf-8") as handle:
-        json.dump(document, handle, ensure_ascii=False)
-    return path
 
 
-def _polygon(label: str, points):
-    return {"label": label, "shape_type": "polygon", "points": points}
+def test_segmentation_background_not_in_first_position_raises(tmp_path):
+    _labelme_root(tmp_path, shapes=[_shape("cat")])
+    with pytest.raises(DatasetSpecError) as excinfo:
+        load_spec(write_yaml(tmp_path / "bad.yaml", _seg_payload(("cat", "__background__"))))
+    assert "__background__" in str(excinfo.value)
 
 
-def _rectangle(label: str, points):
-    return {"label": label, "shape_type": "rectangle", "points": points}
+def test_segmentation_spec_missing_background_raises(tmp_path):
+    _labelme_root(tmp_path, shapes=[_shape("cat")])
+    with pytest.raises(DatasetSpecError) as excinfo:
+        load_spec(write_yaml(tmp_path / "bad.yaml", _seg_payload(("cat", "dog"))))
+    assert "__background__" in str(excinfo.value)
 
 
-def _make_labelme_root(tmp_path, data_type="segmentation") -> str:
-    """造一张图 + 一个 JSON：cat/dog 两个前景形状（可带同名 __background__ 形状）。"""
-    root = tmp_path / "seg_data"
+def test_segmentation_spec_with_background_loads(tmp_path):
+    _labelme_root(tmp_path, shapes=[_shape("cat")])
+    spec = load_spec(write_yaml(tmp_path / "ok.yaml", _seg_payload()))
+    assert spec.classes[0] == "__background__"
+
+
+def test_detection_spec_without_background_still_loads(tmp_path):
+    root = tmp_path / "data"
     root.mkdir()
-    _write_image(str(root / "A" / "x.jpg"))
-    if data_type == "segmentation":
-        shapes = [
-            _polygon("cat", [[1, 1], [6, 1], [6, 6]]),
-            _polygon("dog", [[2, 2], [5, 2], [5, 5], [2, 5]]),
-            # labelme 里可能残留同名背景形状：必须被忽略且不得让 classes 出现重复
-            _polygon("__background__", [[0, 0], [7, 0], [7, 7], [0, 7]]),
-        ]
-    else:
-        shapes = [_rectangle("cat", [[1, 1], [4, 4]])]
-    _write_labelme(str(root / "A" / "x.json"), shapes)
-    return str(root)
+    path = root / "a.jpg"
+    write_image(path)
+    (root / "a.json").write_text(
+        json.dumps(
+            {
+                "imageWidth": 16,
+                "imageHeight": 12,
+                "shapes": [_shape("cat", "rectangle")],
+            }
+        ),
+        encoding="utf-8",
+    )
+    spec = load_spec(
+        write_yaml(
+            tmp_path / "det.yaml",
+            {
+                "version": 2,
+                "name": "det",
+                "root": "data",
+                "source": {
+                    "format": "labelme",
+                    "layout": "labelme",
+                    "labelme": {"shape_types": ["rectangle"]},
+                },
+                "media": {"type": "image"},
+                "semantics": {"annotations": ["box"]},
+                "classes": ["cat", "dog"],
+            },
+        )
+    )
+    assert spec.classes == ("cat", "dog")
 
 
-def _run_init_dataset(root: str, data_type: str, out_path: str) -> int:
+def _run_init(tmp_path, capsys, *, data_type, root, extra=()):
     from tools import init_dataset
 
-    return init_dataset.main(["--root", root, "--data-type", data_type, "--out", out_path])
+    code = init_dataset.main(["--root", str(root), "--data-type", data_type, *extra])
+    out = capsys.readouterr()
+    return code, out.out, out.err
 
 
-# ---------------------------------------------------------------------------
-# init_dataset 草稿
-# ---------------------------------------------------------------------------
+def test_init_dataset_segmentation_draft_v2(tmp_path, capsys):
+    root = _labelme_root(tmp_path, shapes=[_shape("cat"), _shape("road")])
+    code, out, _ = _run_init(tmp_path, capsys, data_type="segmentation", root=root)
+    assert code == 0
+    document = yaml.safe_load(out)
+    assert document["version"] == 2
+    assert document["classes"][0] == "__background__"
+    assert document["source"]["format"] == "labelme"
+    assert document["source"]["labelme"]["shape_types"] == ["polygon"]
+    assert document["semantics"] == {"annotations": ["polygon"], "ignore_index": 255}
+    assert document["splits"]["type"] == "group_ratio"
+    assert document["splits"]["stratify"] == "none"
 
 
-class TestInitDatasetSegmentationDraft:
-    def test_draft_classes_start_with_background(self, tmp_path):
-        root = _make_labelme_root(tmp_path)
-        out = str(tmp_path / "dvx_dataset.yaml")
-
-        assert _run_init_dataset(root, "segmentation", out) == 0
-        document = yaml.safe_load(open(out, "r", encoding="utf-8"))
-
-        classes = document["classes"]
-        assert classes[0] == "__background__", f"分割草稿 0 号类别错误: {classes}"
-        assert len(classes) == 3, f"类别数应为背景 + 2 个前景类: {classes}"
-        assert classes[1:] == ["cat", "dog"]
-        # 规格能被 schema 接受（与 check_dataset / 训练同一入口）
-        spec = load_spec(out)
-        assert spec.class_names() == ["__background__", "cat", "dog"]
-        assert spec.num_classes() == 3
-
-    def test_detection_draft_unchanged(self, tmp_path):
-        root = _make_labelme_root(tmp_path, data_type="detection")
-        out = str(tmp_path / "dvx_dataset.yaml")
-
-        assert _run_init_dataset(root, "detection", out) == 0
-        document = yaml.safe_load(open(out, "r", encoding="utf-8"))
-        assert document["classes"] == ["cat"]
-
-
-# ---------------------------------------------------------------------------
-# schema 校验
-# ---------------------------------------------------------------------------
-
-
-def _write_seg_spec(tmp_path, classes):
-    root = tmp_path / "data"
-    root.mkdir(exist_ok=True)
-    payload = {
-        "version": 1,
-        "data_type": "segmentation",
-        "layout": "labelme",
-        "root": str(root),
-        "classes": list(classes),
-        "seg_mode": "semantic",
-        "ignore_index": 255,
-        "splits": {"mode": "ratio", "ratio": {"train": 1.0}, "seed": 42},
-    }
-    path = tmp_path / "dvx_dataset.yaml"
-    with open(path, "w", encoding="utf-8") as handle:
-        yaml.safe_dump(payload, handle, allow_unicode=True, sort_keys=False)
-    return str(path)
-
-
-class TestSchemaSegmentationBackground:
-    def test_segmentation_spec_missing_background_raises(self, tmp_path):
-        spec_path = _write_seg_spec(tmp_path, ["cat", "dog"])
-        with pytest.raises(DatasetSpecError) as excinfo:
-            load_spec(spec_path)
-        message = str(excinfo.value)
-        assert "__background__" in message
-        assert excinfo.value.hint and "__background__" in excinfo.value.hint
-
-    def test_segmentation_spec_with_background_loads(self, tmp_path):
-        spec_path = _write_seg_spec(tmp_path, ["__background__", "cat", "dog"])
-        spec = load_spec(spec_path)
-        assert spec.class_names()[0] == "__background__"
-
-    def test_segmentation_background_not_in_first_position_raises(self, tmp_path):
-        spec_path = _write_seg_spec(tmp_path, ["cat", "__background__", "dog"])
-        with pytest.raises(DatasetSpecError, match="__background__"):
-            load_spec(spec_path)
-
-    def test_detection_spec_without_background_still_loads(self, tmp_path):
-        root = tmp_path / "data"
-        root.mkdir(exist_ok=True)
-        payload = {
-            "version": 1,
-            "data_type": "detection",
-            "layout": "labelme",
-            "root": str(root),
-            "classes": ["cat", "dog"],
-            "splits": {"mode": "ratio", "ratio": {"train": 1.0}, "seed": 42},
-        }
-        path = tmp_path / "dvx_dataset.yaml"
-        with open(path, "w", encoding="utf-8") as handle:
-            yaml.safe_dump(payload, handle, allow_unicode=True, sort_keys=False)
-        assert load_spec(str(path)).num_classes() == 2
-
-
-# ---------------------------------------------------------------------------
-# init_dataset -> check_dataset 端到端：类别数 = N + 1
-# ---------------------------------------------------------------------------
+def test_init_dataset_detection_draft_v2(tmp_path, capsys):
+    root = _labelme_root(tmp_path, shapes=[_shape("cat", "rectangle")])
+    code, out, _ = _run_init(tmp_path, capsys, data_type="detection", root=root)
+    assert code == 0
+    document = yaml.safe_load(out)
+    assert document["version"] == 2
+    assert document["classes"] == ["cat"]
+    assert document["source"]["labelme"]["shape_types"] == ["rectangle"]
+    assert document["semantics"] == {"annotations": ["box"]}
 
 
 def test_init_then_check_dataset_reports_n_plus_one_classes(tmp_path, capsys):
-    import json as jsonlib
+    root = _labelme_root(tmp_path, shapes=[_shape("cat"), _shape("road")])
+    for name in ("b", "c", "d"):
+        path = root / f"{name}.jpg"
+        write_image(path, size=(16, 12))
+        (root / f"{name}.json").write_text(
+            json.dumps(
+                {"imageWidth": 16, "imageHeight": 12, "shapes": [_shape("cat"), _shape("road")]}
+            ),
+            encoding="utf-8",
+        )
+    out_path = tmp_path / "dvx_dataset.yaml"
+    from tools import check_dataset, init_dataset
 
-    from tools import check_dataset
-
-    root = _make_labelme_root(tmp_path)
-    out = str(tmp_path / "dvx_dataset.yaml")
-    assert _run_init_dataset(root, "segmentation", out) == 0
+    assert (
+        init_dataset.main(
+            ["--root", str(root), "--data-type", "segmentation", "--out", str(out_path)]
+        )
+        == 0
+    )
     capsys.readouterr()
-
-    exit_code = check_dataset.main(["--spec", out, "--json"])
-    report = jsonlib.loads(capsys.readouterr().out)
-    assert exit_code == 0
+    code = check_dataset.main(["--spec", str(out_path), "--json"])
+    report = json.loads(capsys.readouterr().out)
+    assert code == 0 and report["ok"] is True
+    assert report["classes"]["num_classes"] == 3  # __background__ + cat + road
     assert report["data_type"] == "segmentation"
-    assert report["num_classes"] == 3  # __background__ + cat + dog
-    # 背景不计入标注目标统计（由 rasterize 填 0）
-    assert report["classes"]["per_class_objects"]["__background__"] == 0
-    assert report["classes"]["per_class_objects"]["cat"] == 1
-    assert report["classes"]["per_class_objects"]["dog"] == 1
+    assert report["ignore_index"] == 255
+    assert report["classes"]["per_class_objects"]["cat"] == 4
+    assert report["classes"]["per_class_objects"]["road"] == 4
+
+
+def test_init_dataset_stdout_draft_has_relative_v2_root(tmp_path, capsys, monkeypatch):
+    """stdout 草稿也必须能直接用于 v2：root 相对当前目录，而不是绝对路径。"""
+    from tools import init_dataset
+
+    root = _labelme_root(tmp_path, shapes=[_shape("cat")])
+    monkeypatch.chdir(tmp_path)
+    code = init_dataset.main(
+        ["--root", str(root), "--data-type", "segmentation", "--layout", "labelme"]
+    )
+    assert code == 0
+    draft = yaml.safe_load(capsys.readouterr().out)
+    assert draft["version"] == 2
+    assert not os.path.isabs(draft["root"])
+    spec_path = tmp_path / "dvx_dataset.yaml"
+    spec_path.write_text(
+        yaml.safe_dump(draft, allow_unicode=True, sort_keys=False), encoding="utf-8"
+    )
+    assert load_spec(spec_path).name

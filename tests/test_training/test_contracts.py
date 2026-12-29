@@ -22,10 +22,10 @@ import cv2
 import numpy as np
 import pytest
 import torch
+import yaml
 from torch.utils.data import DataLoader
 
-from dvisionix.data import CustomDataset, DVXDataset, DVXDatasetSpec
-from dvisionix.data.spec import ParseConfig, SplitConfig, TaskSpec
+from dvisionix.data import CustomDataset, DVXDataset
 from dvisionix.errors import TaskDataMismatchError, TaskModelMismatchError
 from dvisionix.models import MultiTaskClassifier
 from dvisionix.models.base import BaseModel, model_task_types
@@ -64,60 +64,64 @@ def _write_image(path, size=8):
     path.write_bytes(buffer.tobytes())
 
 
+def _write_v2_spec(path, *, name, root, classes=None, tasks=None, ratios=None):
+    """Write a v2 dvx_dataset.yaml and return its path."""
+    payload = {
+        "version": 2,
+        "name": name,
+        "root": root,
+        "source": {"format": "folder", "layout": "per_class"},
+        "media": {"type": "image"},
+        "semantics": {"annotations": ["class"]},
+        "splits": {
+            "type": "group_ratio",
+            "ratios": ratios or {"train": 0.5, "val": 0.5},
+            "seed": 42,
+            "stratify": "class",
+        },
+    }
+    if tasks is not None:
+        payload["tasks"] = tasks
+    else:
+        payload["classes"] = list(classes)
+    path.write_text(yaml.safe_dump(payload, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    return path
+
+
 def _make_dvx_classification_dataset(tmp_path, classes=("cat", "dog")):
-    """构造一个真实的二分 DVX 分类数据集（每类 2 张，ratio 0.5/0.5）。"""
+    """构造一个真实的二分 v2 DVX 分类数据集（每类 2 张，ratio 0.5/0.5）。"""
     root = tmp_path / "dvx"
     for index in range(4):
         cls = classes[index % len(classes)]
         _write_image(root / cls / f"{cls}_{index}.png")
-    spec = DVXDatasetSpec(
-        version=1,
-        data_type="classification",
-        layout="folder_per_class",
-        root=str(root),
-        classes=list(classes),
-        tasks=None,
-        splits=SplitConfig(
-            mode="ratio",
-            ratio={"train": 0.5, "val": 0.5},
-            seed=42,
-            stratify="class",
-        ),
-        parse=ParseConfig(),
-        spec_path=str(tmp_path / "dvx_dataset.yaml"),
+    spec_path = _write_v2_spec(
+        tmp_path / "dvx_dataset.yaml",
+        name="contract_cls",
+        root="dvx",
+        classes=classes,
     )
-    return DVXDataset(spec, split="train")
+    return DVXDataset(spec_path, split="train")
 
 
 def _make_dvx_multi_task_dataset(tmp_path, tasks=None):
-    """构造一个真实的两任务 DVX 数据集（licence 2 类、logo 1 类，每类 2 张）。"""
+    """构造一个真实的两任务 v2 DVX 数据集（licence 2 类、logo 1 类，每类 2 张）。"""
     root = tmp_path / "dvx_multi_task"
     if tasks is None:
         tasks = [
-            TaskSpec(name="licence", path="T_licence", classes=["无", "短牌照"]),
-            TaskSpec(name="logo", path="T_logo", classes=["一体奇瑞标"]),
+            {"name": "licence", "path": "T_licence", "classes": ["无", "短牌照"]},
+            {"name": "logo", "path": "T_logo", "classes": ["一体奇瑞标"]},
         ]
     for task in tasks:
-        for cls in task.classes:
+        for cls in task["classes"]:
             for index in range(2):
-                _write_image(root / task.path / cls / f"{cls}_{index}.png")
-    spec = DVXDatasetSpec(
-        version=1,
-        data_type="multi_task_classification",
-        layout="folder_per_class",
-        root=str(root),
-        classes=None,
-        tasks=list(tasks),
-        splits=SplitConfig(
-            mode="ratio",
-            ratio={"train": 0.5, "val": 0.5},
-            seed=42,
-            stratify="class",
-        ),
-        parse=ParseConfig(),
-        spec_path=str(tmp_path / "dvx_multi_task.yaml"),
+                _write_image(root / task["path"] / cls / f"{cls}_{index}.png")
+    spec_path = _write_v2_spec(
+        tmp_path / "dvx_multi_task.yaml",
+        name="contract_multi",
+        root="dvx_multi_task",
+        tasks=tasks,
     )
-    return DVXDataset(spec, split="train")
+    return DVXDataset(spec_path, split="train")
 
 
 MULTI_TASK_STAGES = [

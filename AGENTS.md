@@ -29,6 +29,7 @@ pip install -e .[dev,full]     # 首次安装
 | 推理 | `python tools/infer.py --config <cfg> --checkpoint <best.pt> --input <dir> --output <dir> --trusted` |
 | ONNX 导出 + 校验 | `python tools/export.py --config <cfg> --checkpoint <best.pt> --output /tmp/model.onnx --verify --trusted` |
 | 数据体检 | `python tools/check_dataset.py --spec <dvx_dataset.yaml> --split-preview` |
+| 数据转换（v2） | `python tools/convert_dataset.py --spec <dvx_dataset.yaml> --out <new dir> --mode reference\|copy [--report <file>]` |
 | 全量测试 | `python -m pytest tests -q` |
 | 快速测试（跳过 slow） | `python -m pytest tests -q -m "not slow"` |
 | 门禁专项 | `python -m pytest tests/test_architecture tests/test_model_contracts.py tests/test_e2e_configs.py -q` |
@@ -47,7 +48,7 @@ pip install -e .[dev,full]     # 首次安装
 | 路径 | 职责 | 局部导航 |
 |---|---|---|
 | `dvisionix/` | 库本体（config/registry/data/models/training/metrics/inference/export/utils） | `dvisionix/AGENTS.md` |
-| `tools/` | CLI：train / infer / export / init_dataset / check_dataset / benchmark / hparam_search / check_layering | `tools/AGENTS.md` |
+| `tools/` | CLI：train / infer / export / init_dataset / check_dataset / convert_dataset / benchmark / hparam_search / check_layering | `tools/AGENTS.md` |
 | `tests/` | pytest 用例与门禁 | `tests/AGENTS.md` |
 | `configs/` | 官方配置 / DVX 模板 | `configs/AGENTS.md` |
 | `docs/` | 文档体系（架构/契约/规则/决策/指南/待办/归档） | [docs/README.md](docs/README.md) |
@@ -55,14 +56,14 @@ pip install -e .[dev,full]     # 首次安装
 
 **必读顺序**（改代码前）：[docs/README.md](docs/README.md) → `docs/contracts/00-conventions.md` → `docs/domain/README.md` → `docs/todo/status.md`。
 
-**下一阶段实施交接**：先读[需求基线](docs/requirements.md)与[目标架构及工作包](docs/architecture/05-next-stage.md)，按 REQ/AC 追踪；只维护新 DVX、测试模型退出正式库是目标范围，C++ 仅规划。对照现行契约与路线图，勿将设计当作已实现能力或越过停手条件的授权。
+**下一阶段实施交接**：先读[需求基线](docs/requirements.md)与[目标架构及工作包](docs/architecture/05-next-stage.md)，按 REQ/AC 追踪；只维护新 DVX、测试模型退出正式库是目标范围，C++ 仅规划。**S1-D 单一 v2 切换已实现（ADR-0018；获批 A 范围已独立通过：AC-03 身份/划分/三路子集与 AC-08 例外，证据包 `delivery-evidence/S1/D/review/S1-D-r7-task19-final-review.md`）**：旧 v1 DVX 规格/reader/下标 `SplitResult` 已退出并原地拒读（无兼容层），`project/data` 仍为只读 v1；S1-T/R、完整 AC 与真实数据 baseline 未交付。对照现行契约与路线图，勿将设计/批次实现当作完整验收或越过停手条件的授权。
 
 按改动类型查文档：
 
 | 你要改 | 先读 |
 |---|---|
 | 模型 / layer / loss / 检测器 | `docs/contracts/04-models.md` + `docs/domain/model-dev-rules.md` + `docs/domain/coordinates-and-masks.md` |
-| 数据 / DVX / transforms | `docs/contracts/03-data.md` + `docs/domain/data-semantics.md` |
+| 数据 / DVX v2 / transforms | `docs/contracts/03-data.md` + `docs/domain/data-semantics.md` + `ADR-0018` |
 | 训练 / 回调 / DDP / checkpoint | `docs/contracts/05-training.md` + `docs/domain/training-semantics.md` |
 | 配置 / schema / CLI | `docs/contracts/01-config.md` + `docs/contracts/09-tools-cli.md` + `docs/domain/config-semantics.md` |
 | 指标 / 日志 / 产物 | `docs/contracts/06-metrics.md` + `docs/domain/artifact-contract.md` |

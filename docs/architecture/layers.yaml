@@ -18,7 +18,7 @@ layers:
     modules: [dvisionix.models.postprocess]
   - level: 3
     name: shared              # 共享基类/契约
-    modules: [dvisionix.models.base, dvisionix.models.spec]  # S1-M：试验性模型规格
+    modules: [dvisionix.models.base, dvisionix.models.spec, dvisionix.data.spec.v2]  # S1-M 模型规格；S1-D v2 候选核心
   - level: 4
     name: infrastructure
     modules: [dvisionix.registry, dvisionix.errors, dvisionix.utils]

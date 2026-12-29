@@ -7,6 +7,8 @@
 
 > **新问题批次（2026-12-15 登记）**：2026-12-15 只读排查发现的问题已正式登记为 `BUG-056`…`BUG-082`（27 条：P1 8 条 + P2 19 条，全部 `open`，**暂缓修复**，见 §5）；原 `BUG-001`…`BUG-055` 共 55 条全部 `fixed`。全清单共 82 条：**`fixed` 55 / `open` 27**（P0：fixed 10 / open 0；P1：fixed 27 / open 8；P2：fixed 18 / open 19）；`in_progress` 0。用户 2026-12-15 决定：新问题暂缓修复、v2.1 真实数据治理与 baseline 暂缓、版本暂不决定。现状数字统一见 [status.md](status.md)。
 
+> **S1-D 切换说明（2026-12-29，ADR-0018）**：v1 spec/reader/下标 `SplitResult` 已退出，v2 唯一读取（`load_spec`/`DVXDataset`/CLI）。本文件历史条目的 v1 文件路径/行号是修复时证据，仅作历史追溯；现行语义以 [数据契约](../contracts/03-data.md)、[数据语义](../domain/data-semantics.md) 与 ADR-0018 为准。切换不改变任何 BUG 状态（`BUG-001`…`BUG-055` fixed、`BUG-056`…`BUG-082` open），`BUG-059`/`061`/`076`/`077`/`078` 等 open 项仍未关闭；v2 对应的参数名为 `semantics.ignore_index`、`source.labelme.*`、`splits.media_hash` 等。
+
 ## 0. 如何使用本文件
 
 - **编号冻结**：`BUG-001…BUG-055` 的 ID、标题、严重度来自 P2 冻结清单（`docs/archive/p2-ids-and-findings.md` §5）；`BUG-056…BUG-082` 的 ID、标题、严重度由 2026-12-15 只读排查登记时冻结（见 §5）；以上均**不得改名或复用**，可补充细节（触发条件/影响/验收）。新增缺陷从当前最大编号 + 1 起追加，不占用已冻结编号。

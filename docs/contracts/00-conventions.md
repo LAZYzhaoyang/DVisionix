@@ -30,7 +30,7 @@
   - `stable`：遵循语义化版本；破坏性变更须 ADR + CHANGELOG + 主版本号。
   - `experimental`：可随时变更，不保证兼容；必须在 docstring/契约中显式标注。
   - `deprecated`：保留但将在下个主版本移除；必须给出替代方案与告警。
-- 已登记例外：注册表旧选择器 `name` 为 `deprecated`（有运行期 `DeprecationWarning`）；`EXPORTERS["tensorrt"]`、DVX `seg_mode: query` 为 `experimental`（完整依据见 [README.md](README.md) 的稳定性等级说明与对应模块契约）。预设 pipeline 类保留旧类名但仍在使用，属 `stable`。
+- 已登记例外：注册表旧选择器 `name` 为 `deprecated`（有运行期 `DeprecationWarning`）；`EXPORTERS["tensorrt"]` 为 `experimental`（完整依据见 [README.md](README.md) 的稳定性等级说明与对应模块契约）。预设 pipeline 类保留旧类名但仍在使用，属 `stable`。
 
 ## 2. 命名（`C-CONV-02`）
 

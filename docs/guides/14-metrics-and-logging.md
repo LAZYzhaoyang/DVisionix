@@ -132,13 +132,13 @@ MetricCollection(metrics=None, *, task_type=None, num_classes=None, **kwargs)
 
 `MeanIoU` / `DiceScore` 用 `per_class=True` 返回逐类 list（mIoU 的均值只统计 `union>0` 的类；Dice 只统计 `denom>0` 的类）。指标**必须累积后再算**：mIoU / mAP / macro-F1 的「逐 batch 平均」不等于全局值。
 
-**分割的背景/void 口径（v2.1 起，`BUG-014` fixed）**：`update` 阶段过滤 `ignore_index` 像素（DVX 的 void 像素为 `spec.ignore_index`，默认 255）；`exclude_classes` / `exclude_background` 是**报告口径**过滤器——`MeanIoU`/`DiceScore` 只把被排除类从逐类均值中剔除（其他类 TP/FP/FN 仍按完整混淆矩阵计算，把前景预测成背景仍会被惩罚），`PixelAccuracy` 忽略被排除类的 GT 像素，`per_class=True` 时被排除类返回 `nan`（避免把占位 0 误读为真实 IoU）。默认都不排除，保持历史口径；需要 Cityscapes 口径时显式开。
+**分割的背景/void 口径（v2.1 起，`BUG-014` fixed）**：`update` 阶段过滤 `ignore_index` 像素（DVX 的 void 像素为 `semantics.ignore_index`，默认 255）；`exclude_classes` / `exclude_background` 是**报告口径**过滤器——`MeanIoU`/`DiceScore` 只把被排除类从逐类均值中剔除（其他类 TP/FP/FN 仍按完整混淆矩阵计算，把前景预测成背景仍会被惩罚），`PixelAccuracy` 忽略被排除类的 GT 像素，`per_class=True` 时被排除类返回 `nan`（避免把占位 0 误读为真实 IoU）。默认都不排除，保持历史口径；需要 Cityscapes 口径时显式开。
 
 **分类的类空间（v2.0.2 起，`BUG-037` fixed）**：`num_classes=None` 时混淆矩阵随 batch 出现更大 label 动态扩展（整个生命周期只告警一次，不再静默丢类或 reshape 崩）；显式固定 `num_classes` 时越界标签/预测抛 `ValueError`（提示改成 `None` 自动推断）。
 
 **多标签指标口径（P2 起，`BUG-041` fixed）**：输入为 `(B, K)` 多热 targets 与 logits；`from_logits=True`（默认）先 `sigmoid` 再按 `>= threshold`（默认 0.5）二值化，`from_logits=False` 视输入为概率。`MultiLabelAccuracy` 默认 `mode="exact"`（整样本 K 个标签全对才计 1），`mode="hamming"` 为正确标签位比例。`MultiLabelPrecision/Recall/F1` 按标签累积 TP/FP/FN，`average` 支持 `micro` / `macro`（默认，活跃标签平均）/ `weighted` / `none`（逐类 list）。`multi_label_map` 为逐类 101-point 插值 AP 的宏平均（`average="macro"` 默认，返回 float；无正样本的标签不参与；`average="none"` 返回长度 K 列表，无正样本标签为 `nan`）。默认预设 `multi_label_metrics` 的键为 `ml_accuracy`/`ml_precision`/`ml_recall`/`ml_f1`/`ml_map`。`num_classes=None` 时由 batch 动态推断标签数。`MultiLabelTask` 构建期拒绝内置单标签指标（`ConfigError`，用户自定义指标放行）。**历史多标签任务指标不可比**。
 
-**分割 `ignore_index` 边界（`BUG-059` open）**：指标只在 `update` 过滤其自身配置的 `ignore_index`（默认 255）；数据 spec 的 `spec.ignore_index` 目前不会自动传入指标，改成非 255 值时指标仍按 255 过滤（`-1` 也会被拒）。修复前保持 `spec.ignore_index`、`loss.ignore_index`、指标 `ignore_index` 一致（默认 255）。
+**分割 `ignore_index` 边界（`BUG-059` open）**：指标只在 `update` 过滤其自身配置的 `ignore_index`（默认 255）；数据 spec 的 `semantics.ignore_index` 目前不会自动传入指标，改成非 255 值时指标仍按 255 过滤（`-1` 也会被拒）。修复前保持 `semantics.ignore_index`、`loss.ignore_index`、指标 `ignore_index` 一致（默认 255）。
 
 ### 4.5 配置化指标（v2.0.2 起 YAML 可用，`BUG-030` fixed）
 
@@ -233,7 +233,7 @@ MetricCollection(metrics=None, *, task_type=None, num_classes=None, **kwargs)
 
 | 缺陷 | 影响 | 规避 |
 |---|---|---|
-| `BUG-059` | `spec.ignore_index` 仅数据侧生效；loss/指标按各自 `ignore_index`（默认 255），`-1` 被拒 | 三处保持 255（或手工对齐并避开 `-1`） |
+| `BUG-059` | `semantics.ignore_index` 仅数据侧生效；loss/指标按各自 `ignore_index`（默认 255），`-1` 被拒 | 三处保持 255（或手工对齐并避开 `-1`） |
 | `BUG-064` | DDP 验证 all-gather 整批全分辨率预测/标签 → 大掩码内存/通信压力 | 高分辨率实例/全景评估先小样本试跑；必要时减小 batch |
 | `BUG-058` | YOLOv10 空 GT 图零梯度/整批空 GT 反向崩（影响验证/训练汇总） | 避免整批空 GT |
 | `BUG-076` / `BUG-077` / `BUG-078` | 真实数据治理缺口：内容级重复跨 split、`group_by: dir` 空 val、`pred_score` 阈值/审计语义 | 见 [04-datasets.md](04-datasets.md) §4.7 与 [../todo/real-data-audit.md](../todo/real-data-audit.md) |

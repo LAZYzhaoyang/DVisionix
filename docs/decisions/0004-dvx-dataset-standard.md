@@ -40,7 +40,7 @@ v2.0.0 的 P1 交付了 DVX 数据集层，P2 把它接入训练入口。做这�
    类别顺序一旦用于训练不得随意调整。
 3. **非破坏切分**：`ratio`（seed + 分层 + `rel_path` 排序 + 最大余数法）、`dir`（目录映射）、
    `list`（JSON/YAML 清单）三种模式只生成「样本下标 → split」的索引
-   （[dvisionix/data/spec/split.py:223](../../dvisionix/data/spec/split.py#L223)）；
+   （v1 切分实现已按 [ADR-0018](0018-single-dvx-v2-switch.md) 退出；现行 v2 切分与 manifest 见该 ADR 与数据契约）；
    统一校验：两两不重叠、完整覆盖、`train` 必须存在且非空、每样本恰好一次。
    `SplitResult` 可保存/加载复用，但**与数据集内容绑定**，数据增删后必须重新生成。
 4. **解析器**：`folder_per_class` 按「最近的类别祖先目录」归属；`labelme` 按同目录同 stem

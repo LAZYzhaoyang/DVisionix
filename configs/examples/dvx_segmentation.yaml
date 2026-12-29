@@ -1,6 +1,6 @@
 # DVX 分割任务示例配置（外部真实数据模板，不参与 CI 端到端门禁）
 #
-# 用途：把一份 dvx_dataset.yaml（data_type: segmentation，labelme 布局）接进训练入口。
+# 用途：把一份 DVX v2 dvx_dataset.yaml（semantics.annotations: [polygon]，labelme 布局）接进训练入口。
 # data.spec 是**占位相对路径**，请替换为你的 dvx_dataset.yaml 实际位置（相对执行目录）。
 #
 # 用法::
@@ -10,7 +10,7 @@
 #     --work-dir /tmp/dvx_seg --force
 #
 # 要求：
-# - spec 的 data_type 必须是 segmentation；
+# - spec 必须是 version: 2 且派生类型为 segmentation（semantics.annotations: [polygon] + source.labelme.shape_types: [polygon]）；
 # - num_classes 必须与 spec 的类别数一致（本模板按 DVX 分割 18 类，含 __background__）。
 _base_: "../../dvisionix/config/defaults/segmentation.yaml"
 
@@ -42,7 +42,7 @@ loss:
 
 data:
   dataset: "dvx"
-  # 占位路径：指向你的 dvx_dataset.yaml（root 相对 spec 所在目录解析）
+  # 占位路径：指向你的 v2 dvx_dataset.yaml（root 相对 spec 所在目录解析）
   spec: "./data/seg/dvx_dataset.yaml"
   image_size: 256
 

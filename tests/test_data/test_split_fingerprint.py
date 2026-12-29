@@ -1,534 +1,531 @@
 # -*- coding: utf-8 -*-
 # 作者: Zhaoyang Li
-# 用途: BUG-051 回归测试：SplitResult 样本指纹校验与检测分层（box/主类）。
-"""BUG-051 回归测试：``SplitResult`` 样本指纹与检测 ``stratify: class``。
+# 用途: v2 切分指纹绑定（唯一 manifest / PartitionManifest）与旧下标切分退出。
+"""v2 fingerprint-bound split tests (replaces v1 SplitResult/sample-fingerprint intent)."""
 
-背景：
-
-- 旧 ``SplitResult`` 只保存下标与 ``stats.total``，加载时不校验「下标是否仍指向原样本」：
-  数据集增删/改名样本后，旧切分可能静默映射到错误样本（只查越界）；
-- 检测数据集没有分类 ``label``，``_stratify_key`` 退化为 ``__unlabeled__`` 常量，
-  配置 ``stratify: class`` 与 ``none`` 结果完全相同且无任何提示。
-
-修复后的契约：
-
-- ``SplitResult`` 新增 ``fingerprint``（``sha256:<hex>``，按 ``refs`` 顺序对
-  ``rel_path`` 求哈希）与 ``sample_count``；``build_splits`` 自动填充，``save`` 落盘，
-  ``load`` 读取并校验字段类型；
-- ``DVXDataset`` 使用 ``split_result`` 时校验指纹/样本数：不一致抛 ``SplitError``
-  （提示重新 ``build_splits``/``save``，或先运行 ``init_dataset`` 检查数据）；
-- 旧 split 文件（无 ``fingerprint``/``sample_count``）：``stats.total`` 与当前样本数
-  不符 → 报错；数量一致 → 仅告警（无法确认下标仍指向原样本）；缺 ``stats.total``
-  时保留原有越界/重复校验；
-- 检测 ``stratify: class`` 按「主类 + 框数分箱」分层（空标注单独成组），
-  使 val 的主类/框数分布与整体一致；检测样本缺少 boxes/labels、分割样本无类别标签时
-  发出明确 ``stats.warnings``（不再静默退化）。
-"""
+from __future__ import annotations
 
 import dataclasses
 import json
-import os
+from collections import Counter
 
-import cv2
-import numpy as np
 import pytest
-import yaml
 
 from dvisionix.data import DVXDataset
-from dvisionix.data.spec.scan import scan_samples
-from dvisionix.data.spec.schema import DVXDatasetSpec, ParseConfig, SplitConfig, load_spec
-from dvisionix.data.spec.split import SplitResult, build_splits
-from dvisionix.errors import SplitError
+from dvisionix.data.spec import (
+    PartitionManifest,
+    build_v2_dataset,
+    generate_partition_manifest,
+    load_spec,
+)
+from dvisionix.data.spec.v2.splits import (
+    _stratify_key,
+    _unlabeled_stratify_warnings,
+)
+from dvisionix.errors import AnnotationError, DatasetSpecError, SplitError
+from tests.test_data._v2_helpers import write_image, write_jsonl, write_yaml
 
 pytestmark = pytest.mark.unit
 
-REAL_DATA_ROOT = "/data/lzy/DVisionix/project/data"
 
-
-# ---------------------------------------------------------------------------
-# 夹具
-# ---------------------------------------------------------------------------
-
-
-@dataclasses.dataclass
-class FakeRef:
-    """与 SampleRef 切分/分层相关字段等价的测试夹具（检测样本带 labels）。"""
-
-    rel_path: str
-    label: int | None = None
-    task: str | None = None
-    labels: np.ndarray | None = None
-    boxes: np.ndarray | None = None
-    meta: dict = dataclasses.field(default_factory=dict)
-
-
-def _write_image(path):
-    """写一张可解码的小图（只做存在性/可读性夹具，不参与切分）。"""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    image = np.zeros((8, 8, 3), dtype=np.uint8)
-    ok, buffer = cv2.imencode(".png", image)
-    assert ok
-    path.write_bytes(buffer.tobytes())
-
-
-def _make_cls_spec(tmp_path, n_per_class=3, ratio=None, stratify="class"):
-    """构造一个最小文件夹分类数据集（每类 n_per_class 张图）与 spec。"""
-    root = tmp_path / "data"
-    for cls in ("cat", "dog"):
-        for index in range(n_per_class):
-            _write_image(root / cls / f"{cls}_{index}.png")
-    spec = DVXDatasetSpec(
-        version=1,
-        data_type="classification",
-        layout="folder_per_class",
-        root=str(root),
-        classes=["cat", "dog"],
-        tasks=None,
-        splits=SplitConfig(
-            mode="ratio",
-            ratio=ratio or {"train": 0.5, "val": 0.5},
-            seed=42,
-            stratify=stratify,
-        ),
-        parse=ParseConfig(),
-        spec_path=str(tmp_path / "dvx_dataset.yaml"),
-    )
-    return spec, root
-
-
-def _make_det_spec(tmp_path, classes=("a", "b")):
-    root = tmp_path / "root"
-    root.mkdir(parents=True, exist_ok=True)
-    return DVXDatasetSpec(
-        version=1,
-        data_type="detection",
-        layout="labelme",
-        root=str(root),
-        classes=list(classes),
-        tasks=None,
-        splits=None,
-        parse=ParseConfig(),
-        spec_path=str(tmp_path / "dvx_dataset.yaml"),
-    )
-
-
-def _det_refs():
-    """构造检测夹具：40 个单框 class0 + 20 个 5 框 class1 + 10 个空标注。"""
-    refs = []
-    for index in range(40):
-        refs.append(FakeRef(rel_path=f"a/single_{index:03d}.jpg", labels=np.array([0])))
-    for index in range(20):
-        refs.append(FakeRef(rel_path=f"b/multi_{index:03d}.jpg", labels=np.array([1] * 5)))
-    for index in range(10):
-        refs.append(
-            FakeRef(rel_path=f"c/empty_{index:03d}.jpg", labels=np.array([], dtype=np.int64))
-        )
-    return refs
-
-
-def _ratio_config(**overrides):
-    fields = {
-        "mode": "ratio",
-        "ratio": {"train": 0.8, "val": 0.2},
-        "seed": 42,
-        "stratify": "class",
+def _spec(tmp_path, *, splits=None, classes=("cat", "dog")):
+    payload = {
+        "version": 2,
+        "name": "fp",
+        "root": "data",
+        "source": {"format": "folder", "layout": "per_class"},
+        "media": {"type": "image"},
+        "semantics": {"annotations": ["class"]},
+        "classes": list(classes),
     }
-    fields.update(overrides)
-    return SplitConfig(**fields)
+    if splits is not None:
+        payload["splits"] = splits
+    return write_yaml(tmp_path / "v2.yaml", payload)
 
 
-def _split_strata(result, refs):
-    """返回 {split: (单框 class0 数, 5 框 class1 数, 空标注数)}。"""
-    counts = {}
-    for name, indices in result.splits.items():
-        single = sum(1 for i in indices if refs[i].rel_path.startswith("a/"))
-        multi = sum(1 for i in indices if refs[i].rel_path.startswith("b/"))
-        empty = sum(1 for i in indices if refs[i].rel_path.startswith("c/"))
-        counts[name] = (single, multi, empty)
-    return counts
+def _tree(root, *, n=2, classes=("cat", "dog")):
+    for class_name in classes:
+        for index in range(n):
+            write_image(root / class_name / f"{class_name}_{index}.jpg")
 
 
-# ---------------------------------------------------------------------------
-# 指纹生成 / 落盘 / 加载
-# ---------------------------------------------------------------------------
+def test_generate_manifest_binds_source_and_partition(tmp_path):
+    root = tmp_path / "data"
+    _tree(root)
+    spec = _spec(tmp_path)
+    splits = {"train": ["cat/cat_0", "dog/dog_0"], "val": ["cat/cat_1", "dog/dog_1"]}
+    first = generate_partition_manifest(spec, splits)
+    second = generate_partition_manifest(spec, splits)
+    assert isinstance(first, PartitionManifest)
+    assert first == second
+    assert first.version == 2 and first.seed is None
+    assert first.isolate.to_dict() == {"identity": True, "group": True, "media_hash": False}
+    # partition fingerprint depends only on membership; seed does not change it
+    seeded = generate_partition_manifest(spec, splits, seed=17)
+    assert seeded.partition_fingerprint == first.partition_fingerprint
+    assert seeded.source_fingerprint == first.source_fingerprint
+    assert seeded.seed == 17
+    # different membership -> different partition fingerprint
+    other = generate_partition_manifest(
+        spec, {"train": ["cat/cat_0", "dog/dog_1"], "val": ["cat/cat_1", "dog/dog_0"]}
+    )
+    assert other.partition_fingerprint != first.partition_fingerprint
+    assert other.source_fingerprint == first.source_fingerprint
 
 
-def test_build_splits_records_fingerprint_and_sample_count(tmp_path):
-    spec, _root = _make_cls_spec(tmp_path)
-    refs = scan_samples(spec)
-    result = build_splits(refs, spec.splits, spec)
+def test_added_deleted_renamed_sample_and_media_change_change_source_fp(tmp_path):
+    root = tmp_path / "data"
+    _tree(root)
+    spec = _spec(tmp_path)
+    base = generate_partition_manifest(
+        spec, {"train": ["cat/cat_0", "dog/dog_0"], "val": ["cat/cat_1", "dog/dog_1"]}
+    )
+    # media content change
+    path = root / "cat" / "cat_0.jpg"
+    original = path.read_bytes()
+    path.write_bytes(original + b"\x00")
+    changed = generate_partition_manifest(
+        spec, {"train": ["cat/cat_0", "dog/dog_0"], "val": ["cat/cat_1", "dog/dog_1"]}
+    )
+    assert changed.source_fingerprint != base.source_fingerprint
+    assert changed.partition_fingerprint == base.partition_fingerprint
+    path.write_bytes(original)
+    # add sample
+    write_image(root / "cat" / "cat_2.jpg")
+    added = generate_partition_manifest(
+        spec,
+        {
+            "train": ["cat/cat_0", "dog/dog_0"],
+            "val": ["cat/cat_1", "dog/dog_1", "cat/cat_2"],
+        },
+    )
+    assert added.source_fingerprint != base.source_fingerprint
+    (root / "cat" / "cat_2.jpg").unlink()
+    # rename sample (media URI/sample id changes)
+    (root / "dog" / "dog_1.jpg").rename(root / "dog" / "renamed.jpg")
+    renamed = generate_partition_manifest(
+        spec, {"train": ["cat/cat_0", "dog/dog_0"], "val": ["cat/cat_1", "dog/renamed"]}
+    )
+    assert renamed.source_fingerprint != base.source_fingerprint
 
-    assert result.sample_count == len(refs) == 6
-    assert isinstance(result.fingerprint, str)
-    assert result.fingerprint.startswith("sha256:")
-    assert len(result.fingerprint) == len("sha256:") + 64
-    # 同输入可复现
-    again = build_splits(refs, spec.splits, spec)
-    assert again.fingerprint == result.fingerprint
-    assert again.sample_count == result.sample_count
 
-
-def test_save_load_roundtrip_keeps_fingerprint_and_maps_samples(tmp_path):
-    spec, _root = _make_cls_spec(tmp_path)
-    refs = scan_samples(spec)
-    result = build_splits(refs, spec.splits, spec)
-    target = tmp_path / "split.json"
-    result.save(str(target))
-
-    payload = json.loads(target.read_text(encoding="utf-8"))
-    assert payload["fingerprint"] == result.fingerprint
-    assert payload["sample_count"] == len(refs)
-
-    loaded = SplitResult.load(str(target))
-    assert loaded == result
-    assert loaded.fingerprint == result.fingerprint
-    assert loaded.sample_count == result.sample_count
-
-    dataset = DVXDataset(spec, split="train", split_result=loaded)
-    assert [ref.rel_path for ref in dataset.refs] == [
-        refs[index].rel_path for index in result.splits["train"]
-    ]
-
-
-def test_added_sample_invalidates_old_split(tmp_path):
-    """增样本后旧 split 的样本数不符 → SplitError（修复前只查越界，静默通过）。"""
-    spec, root = _make_cls_spec(tmp_path)
-    refs = scan_samples(spec)
-    result = build_splits(refs, spec.splits, spec)
-    target = tmp_path / "split.json"
-    result.save(str(target))
-    loaded = SplitResult.load(str(target))
-
-    _write_image(root / "dog" / "dog_3.png")
-    assert len(scan_samples(spec)) == len(refs) + 1
-
+def test_manifest_file_round_trip_and_staleness(tmp_path):
+    root = tmp_path / "data"
+    _tree(root)
+    spec = _spec(tmp_path, splits={"type": "manifest", "path": "splits.json"})
+    manifest = generate_partition_manifest(
+        spec, {"train": ["cat/cat_0", "dog/dog_0"], "val": ["cat/cat_1", "dog/dog_1"]}
+    )
+    write_yaml(tmp_path / "splits.json", manifest.to_dict())
+    dataset = build_v2_dataset(spec)
+    assert dataset.split_manifest == manifest
+    assert dataset.report["splits"]["source_fingerprint"] == manifest.source_fingerprint
+    # annotation/class-order/media changes make the manifest stale
+    (root / "cat" / "cat_0.jpg").write_bytes((root / "cat" / "cat_0.jpg").read_bytes() + b"\x00")
     with pytest.raises(SplitError) as excinfo:
-        DVXDataset(spec, split="train", split_result=loaded)
-    assert "样本数" in str(excinfo.value)
-    assert "重新" in (excinfo.value.hint or "")
-
-
-def test_deleted_sample_invalidates_old_split(tmp_path):
-    spec, root = _make_cls_spec(tmp_path)
-    refs = scan_samples(spec)
-    result = build_splits(refs, spec.splits, spec)
-    target = tmp_path / "split.json"
-    result.save(str(target))
-    loaded = SplitResult.load(str(target))
-
-    os.remove(root / "cat" / "cat_1.png")
-    assert len(scan_samples(spec)) == len(refs) - 1
-
-    with pytest.raises(SplitError, match="样本数"):
-        DVXDataset(spec, split="train", split_result=loaded)
-
-
-def test_renamed_sample_invalidates_old_split_even_with_same_count(tmp_path):
-    """样本数不变、rel_path 改变（重命名/换序）也必须被指纹拦截。"""
-    spec, root = _make_cls_spec(tmp_path)
-    refs = scan_samples(spec)
-    result = build_splits(refs, spec.splits, spec)
-    target = tmp_path / "split.json"
-    result.save(str(target))
-    loaded = SplitResult.load(str(target))
-
-    os.rename(root / "cat" / "cat_0.png", root / "cat" / "cat_9.png")
-    assert len(scan_samples(spec)) == len(refs)
-
-    with pytest.raises(SplitError, match="指纹"):
-        DVXDataset(spec, split="train", split_result=loaded)
-
-
-def test_tampered_fingerprint_or_sample_count_is_rejected(tmp_path):
-    spec, _root = _make_cls_spec(tmp_path)
-    refs = scan_samples(spec)
-    result = build_splits(refs, spec.splits, spec)
-    target = tmp_path / "split.json"
-    result.save(str(target))
-    base = json.loads(target.read_text(encoding="utf-8"))
-
-    tampered = dict(base, fingerprint="sha256:" + "0" * 64)
-    target.write_text(json.dumps(tampered), encoding="utf-8")
-    with pytest.raises(SplitError, match="指纹"):
-        DVXDataset(spec, split="train", split_result=SplitResult.load(str(target)))
-
-    tampered = dict(base, sample_count=len(refs) + 5)
-    target.write_text(json.dumps(tampered), encoding="utf-8")
-    with pytest.raises(SplitError, match="样本数"):
-        DVXDataset(spec, split="train", split_result=SplitResult.load(str(target)))
+        build_v2_dataset(spec)
+    assert "陈旧" in str(excinfo.value) or "source_fingerprint" in str(excinfo.value)
+    # class reorder also changes source fingerprint
+    write_yaml(tmp_path / "splits.json", manifest.to_dict())
+    reordered = _spec(
+        tmp_path, splits={"type": "manifest", "path": "splits.json"}, classes=("dog", "cat")
+    )
+    with pytest.raises(SplitError):
+        build_v2_dataset(reordered)
 
 
 @pytest.mark.parametrize(
-    "patch",
+    "mutate,expected",
     [
-        {"fingerprint": 123},
-        {"fingerprint": ""},
-        {"fingerprint": "md5:abc"},
-        {"sample_count": "6"},
-        {"sample_count": -1},
-        {"sample_count": True},
+        (lambda m: dataclasses.replace(m, version=1), "version"),
+        (lambda m: dataclasses.replace(m, source_fingerprint="bad"), "source_fingerprint"),
+        (
+            lambda m: dataclasses.replace(m, partition_fingerprint="sha256:" + "0" * 64),
+            "partition_fingerprint",
+        ),
+        (lambda m: dataclasses.replace(m, seed="x"), "seed"),
+        (lambda m: dataclasses.replace(m, splits={"train": ("cat/cat_0",)}), "未覆盖"),
     ],
 )
-def test_load_rejects_malformed_fingerprint_fields(tmp_path, patch):
-    spec, _root = _make_cls_spec(tmp_path)
-    refs = scan_samples(spec)
-    result = build_splits(refs, spec.splits, spec)
-    target = tmp_path / "split.json"
-    result.save(str(target))
-    payload = json.loads(target.read_text(encoding="utf-8"))
-    payload.update(patch)
-    target.write_text(json.dumps(payload), encoding="utf-8")
+def test_supplied_manifest_validation(tmp_path, mutate, expected):
+    root = tmp_path / "data"
+    _tree(root)
+    spec = _spec(tmp_path)
+    manifest = generate_partition_manifest(
+        spec, {"train": ["cat/cat_0", "dog/dog_0"], "val": ["cat/cat_1", "dog/dog_1"]}
+    )
+    with pytest.raises(SplitError) as excinfo:
+        DVXDataset(spec, split="train", split_result=mutate(manifest))
+    assert expected in str(excinfo.value)
+
+
+def test_added_or_deleted_sample_invalidates_supplied_manifest(tmp_path):
+    root = tmp_path / "data"
+    _tree(root)
+    spec = _spec(tmp_path)
+    manifest = generate_partition_manifest(
+        spec, {"train": ["cat/cat_0", "dog/dog_0"], "val": ["cat/cat_1", "dog/dog_1"]}
+    )
+    write_image(root / "cat" / "cat_extra.jpg")
     with pytest.raises(SplitError):
-        SplitResult.load(str(target))
+        DVXDataset(spec, split="train", split_result=manifest)
+    (root / "cat" / "cat_extra.jpg").unlink()
+    (root / "dog" / "dog_1.jpg").unlink()
+    with pytest.raises(SplitError):
+        DVXDataset(spec, split="train", split_result=manifest)
 
 
-# ---------------------------------------------------------------------------
-# 旧 split 文件兼容
-# ---------------------------------------------------------------------------
+def test_legacy_split_result_and_old_split_file_rejected(tmp_path):
+    root = tmp_path / "data"
+    _tree(root)
+    spec = _spec(tmp_path, splits={"type": "manifest", "path": "splits.json"})
+    # v1 SplitResult-shaped file: bare index mapping / legacy keys
+    write_yaml(
+        tmp_path / "splits.json", {"splits": {"train": [0, 2], "val": [1, 3]}, "mode": "ratio"}
+    )
+    with pytest.raises(SplitError) as excinfo:
+        build_v2_dataset(spec)
+    assert "结构不合法" in str(excinfo.value) and "v1" in str(excinfo.value)
+    # legacy list_file spec is not accepted by the v2 loader
+    v1 = write_yaml(
+        tmp_path / "v1.yaml",
+        {
+            "version": 1,
+            "data_type": "classification",
+            "layout": "folder_per_class",
+            "root": "data",
+            "classes": ["cat", "dog"],
+            "splits": {"mode": "list", "list_file": "old.json"},
+        },
+    )
+    with pytest.raises(DatasetSpecError):
+        load_spec(v1)
 
+    # old SplitResult-like object passed to split_result is rejected
+    class OldSplitResult:
+        splits = {"train": [0, 2], "val": [1, 3]}
+        mode = "ratio"
+        seed = 42
 
-def _strip_fingerprint_fields(path):
-    payload = json.loads(path.read_text(encoding="utf-8"))
-    payload.pop("fingerprint", None)
-    payload.pop("sample_count", None)
-    path.write_text(json.dumps(payload), encoding="utf-8")
-
-
-def test_legacy_split_without_fingerprint_loads_with_warning(tmp_path):
-    spec, _root = _make_cls_spec(tmp_path)
-    refs = scan_samples(spec)
-    result = build_splits(refs, spec.splits, spec)
-    target = tmp_path / "split.json"
-    result.save(str(target))
-    _strip_fingerprint_fields(target)
-
-    loaded = SplitResult.load(str(target))
-    assert loaded.fingerprint is None
-    assert loaded.sample_count is None
-
-    with pytest.warns(UserWarning, match="指纹"):
-        dataset = DVXDataset(spec, split="train", split_result=loaded)
-    assert [ref.rel_path for ref in dataset.refs] == [
-        refs[index].rel_path for index in result.splits["train"]
-    ]
-
-
-def test_legacy_split_with_count_mismatch_is_rejected(tmp_path):
-    spec, root = _make_cls_spec(tmp_path)
-    refs = scan_samples(spec)
-    result = build_splits(refs, spec.splits, spec)
-    target = tmp_path / "split.json"
-    result.save(str(target))
-    _strip_fingerprint_fields(target)
-    loaded = SplitResult.load(str(target))
-
-    _write_image(root / "dog" / "dog_3.png")
-    with pytest.raises(SplitError, match="样本数"):
-        DVXDataset(spec, split="train", split_result=loaded)
-
-
-def test_legacy_split_same_count_rename_only_warns(tmp_path):
-    """旧格式只有样本数可校验：同数改名无法识别，必须明确告警（兼容策略）。"""
-    spec, root = _make_cls_spec(tmp_path)
-    refs = scan_samples(spec)
-    result = build_splits(refs, spec.splits, spec)
-    target = tmp_path / "split.json"
-    result.save(str(target))
-    _strip_fingerprint_fields(target)
-    loaded = SplitResult.load(str(target))
-
-    os.rename(root / "cat" / "cat_0.png", root / "cat" / "cat_9.png")
-    with pytest.warns(UserWarning, match="指纹"):
-        dataset = DVXDataset(spec, split="train", split_result=loaded)
-    assert len(dataset) == len(result.splits["train"])
-
-
-def test_legacy_split_without_total_keeps_out_of_range_and_duplicate_checks(tmp_path):
-    """手写旧 split（无 fingerprint/无 stats.total）保持原有越界/重复报错语义。"""
-    spec, _root = _make_cls_spec(tmp_path)
-    with pytest.raises(SplitError, match="越界"):
+    with pytest.raises(SplitError) as excinfo:
         DVXDataset(
-            spec,
+            _spec(
+                tmp_path,
+                splits={"type": "group_ratio", "ratios": {"train": 0.5, "val": 0.5}, "seed": 42},
+            ),
             split="train",
-            split_result=SplitResult(splits={"train": [99]}, stats={}, mode="list", seed=None),
+            split_result=OldSplitResult(),
         )
-    with pytest.raises(SplitError, match="重复"):
-        DVXDataset(
-            spec,
-            split="train",
-            split_result=SplitResult(splits={"train": [0, 0]}, stats={}, mode="list", seed=None),
-        )
+    assert "PartitionManifest" in str(excinfo.value)
+
+
+def test_detection_and_segmentation_stratify_semantics(tmp_path):
+    root = tmp_path / "data"
+    path = root / "a.jpg"
+    write_image(path, size=(16, 12))
+    (root / "a.json").write_text(
+        json.dumps(
+            {
+                "imageWidth": 16,
+                "imageHeight": 12,
+                "shapes": [
+                    {"label": "cat", "shape_type": "rectangle", "points": [[1, 1], [8, 8]]},
+                    {"label": "cat", "shape_type": "rectangle", "points": [[2, 2], [6, 6]]},
+                    {"label": "dog", "shape_type": "rectangle", "points": [[3, 3], [7, 7]]},
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    write_image(root / "b.jpg", size=(16, 12))
+    (root / "b.json").write_text(
+        json.dumps(
+            {
+                "imageWidth": 16,
+                "imageHeight": 12,
+                "shapes": [{"label": "dog", "shape_type": "rectangle", "points": [[1, 1], [8, 8]]}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    det_spec = write_yaml(
+        tmp_path / "det.yaml",
+        {
+            "version": 2,
+            "name": "det",
+            "root": "data",
+            "source": {
+                "format": "labelme",
+                "layout": "labelme",
+                "labelme": {"shape_types": ["rectangle"]},
+            },
+            "media": {"type": "image"},
+            "semantics": {"annotations": ["box"]},
+            "classes": ["cat", "dog"],
+            "splits": {
+                "type": "group_ratio",
+                "ratios": {"train": 1.0},
+                "seed": 42,
+                "stratify": "class",
+            },
+        },
+    )
+    dataset = build_v2_dataset(det_spec)
+    assert dataset.splits["train"] == ("a", "b")
+    assert not any(item.code == "stratify_unlabeled" for item in dataset.warnings)
 
 
 # ---------------------------------------------------------------------------
-# 检测 stratify: class：按主类 + 框数分箱分层
+# 检测 stratify: class：主类 + 框数分箱（v2 严格公开 fixture）
 # ---------------------------------------------------------------------------
+
+
+def _rect(label, x1, y1, x2, y2):
+    return {"label": label, "shape_type": "rectangle", "points": [[x1, y1], [x2, y2]]}
+
+
+def _write_det_sample(root, rel_path, shapes, *, color=(10, 20, 30)):
+    path = root / rel_path
+    write_image(path, size=(16, 12), color=color)
+    path.with_suffix(".json").write_text(
+        json.dumps({"imageWidth": 16, "imageHeight": 12, "shapes": shapes}),
+        encoding="utf-8",
+    )
+    return path
+
+
+def _detection_spec(
+    tmp_path,
+    *,
+    name="det.yaml",
+    stratify="class",
+    group_by=None,
+    ratios=None,
+    with_splits=True,
+):
+    payload = {
+        "version": 2,
+        "name": "det_stratify",
+        "root": "data",
+        "source": {
+            "format": "labelme",
+            "layout": "labelme",
+            "labelme": {"shape_types": ["rectangle"]},
+        },
+        "media": {"type": "image"},
+        "semantics": {"annotations": ["box"]},
+        "classes": ["a", "b"],
+    }
+    if with_splits:
+        splits = {
+            "type": "group_ratio",
+            "ratios": ratios or {"train": 0.8, "val": 0.2},
+            "seed": 42,
+            "stratify": stratify,
+        }
+        if group_by is not None:
+            splits["group_by"] = group_by
+        payload["splits"] = splits
+    return write_yaml(tmp_path / name, payload)
 
 
 def test_detection_stratify_class_balances_primary_class_and_box_count(tmp_path):
-    spec = _make_det_spec(tmp_path)
-    refs = _det_refs()
+    """v2 公开 fixture：检测按主类 + 框数分箱，空标注单独成组。"""
+    root = tmp_path / "data"
+    for index in range(40):
+        _write_det_sample(
+            root,
+            f"single_{index:03d}.png",
+            [_rect("a", 1, 1, 8, 6)],
+            color=(index, 10, 20),
+        )
+    for index in range(20):
+        shapes = [_rect("b", 1 + step, 1 + step, 6 + step, 5 + step) for step in range(5)]
+        _write_det_sample(
+            root,
+            f"multi_{index:03d}.png",
+            shapes,
+            color=(100 + index, 30, 40),
+        )
+    for index in range(10):
+        _write_det_sample(
+            root,
+            f"empty_{index:03d}.png",
+            [],
+            color=(200 + index, 50, 60),
+        )
 
-    stratified = build_splits(refs, _ratio_config(stratify="class"), spec)
-    unstratified = build_splits(refs, _ratio_config(stratify="none"), spec)
-
-    # 不再与 none 相同（修复前 _stratify_key 退化为常量，二者逐位相等）
+    stratified = build_v2_dataset(
+        _detection_spec(tmp_path, name="det_class.yaml", stratify="class")
+    )
+    unstratified = build_v2_dataset(
+        _detection_spec(tmp_path, name="det_none.yaml", stratify="none")
+    )
+    # 不再与 none 相同（修复前退化为常量键，二者逐位相等）。
     assert stratified.splits != unstratified.splits
-    # 检测没有分类 label，per_class 口径不变
-    assert stratified.stats["splits"]["val"]["per_class"] == {}
+    # 检测报告不产出分类 per_class 口径。
+    assert "per_class" not in stratified.report["splits"]
 
-    # 每层按 0.8/0.2 严格配额：40 单框 class0 → val 8；20 个 5 框 class1 → val 4；
-    # 10 个空标注 → val 2
-    assert _split_strata(stratified, refs) == {
-        "train": (32, 16, 8),
-        "val": (8, 4, 2),
+    def _split_strata(dataset):
+        counts = {split: {"single": 0, "multi": 0, "empty": 0} for split in dataset.splits}
+        for split, ids in dataset.splits.items():
+            for sample_id in ids:
+                prefix = sample_id.split("_", 1)[0]
+                counts[split][prefix] += 1
+        return counts
+
+    assert _split_strata(stratified) == {
+        "train": {"single": 32, "multi": 16, "empty": 8},
+        "val": {"single": 8, "multi": 4, "empty": 2},
     }
 
-    # 框数分布更均衡：train/val 平均每样本框数一致（2.0）
-    def _mean_boxes(indices):
-        return float(np.mean([len(refs[i].labels) for i in indices]))
+    def _mean_boxes(dataset, split):
+        by_id = dataset.records_by_id()
+        ids = dataset.splits[split]
+        return sum(len(by_id[sample_id].annotations or ()) for sample_id in ids) / len(ids)
 
-    assert _mean_boxes(stratified.splits["train"]) == pytest.approx(2.0)
-    assert _mean_boxes(stratified.splits["val"]) == pytest.approx(2.0)
-    assert not any("stratify" in warning for warning in stratified.stats["warnings"])
-
-
-def test_detection_stratify_class_majority_class_wins():
-    """主类取框数最多的类别；同票取较小类别 id（保证键稳定可复现）。"""
-    refs = [
-        FakeRef(rel_path="x/0.jpg", labels=np.array([1, 0, 1])),  # 主类 1
-        FakeRef(rel_path="x/1.jpg", labels=np.array([0, 1])),  # 同票 → 取 0
-        FakeRef(rel_path="x/2.jpg", labels=np.array([1, 1, 1, 1, 1, 1])),  # 主类 1
-    ]
-    from dvisionix.data.spec.split import _stratify_key
-
-    assert _stratify_key(refs[0]) == ("det", 1, 3)
-    assert _stratify_key(refs[1]) == ("det", 0, 2)
-    assert _stratify_key(refs[2]) == ("det", 1, 4)  # 5 个框归入 4+ 分箱
+    assert _mean_boxes(stratified, "train") == pytest.approx(2.0)
+    assert _mean_boxes(stratified, "val") == pytest.approx(2.0)
+    assert not any(item.code == "stratify_unlabeled" for item in stratified.warnings)
 
 
-def test_detection_stratify_without_labels_warns_and_degrades_to_random(tmp_path):
-    spec = _make_det_spec(tmp_path)
-    refs = [FakeRef(rel_path=f"img/{index:03d}.jpg") for index in range(25)]
+def test_detection_stratify_class_majority_class_wins(tmp_path):
+    """主类取框数最多的类别；同票取较小类别 id；框数按 4+ 分箱。"""
+    root = tmp_path / "data"
+    fixtures = {
+        "majority": ["b", "a", "b"],  # 主类 1，3 框
+        "tie_ab": ["a", "b"],  # 同票 → 取 0
+        "tie_ba": ["b", "a"],  # 顺序反转仍同票 → 取 0
+        "cap": ["b"] * 6,  # 6 框归入 4+ 分箱
+    }
+    for index, (name, labels) in enumerate(fixtures.items()):
+        shapes = [
+            _rect(label, 1 + step, 1 + step, 6 + step, 5 + step)
+            for step, label in enumerate(labels)
+        ]
+        _write_det_sample(root, f"{name}.png", shapes, color=(index * 40, 10, 20))
+    dataset = build_v2_dataset(_detection_spec(tmp_path, name="det_keys.yaml", with_splits=False))
+    by_id = dataset.records_by_id()
+    assert _stratify_key(dataset.spec, by_id["majority"]) == ("det", 1, 3)
+    assert _stratify_key(dataset.spec, by_id["tie_ab"]) == ("det", 0, 2)
+    assert _stratify_key(dataset.spec, by_id["tie_ba"]) == ("det", 0, 2)
+    assert _stratify_key(dataset.spec, by_id["cap"]) == ("det", 1, 4)
 
-    stratified = build_splits(refs, _ratio_config(stratify="class"), spec)
-    unstratified = build_splits(refs, _ratio_config(stratify="none"), spec)
 
-    assert stratified.splits == unstratified.splits
-    matched = [warning for warning in stratified.stats["warnings"] if "stratify" in warning]
-    assert matched, stratified.stats["warnings"]
-    assert "未标注" in matched[0] or "__unlabeled__" in matched[0]
+def test_detection_stratify_without_labels_contract_and_strict_negative(tmp_path):
+    """严格 v2 下：缺标注检测样本拒绝；空标注是 __empty__ 分箱；公开 warning 适用分割空标注。"""
+    root = tmp_path / "data"
+    _write_det_sample(root, "ok.png", [_rect("a", 1, 1, 8, 6)])
+    det_spec = load_spec(_detection_spec(tmp_path, name="det.yaml", with_splits=False))
 
+    # 底层 warning 文案契约（detection 的 __unlabeled__ 键）；显式空标注不在此列。
+    messages = _unlabeled_stratify_warnings(det_spec, ["__unlabeled__"])
+    assert len(messages) == 1
+    assert "detection" in messages[0] and "__unlabeled__" in messages[0]
+    assert _unlabeled_stratify_warnings(det_spec, [("det", "__empty__", 0)]) == []
 
-def test_segmentation_stratify_class_warns_about_degenerate_grouping(tmp_path):
-    root = tmp_path / "root"
-    root.mkdir(parents=True, exist_ok=True)
-    spec = DVXDatasetSpec(
-        version=1,
-        data_type="segmentation",
-        layout="labelme",
-        root=str(root),
-        classes=["__background__", "cat"],
-        tasks=None,
-        splits=None,
-        parse=ParseConfig(),
-        spec_path=str(tmp_path / "dvx_dataset.yaml"),
+    # 严格公开负例：检测记录缺 annotations 直接拒绝，不静默降级为 __unlabeled__。
+    jsonl_root = tmp_path / "jsonl"
+    write_image(jsonl_root / "a.png", size=(16, 12))
+    write_jsonl(tmp_path / "records.jsonl", [{"sample_id": "a", "media": {"uri": "a.png"}}])
+    missing_payload = {
+        "version": 2,
+        "name": "missing_annotations",
+        "root": "jsonl",
+        "source": {
+            "format": "jsonl",
+            "layout": "manifest",
+            "manifest": "records.jsonl",
+        },
+        "media": {"type": "image"},
+        "semantics": {"annotations": ["box"]},
+        "classes": ["a", "b"],
+    }
+    with pytest.raises(AnnotationError) as excinfo:
+        build_v2_dataset(write_yaml(tmp_path / "missing_annotations.yaml", missing_payload))
+    assert "缺失" in str(excinfo.value) and "显式列表" in str(excinfo.value)
+
+    # 公开适用的空标注 warning 路径：语义分割无类别标签 → __unlabeled__；与 none 等价。
+    seg_root = tmp_path / "segdata"
+    for index in range(2):
+        path = seg_root / f"empty_{index}.png"
+        write_image(path, size=(16, 12), color=(index, 20, 30))
+        path.with_suffix(".json").write_text(
+            json.dumps({"imageWidth": 16, "imageHeight": 12, "shapes": []}),
+            encoding="utf-8",
+        )
+
+    def _seg_spec(stratify):
+        return write_yaml(
+            tmp_path / f"seg_{stratify}.yaml",
+            {
+                "version": 2,
+                "name": "seg_unlabeled",
+                "root": "segdata",
+                "source": {
+                    "format": "labelme",
+                    "layout": "labelme",
+                    "labelme": {"shape_types": ["polygon"]},
+                },
+                "media": {"type": "image"},
+                "semantics": {"annotations": ["polygon"], "ignore_index": 255},
+                "classes": ["__background__", "cat"],
+                "splits": {
+                    "type": "group_ratio",
+                    "ratios": {"train": 0.5, "val": 0.5},
+                    "seed": 42,
+                    "stratify": stratify,
+                },
+            },
+        )
+
+    seg_stratified = build_v2_dataset(_seg_spec("class"))
+    seg_unstratified = build_v2_dataset(_seg_spec("none"))
+    assert seg_stratified.splits == seg_unstratified.splits
+    assert any(
+        item.code == "stratify_unlabeled" and "segmentation" in item.message
+        for item in seg_stratified.warnings
     )
-    refs = [FakeRef(rel_path=f"img/{index:03d}.jpg") for index in range(20)]
-
-    stratified = build_splits(refs, _ratio_config(stratify="class"), spec)
-    unstratified = build_splits(refs, _ratio_config(stratify="none"), spec)
-
-    assert stratified.splits == unstratified.splits
-    matched = [warning for warning in stratified.stats["warnings"] if "stratify" in warning]
-    assert matched, stratified.stats["warnings"]
-    assert "segmentation" in matched[0]
 
 
 def test_detection_grouped_stratify_uses_box_keys(tmp_path):
-    """group_by + 检测 stratify：整组不跨 split，且按主类配额均衡。"""
-    spec = _make_det_spec(tmp_path)
-    refs = []
+    """group_by + 检测 stratify：整组不跨 split，按主类/框数配额均衡，比例保持 80/20。"""
+    root = tmp_path / "data"
     for group in range(20):
-        primary = group % 2
+        primary = "b" if group % 2 else "a"
+        shapes = [_rect(primary, 1 + step, 1 + step, 6 + step, 5 + step) for step in range(3)]
         for index in range(5):
-            refs.append(
-                FakeRef(
-                    rel_path=f"g{group:02d}/img_{index:02d}.jpg",
-                    labels=np.array([primary] * 3),
-                    boxes=np.zeros((3, 4), dtype=np.float32),
-                )
+            _write_det_sample(
+                root,
+                f"g{group:02d}/img_{index:02d}.png",
+                shapes,
+                color=(group * 5 + index, 10, 20),
             )
-    config = _ratio_config(stratify="class", group_by="dir")
-    result = build_splits(refs, config, spec)
 
-    assert result.stats["groups"]["cross_split"] == 0
-    val = result.splits["val"]
-    assert len(val) == 20
-    assert sum(1 for i in val if int(refs[i].labels[0]) == 0) == 10
-    assert sum(1 for i in val if int(refs[i].labels[0]) == 1) == 10
-    # 整组不拆：每个 gNN 目录只出现在一个 split
+    spec_path = _detection_spec(tmp_path, name="det_group.yaml", stratify="class", group_by="dir")
+    dataset = build_v2_dataset(spec_path)
+    assert {name: len(ids) for name, ids in dataset.splits.items()} == {
+        "train": 80,
+        "val": 20,
+    }
+    groups = dataset.report["splits"]["groups"]
+    assert groups["mode"] == "dir"
+    assert groups["groups"] == 20
+    assert groups["cross_split"] == 0
+
     seen = {}
-    for name, indices in result.splits.items():
-        for index in indices:
-            group = refs[index].rel_path.split("/")[0]
-            assert group not in seen or seen[group] == name
-            seen[group] = name
+    for split, ids in dataset.splits.items():
+        for sample_id in ids:
+            group = sample_id.split("/", 1)[0]
+            assert group not in seen or seen[group] == split
+            seen[group] = split
+    assert len(seen) == 20
 
+    by_id = dataset.records_by_id()
 
-# ---------------------------------------------------------------------------
-# 真实数据只读回归：/tmp 复制 spec（改写 root 为绝对路径）生成带指纹 split
-# ---------------------------------------------------------------------------
+    def _primary(sample_id):
+        counts = Counter(annotation.class_id for annotation in by_id[sample_id].annotations)
+        return min(counts, key=lambda class_id: (-counts[class_id], class_id))
 
-
-def _copy_spec_to_tmp(real_spec_path, tmp_path):
-    """把真实 spec 复制到 /tmp 并把 root 改为绝对路径（不写真实数据目录）。"""
-    with open(real_spec_path, "r", encoding="utf-8") as handle:
-        payload = yaml.safe_load(handle)
-    root = payload.get("root", ".")
-    if not os.path.isabs(root):
-        payload["root"] = os.path.normpath(os.path.join(os.path.dirname(real_spec_path), root))
-    target = tmp_path / f"{os.path.basename(os.path.dirname(real_spec_path))}_dvx_dataset.yaml"
-    target.write_text(
-        yaml.safe_dump(payload, allow_unicode=True, sort_keys=False), encoding="utf-8"
-    )
-    return target
-
-
-@pytest.mark.integration
-@pytest.mark.skipif(
-    not os.path.isdir(REAL_DATA_ROOT),
-    reason="真实数据 /data/lzy/DVisionix/project/data 仅本机存在（TD-029：CI 无 project/data）",
-)
-def test_real_data_fingerprint_split_build_and_reload(tmp_path):
-    """4 套真实数据的 spec 复制到 /tmp 后：build → save → load → DVXDataset 可构建。"""
-    names = ("cls", "det", "multicls", "seg")
-    for name in names:
-        real_spec = os.path.join(REAL_DATA_ROOT, name, "dvx_dataset.yaml")
-        assert os.path.isfile(real_spec), real_spec
-        copied = _copy_spec_to_tmp(real_spec, tmp_path)
-        spec = load_spec(str(copied))
-        assert spec.splits is not None, f"{name}: 真实 spec 应配置 splits"
-        refs = scan_samples(spec)
-        assert refs, f"{name}: 真实数据扫描不应为空"
-
-        result = build_splits(refs, spec.splits, spec)
-        assert result.sample_count == len(refs)
-        assert result.fingerprint and result.fingerprint.startswith("sha256:")
-
-        split_path = tmp_path / f"{name}_split.json"
-        result.save(str(split_path))
-        loaded = SplitResult.load(str(split_path))
-        assert loaded == result
-
-        # 带指纹 split 可被 DVXDataset 接受；每个 split 的 refs 与切分下标一致
-        for split_name in result.splits:
-            dataset = DVXDataset(spec, split=split_name, split_result=loaded)
-            assert [ref.rel_path for ref in dataset.refs] == [
-                refs[index].rel_path for index in result.splits[split_name]
-            ]
-        # 真实数据文件未被改动：复制后的 spec 与扫描仍一致
-        assert len(scan_samples(spec)) == len(refs)
-
-    # 清理显式放 /tmp：tmp_path 本身由 pytest 管理；确保没有写到真实数据
-    assert not os.path.exists(os.path.join(REAL_DATA_ROOT, "cls_split.json"))
+    assert Counter(_primary(sid) for sid in dataset.splits["val"]) == {0: 10, 1: 10}
+    assert Counter(_primary(sid) for sid in dataset.splits["train"]) == {0: 40, 1: 40}

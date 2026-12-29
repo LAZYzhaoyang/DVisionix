@@ -61,7 +61,7 @@
 | `00-conventions.md` | agent | 命名、类型/形状、异常族、返回与副作用、设备/dtype、可选依赖降级、API 稳定性标签 | 全局约定变化时 | 生效 |
 | `01-config.md` | agent | `Config` API、YAML 继承、CLI 覆盖、schema、默认值、配置哈希 | 配置 API / 键变化时 | 生效 |
 | `02-registry.md` | agent | `Registry` / `build_from_cfg`、注册名规则、别名、错误行为、S1-M 可选 role 与仅受控上下文的守卫 | 注册机制变化时 | 生效 |
-| `03-data.md` | agent | `Sample`/`BaseDataset`/transforms/DVX schema/parsers/split/collate/presets | 数据 API 或 DVX schema 变化时 | 生效 |
+| `03-data.md` | agent | `Sample`/`BaseDataset`/transforms/DVX v2 schema/public view/parsers/split/manifest/collate/presets | 数据 API 或 DVX schema 变化时 | 生效 |
 | `04-models.md` | agent | `BaseModel`、`task_type`/`supported_tasks`/`input_style`/`needs_batch`、`decode`、backbone `out_channels`、head 参数、loss、检测器装配；S1-M 试验性 spec/组合/固定共享双塔（`C-MOD-23`） | 模型 API / 契约变化时 | 生效 |
 | `05-training.md` | agent | `BaseTask`/`Trainer`/`Callback`/checkpoint/optim/workdir/contract | 训练 API 变化时 | 生效 |
 | `06-metrics.md` | agent | `BaseMetric`/`MetricCollection`/presets/命名/`per_class`/`ignore_index` | 指标 API 变化时 | 生效 |
@@ -105,6 +105,7 @@
 | `0015-v2.1-p2-correctness-fixes.md` | maintainer | v2.1 P2 正确性修复（`BUG-027`…`BUG-055` 中的 18 条）的决策、允许的语义变更（DDP/RNG/EMA/one_cycle、全景 SQ、MaskAP、多标签、归一化、infer、配置键、split 指纹、尺寸校验、异常族、`ema_last.pt`）与回滚方式 | 决策记录 | 生效 |
 | [0016-next-stage-boundaries.md](decisions/0016-next-stage-boundaries.md) | maintainer/实现团队/agent | 下一阶段架构取舍、新 DVX 与测试模型退出边界（2026-12-28 负责人授权生效；仅目标边界，S0 已实现并通过独立验收，证据包 `delivery-evidence/S0/review-BC/S0-BC-r3-final-review.md`） | 决策状态、关联契约或回滚条件变化时 | 生效 |
 | [0017-s1m-model-spec-composition.md](decisions/0017-s1m-model-spec-composition.md) | maintainer/实现团队/agent | S1-M 试验性模型规格/四态连接、受控角色守卫、固定顺序链与固定共享双塔的范围、取舍、边界与回滚（2026-12-28 负责人批准 S1-M 公共方案；S1-M 获批范围的实现与证据已通过 task-8 独立审查（2026-12-28 最终 PASS，证据包相对标识 `delivery-evidence/S1/M/review/S1-M-r5-final-review.md`）） | 决策状态、关联契约或回滚条件变化时 | 生效 |
+| [0018-single-dvx-v2-switch.md](decisions/0018-single-dvx-v2-switch.md) | maintainer/实现团队/agent | S1-D 单一 DVX v2 读取、v1 规格/reader/下标 `SplitResult` 退场、公开投影与 manifest/转换语义、回退方式（2026-12-29 按 S1-D 选择 A 与 lead 切换授权实施；S1-D 获批 A 范围已独立通过：AC-03 身份/划分/三路子集与 AC-08 例外，证据包 `delivery-evidence/S1/D/review/S1-D-r7-task19-final-review.md`；不表示完整 AC-03/AC-08、S1-T/R、真实数据 baseline 或发布） | 决策状态、关联契约或回滚条件变化时 | 生效 |
 
 ### 2.6 `docs/guides/` — 用户使用文档
 
@@ -113,7 +114,7 @@
 | `01-installation.md` | user | 环境、安装、extras、平台注意事项 | 安装方式/依赖变化时 | 生效 |
 | `02-quickstart.md` | user | 5 分钟：训练/推理/导出/编程式 API | 入口命令/API 变化时 | 生效 |
 | `03-configuration.md` | user | YAML、继承、CLI 覆盖、schema、工作目录、resume | 配置系统变化时 | 生效 |
-| `04-datasets.md` | user | DVX 概念、init/check 工具、切分、四套真实数据、自定义数据 | DVX/数据工具变化时 | 生效 |
+| `04-datasets.md` | user | DVX v2 概念、init/check/convert 工具、切分/清单、真实数据只读限制、自定义数据 | DVX/数据工具变化时 | 生效 |
 | `05-training.md` | user | train.py 全参数、任务、DDP、AMP、EMA、早停、resume、产物 | 训练入口/行为变化时 | 生效 |
 | `06-custom-components.md` | user | 自定义 layer/backbone/head/loss/metric/callback/transform/dataset | 扩展点变化时 | 生效 |
 | `07-custom-tasks.md` | user | `BaseTask` 实现、配置接线、能力声明、契约校验 | Task 契约变化时 | 生效 |

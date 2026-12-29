@@ -7,6 +7,8 @@
 
 > **数字口径**：本报告中的数字全部为 2026-12-15 一次性只读审计**实测**（来源命令与产物见各节，非项目状态基线）；项目状态数字（版本/测试数/覆盖率等）唯一来源是 [status.md](status.md)。审计基于 **v2.0.2 代码快照**（`/tmp/dv_audit_v202`）+ 主树 P2 修复后的对照；真实数据只读，未修改任何数据/仓库文件。审计产物在 `/tmp/v21_audit/`（未入库、可能随环境清理丢失），本报告是持久化记录。
 
+> **S1-D 切换说明（2026-12-29，ADR-0018）**：本报告基于 2026-12-15 只读审计，保留原始数字与结论；切换后 DVX 唯一接受 `version: 2`，`project/data/` 下四套 `version: 1` spec 在 `load_spec`/`DVXDataset`/`check_dataset`/`train`/`convert_dataset` 直接拒读（未改写、未迁移、未重跑审计）。因此 `[CD]` 等 v1 命令不能直接复现，需先按 v2 重写 spec；本报告的历史 v1 spec 描述仍是审计时点事实。**真实数据 baseline 仍不可宣称可信**；S1-D 四类验收使用确定性 `tmp_path` 样例与最小公开子集，不等于工业数据 v2 适配/验收，也不关闭 `BUG-059`/`061`/`076`/`077`/`078`。
+
 ## 0. 结论摘要
 
 - **当前不能宣称真实数据 baseline 可信**：默认 spec 未启用治理（`splits.group_by`、`parse.labelme.pred_score_min`、`exclude_background` 均关闭），近重复与内容级重复跨 split、伪标签全量参与、分割 mIoU 含背景三项同时存在。
@@ -37,7 +39,7 @@
 | `[A6]` | `audit6_exactdup.py` → `exact_dup_audit.json` | 内容级精确重复（sha256）与跨 split 对 |
 | `[SPEC]` | 4 份 `dvx_dataset.yaml` + `/tmp/v21_audit/specs/` 改配副本 | 治理配置试验（不改真实数据） |
 | `[TR]` | `/tmp/v21_audit/runs/*_v202/` 与 `runs_*.log` | 1 epoch 冒烟训练产物 |
-| 验收 | `pytest tests/test_data/test_acceptance_real_data.py -q`（数据存在时） | 真实数据验收用例（CI 无数据时 skip，`TD-029`） |
+| 验收 | `pytest tests/test_data/test_acceptance_real_data.py -q`（S1-D 后为确定性 tmp v2 样例） | 不再读取 `project/data`；真实数据 v2 适配/验收未做（`TD-029` 相关） |
 
 ### 1.3 方法限制
 

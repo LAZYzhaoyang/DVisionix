@@ -1,65 +1,61 @@
 # -*- coding: utf-8 -*-
 # 作者: Zhaoyang Li
-# 用途: labelme 标注（.json）的扫描与解析（rectangle -> boxes，polygon -> segments）。
-"""labelme 标注（``.json``）的扫描与解析（契约 P1-6）。
+# 用途: labelme 标注（.json）解析原语（v2 来源适配复用；旧目录扫描已退出）。
+"""labelme 标注（``.json``）解析原语（契约 P1-6）。
 
 一个 labelme 样本 = 一张图片 + 与它**同目录同名**的 ``<stem>.json``::
 
     <root>/any/nested/dir/<stem>.jpg
     <root>/any/nested/dir/<stem>.json
 
-解析规则（契约 P1-4）：
+本模块保留单文件公开原语 :func:`parse_labelme_file` 及其内部解析器；v2 来源适配
+（``dvisionix.data.spec.v2.sources``）复用内部解析器读取目录、校验尺寸并生成规范
+记录。旧 v1 目录扫描读者（``scan_labelme``）与 ``SampleRef`` 扫描投影已退出，目录级
+读取统一走公开入口 ``load_spec`` / ``DVXDataset`` / ``build_v2_dataset``。
+
+解析规则（在 v2 来源选项 ``source.labelme.*`` 下生效）：
 
 - ``rectangle`` → ``[x1, y1, x2, y2]``，取所有顶点的 min/max（兼容旋转矩形给出的 4 点）；
 - ``polygon`` → ``(P, 2)`` ``float32`` 顶点数组，交由
   :func:`dvisionix.data.parsers.rasterize.polygons_to_mask` 栅格化；
   顶点少于 3 个的多边形无法栅格化，计入跳过的形状数；
-- 其余形状类型（circle / line / point / linestrip / mask ...）跳过，并计入
-  ``SampleRef.meta["skipped_shapes"]``；
+- 形状类型必须显式声明（``source.labelme.shape_types``，检测仅 ``rectangle``，
+  语义分割仅 ``polygon``）；其余形状跳过并计入 ``skipped_shapes``；
 - ``ignore_labels`` 中的 label 直接丢弃（不计入跳过数，属于"明确忽略"）；
 - ``void_labels`` 中的 label（默认只有 ``__ignore__``，``BUG-014``）**不丢弃**：其
-  ``polygon`` 顶点记录到 ``SampleRef.ignore_segments``，交由 ``DVXDataset`` 以
-  ``spec.ignore_index`` 栅格化覆盖类别掩码；void 标签不做类别映射，也不参与未知标签
-  检查。``void_labels`` 优先于 ``ignore_labels``：同时出现在两者中的标签按 void 处理；
-  只在 ``ignore_labels`` 中的标签（默认如 ``__background__``）仍按旧语义丢弃。该逻辑
-  仅对 ``segmentation`` 生效，detection 行为不变；
+  ``polygon`` 顶点记录为 void 多边形，由 v2 视图以 ``semantics.ignore_index``
+  栅格化覆盖类别掩码；void 标签不做类别映射，也不参与未知标签检查。
+  ``void_labels`` 优先于 ``ignore_labels``。该逻辑仅对 semantic segmentation 生效，
+  detection 行为不变；
 - 未登记的 label → ``AnnotationError``，消息列出最多 5 个未知标签样例；
-- ``imageWidth`` / ``imageHeight`` 写入 ``SampleRef.image_size``（``(H, W)``）；
-  JSON 缺这两个字段时用读取图片实际尺寸兜底并告警（不静默推断）；
-- 尺寸一致性校验（``BUG-052``）：按 ``spec.parse.labelme.image_size_check`` 比对 JSON
-  声明尺寸与图片实际尺寸（PIL 读头，失败回退 cv2）——``error``（默认）发现不一致立即抛
-  ``AnnotationError``（含 JSON 路径、声明/实际尺寸与修标 hint）；``warn`` 汇总一次
-  ``UserWarning`` 并把明细写入 ``SampleRef.meta["image_size_mismatch"]``；``ignore``
-  不读取图片尺寸、保留旧行为。两者一致时 ``meta["image_size_mismatch"]`` 为 None；
-- ``imageData`` 非空时按 ``spec.parse.labelme.image_data`` 处理：
-  ``ignore`` 容忍并在 ``meta["image_data_present"]`` 记账，``error`` 直接报错；
-- 自动标注伪标签：形状可带置信度字段（``spec.parse.labelme.pred_score_field``，
-  默认 ``pred_score``）；配置 ``spec.parse.labelme.pred_score_min`` 后，低于阈值的
-  形状整条丢弃（矩形与多边形一致处理）。不带该字段的形状视为人工标注、始终保留；
-  ``meta["pseudo_total"]`` / ``meta["pseudo_dropped"]`` 分别记录带分数的形状数与
-  被丢弃数（默认不配置阈值时全部保留，计数只用于审计，见 ``BUG-012``）；
-- 缺失同名 ``.json`` 的图片**跳过**（不报错），扫描结束后汇总为**一次**
-  ``UserWarning``，消息含跳过数量与最多 10 个示例相对路径；``"shapes": []`` 的 JSON
-  仍作为**负样本**保留；
-- JSON 语法错误、图片扩展名冲突、标注结构非法都抛 ``AnnotationError``
-  （消息带 JSON/图片路径与原因）；
-- 隐藏目录与隐藏文件（``.`` 开头）跳过；图片扩展名按 ``spec.parse.image_ext`` 小写比较。
+- JSON 的 ``imageWidth`` / ``imageHeight`` 用于标注坐标空间；缺失时由真实图片尺寸
+  兜底并告警。v2 规范记录的媒体尺寸始终可验证（``SampleRef.image_size`` 总是
+  ``(H, W)``）；尺寸一致性校验由 ``source.labelme.image_size_check`` 控制
+  （``error`` 默认 / ``warn`` / ``ignore``，``BUG-052``），不一致样本在 warn 下记账；
+- ``imageData`` 非空时由 ``source.labelme.image_data`` 决定容忍并记账（``ignore``）
+  或直接报错（``error``）；
+- 自动标注伪标签：形状可带置信度字段（``source.labelme.pred_score_field``，
+  默认 ``pred_score``）；配置 ``source.labelme.pred_score_min`` 后，低于阈值的形状
+  整条丢弃（矩形与多边形一致处理）。不带该字段的形状视为人工标注、始终保留；
+  计数写入规范记录的解析诊断，供体检审计（默认不配置阈值时全部保留，``BUG-012``）；
+- 缺少同名 ``.json`` 的图片在 v2 **目录读取**时跳过并汇总告警；``"shapes": []``
+  的 JSON 仍作为**负样本**保留；
+- JSON 语法错误、图片扩展名冲突、标注结构非法都抛 ``AnnotationError``；
+- 隐藏目录与隐藏文件（``.`` 开头）跳过；图片扩展名按 ``source.image_ext`` 小写比较。
 
-``scan_labelme`` 按 ``spec.data_type`` 只保留目标形状：detection 只要 ``rectangle``，
-segmentation 只要 ``polygon``（具体由 ``spec.parse.labelme.shape_types`` 的
-``shape -> detection/segmentation`` 映射决定），另一种形状计入跳过数。
+注意：跳过缺 JSON 只发生在 v2 目录读取里；单文件 API :func:`parse_labelme_file` 由
+调用方显式给出 JSON 路径，文件缺失仍抛 ``AnnotationError``。
 
-注意：跳过缺 JSON 只发生在**目录扫描**（``scan_labelme``）里；单文件 API
-:func:`parse_labelme_file` 由调用方显式给出 JSON 路径，文件缺失仍抛 ``AnnotationError``。
+目录读取请用公开入口::
 
-用法::
+    from dvisionix.data import DVXDataset
+    from dvisionix.data.spec import load_spec
 
-    from dvisionix.data.parsers.labelme import scan_labelme
-    from dvisionix.data.spec.classes import ClassTable
-    from dvisionix.data.spec.schema import load_spec
+    spec = load_spec("path/to/dvx_dataset.yaml")
+    dataset = DVXDataset(spec, split="train")
 
-    spec = load_spec("project/data/det/dvx_dataset.yaml")
-    refs = scan_labelme(spec.root, spec, ClassTable(spec.class_names()))
+单个 JSON 的低层解析可使用 :func:`parse_labelme_file`（不负责目录遍历、媒体哈希、
+分组或切分）。
 """
 
 from __future__ import annotations
@@ -67,7 +63,6 @@ from __future__ import annotations
 import json
 import math
 import os
-import warnings
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -75,18 +70,10 @@ from typing import Any
 import cv2
 import numpy as np
 
-from dvisionix.data.parsers.folder import (
-    check_stem_conflicts,
-    iter_dirs,
-    list_image_names,
-    rel_path_posix,
-)
 from dvisionix.data.spec.classes import ClassTable
-from dvisionix.data.spec.scan import SampleRef
-from dvisionix.data.spec.schema import LABELME_IMAGE_SIZE_CHECK_MODES, DVXDatasetSpec
-from dvisionix.errors import AnnotationError, DatasetSpecError
+from dvisionix.errors import AnnotationError
 
-__all__ = ["parse_labelme_file", "scan_labelme"]
+__all__ = ["parse_labelme_file"]
 
 #: labelme 形状类型 -> 由本模块产生的标注种类
 _RECTANGLE = "rectangle"
@@ -101,7 +88,7 @@ class _ParsedLabelme:
         polygons: 保留的 ``polygon`` 顶点数组，每个 ``(P, 2)`` ``float32``。
         polygon_labels: 与 ``polygons`` 等长的类别 id。
         void_polygons: ``void_labels`` 命中的 ``polygon`` 顶点数组（不做类别映射），
-            每个 ``(P, 2)`` ``float32``；由 ``scan_labelme`` 写入
+            每个 ``(P, 2)`` ``float32``；由 v2 来源适配写入公开视图的
             ``SampleRef.ignore_segments``（``BUG-014``）。
         boxes: 保留的 ``rectangle`` 框，每个 ``(4,)`` ``float32`` ``[x1, y1, x2, y2]``。
         box_labels: 与 ``boxes`` 等长的类别 id。
@@ -147,23 +134,22 @@ def parse_labelme_file(
             detection 传 ``("rectangle",)``，segmentation 传 ``("polygon",)``。
         pred_score_field: 自动标注置信度字段名（默认 ``pred_score``）。
         pred_score_min: 伪标签置信度阈值；``None``（默认）表示不过滤，低于阈值的
-            形状整条丢弃（``BUG-012``）。注意本函数只返回计数、不返回伪标签统计，
-            需要审计数字请用 :func:`scan_labelme` 的 ``SampleRef.meta``。
+            形状整条丢弃（``BUG-012``）。注意本函数只返回跳过计数、不返回伪标签统计；
+            目录读取的审计数字记录在 v2 规范诊断/公开视图的 ``SampleRef.meta`` 中。
 
     Returns:
         四元组 ``(多边形列表, 多边形类别 id 列表, 矩形框类别 id 列表, 跳过的形状数)``：
 
         - 多边形列表：每个元素 ``(P, 2)`` ``float32``；
         - 多边形类别 id 列表：与多边形列表等长；
-        - 矩形框类别 id 列表：与矩形框等长（**只有 id**；框坐标请用
-          :func:`scan_labelme` 得到的 ``SampleRef.boxes``，详见 ``dvisionix.data.spec.scan``）；
+        - 矩形框类别 id 列表：与矩形框等长（**只有 id**；框坐标由 v2 来源适配写入
+          规范记录的 ``BoxAnnotation``，公开视图见 ``SampleRef.boxes``）；
         - 跳过的形状数：形状类型不匹配或退化（如顶点不足）的形状数；低于
           ``pred_score_min`` 被丢弃的伪标签**不计入**跳过数（单独记账）。
 
-        void 多边形（``parse.labelme.void_labels``，``BUG-014``）**不**出现在返回值中：
-        它没有类别 id，需要保留时请用 :func:`scan_labelme` 的
-        ``SampleRef.ignore_segments``。本函数默认把 ``ignore_labels`` 中的标签全部丢弃，
-        保持既有公开签名与行为不变。
+        void 多边形（``source.labelme.void_labels``，``BUG-014``）**不**出现在返回值中：
+        它没有类别 id，v2 目录读取会把它保存在 ``SampleRef.ignore_segments``。
+        本函数默认把 ``ignore_labels`` 中的标签全部丢弃，保持既有公开签名与行为。
 
     Raises:
         AnnotationError: 文件缺失/无法读取/JSON 语法错误/结构非法，或 label 未登记，
@@ -178,187 +164,6 @@ def parse_labelme_file(
         pred_score_min=pred_score_min,
     )
     return parsed.polygons, parsed.polygon_labels, parsed.box_labels, parsed.skipped_shapes
-
-
-def scan_labelme(root: str, spec: DVXDatasetSpec, class_table: ClassTable) -> list[SampleRef]:
-    """扫描 labelme 布局，返回按 ``rel_path`` 升序的样本列表（契约 P1-6）。
-
-    只有 ``spec.data_type`` 对应的形状会被保留：detection 填 ``boxes`` / ``labels``，
-    segmentation 填 ``segments`` / ``segment_labels``；另一种形状计入 ``skipped_shapes``。
-    segmentation 额外把 ``parse.labelme.void_labels`` 命中的 ``polygon`` 写进
-    ``SampleRef.ignore_segments``（默认 ``__ignore__`` → void 像素，``BUG-014``）；
-    只属于 ``ignore_labels`` 的标签（默认 ``__background__``）仍按旧语义丢弃。
-
-    没有同名 ``<stem>.json`` 的图片会被**跳过**（不报错）：扫描结束后若存在跳过项，
-    统一发**一次** ``UserWarning``，消息含数量与最多 10 个示例相对路径。
-    ``"shapes": []`` 的 JSON 是合法负样本，仍会保留在返回值中。
-
-    Args:
-        root: 扫描根目录（通常是 ``spec.root``）。
-        spec: 数据集规格，提供 ``data_type``、``parse`` 配置与 ``spec.root``。
-        class_table: 类别表，``shape["label"]`` 必须能查到（void 标签除外）。
-
-    Returns:
-        样本列表（``rel_path`` 相对 ``spec.root``，posix 风格），按 ``rel_path`` 升序。
-        每个样本的 ``meta`` 含 ``skipped_shapes``（跳过形状数）、``shape_count``
-        （实际使用的形状数）、``ignore_segment_count``（void 多边形数）、
-        ``image_data_present``（是否内嵌图像数据）以及
-        ``pseudo_total`` / ``pseudo_dropped``（带自动标注置信度的形状数 / 因低于
-        阈值被丢弃的形状数，见 ``BUG-012``）。
-        全部图片都缺 JSON 时返回空列表（同样告警），由 ``build_splits`` 报空数据集。
-
-    Raises:
-        AnnotationError: 根目录不存在、JSON 非法、未知标签、图片格式冲突等。
-        DatasetSpecError: ``data_type`` 不是 detection/segmentation，或
-            ``parse.labelme.shape_types`` 中没有属于该数据类型的形状。
-    """
-    root_path = os.path.abspath(os.fspath(root))
-    if not os.path.isdir(root_path):
-        raise AnnotationError(
-            f"labelme 扫描根目录不存在或不是目录: {root_path}",
-            hint="请检查 spec.root 是否正确",
-        )
-    allowed_shape_types = _allowed_shape_types(spec)
-    ignore_labels = tuple(spec.parse.labelme_ignore_labels)
-    # BUG-014：void 语义只服务分割掩码；detection 路径行为保持不变
-    void_labels = tuple(spec.parse.labelme_void_labels) if spec.data_type == "segmentation" else ()
-    image_data_mode = spec.parse.labelme_image_data
-    pred_score_field = spec.parse.labelme_pred_score_field
-    pred_score_min = spec.parse.labelme_pred_score_min
-    image_size_check = spec.parse.labelme_image_size_check
-    if image_size_check not in LABELME_IMAGE_SIZE_CHECK_MODES:
-        raise DatasetSpecError(
-            f"非法的 parse.labelme.image_size_check: {image_size_check!r}",
-            hint=f"可选值: {list(LABELME_IMAGE_SIZE_CHECK_MODES)}",
-        )
-    extensions = {extension.lower() for extension in spec.parse.image_ext}
-
-    refs: list[SampleRef] = []
-    skipped_missing_json: list[str] = []
-    image_data_count = 0
-    pseudo_total_count = 0
-    pseudo_dropped_count = 0
-    image_size_mismatches: list[tuple[str, dict[str, Any]]] = []
-    # labelme 没有"类别目录"这一层：recursive=False 表示只看根目录下的图片，不进入任何子目录
-    scan_dirs = iter_dirs(root_path, True) if spec.parse.recursive else [root_path]
-    for dirpath in scan_dirs:
-        names = list_image_names(dirpath, extensions)
-        check_stem_conflicts(dirpath, names)
-        for name in names:
-            image_path = os.path.abspath(os.path.join(dirpath, name))
-            json_path = os.path.splitext(image_path)[0] + ".json"
-            if not os.path.isfile(json_path):
-                # 缺失标注不是数据错误：跳过该图片，扫描结束后统一告警（见模块 docstring）
-                skipped_missing_json.append(rel_path_posix(image_path, spec.root))
-                continue
-            parsed = _read_labelme(
-                json_path,
-                class_table,
-                ignore_labels,
-                allowed_shape_types,
-                void_labels=void_labels,
-                pred_score_field=pred_score_field,
-                pred_score_min=pred_score_min,
-            )
-            pseudo_total_count += parsed.pseudo_total
-            pseudo_dropped_count += parsed.pseudo_dropped
-            if parsed.image_data_present:
-                if image_data_mode == "error":
-                    raise AnnotationError(
-                        f"labelme JSON 内嵌了 imageData（parse.labelme.image_data=error）: {json_path}",
-                        hint="请在 labelme 中关闭'保存图像数据'后重新导出，"
-                        "或把 parse.labelme.image_data 设为 ignore",
-                    )
-                image_data_count += 1
-            # BUG-052：JSON 声明尺寸 vs 图片实际尺寸（error 模式直接抛错；warn 记录 meta）
-            mismatch = _verify_image_size(
-                parsed.image_size, image_path, json_path, image_size_check
-            )
-            rel_path = rel_path_posix(image_path, spec.root)
-            if mismatch is not None:
-                image_size_mismatches.append((rel_path, mismatch))
-            image_size = _resolve_image_size(parsed.image_size, image_path, json_path)
-
-            if spec.data_type == "detection":
-                boxes: np.ndarray | None = np.asarray(parsed.boxes, dtype=np.float32).reshape(-1, 4)
-                labels: np.ndarray | None = np.asarray(parsed.box_labels, dtype=np.int64)
-                segments: list[np.ndarray] | None = None
-                segment_labels: np.ndarray | None = None
-                ignore_segments: list[np.ndarray] | None = None
-                shape_count = len(parsed.box_labels)
-            else:  # segmentation（_allowed_shape_types 已排除其他 data_type）
-                boxes = None
-                labels = None
-                segments = list(parsed.polygons)
-                segment_labels = np.asarray(parsed.polygon_labels, dtype=np.int64)
-                # BUG-014：void 多边形单独记录，由 DVXDataset 以 spec.ignore_index 栅格化
-                ignore_segments = list(parsed.void_polygons) if parsed.void_polygons else None
-                shape_count = len(segments)
-
-            refs.append(
-                SampleRef(
-                    image_path=image_path,
-                    rel_path=rel_path,
-                    boxes=boxes,
-                    labels=labels,
-                    segments=segments,
-                    segment_labels=segment_labels,
-                    ignore_segments=ignore_segments,
-                    ann_path=json_path,
-                    image_size=image_size,
-                    meta={
-                        "skipped_shapes": parsed.skipped_shapes,
-                        "shape_count": shape_count,
-                        "ignore_segment_count": len(ignore_segments) if ignore_segments else 0,
-                        "image_data_present": parsed.image_data_present,
-                        "pseudo_total": parsed.pseudo_total,
-                        "pseudo_dropped": parsed.pseudo_dropped,
-                        "image_size_mismatch": mismatch,
-                    },
-                )
-            )
-
-    if skipped_missing_json:
-        warnings.warn(
-            _missing_json_message(skipped_missing_json),
-            UserWarning,
-            stacklevel=2,
-        )
-    if image_data_count:
-        warnings.warn(
-            f"{image_data_count} 个 labelme JSON 内嵌了 imageData，"
-            "已按 parse.labelme.image_data=ignore 忽略（计数见各样本 meta）",
-            UserWarning,
-            stacklevel=2,
-        )
-    if pseudo_dropped_count:
-        warnings.warn(
-            f"{pseudo_total_count} 个标注形状带自动标注置信度（{pred_score_field}），"
-            f"其中 {pseudo_dropped_count} 个低于阈值 {pred_score_min} 已作为伪标签丢弃"
-            "（计数见各样本 meta.pseudo_dropped；阈值来自 parse.labelme.pred_score_min）",
-            UserWarning,
-            stacklevel=2,
-        )
-    if image_size_mismatches:
-        warnings.warn(
-            _image_size_mismatch_message(image_size_mismatches),
-            UserWarning,
-            stacklevel=2,
-        )
-    refs.sort(key=lambda ref: ref.rel_path)
-    return refs
-
-
-def _missing_json_message(skipped: Sequence[str]) -> str:
-    """构造"缺同名 JSON 已跳过"的告警消息（最多列 10 个示例相对路径）。"""
-    preview = ", ".join(list(skipped)[:10])
-    suffix = "；其余省略" if len(skipped) > 10 else ""
-    return f"{len(skipped)} 张图片缺少同名 labelme JSON，已跳过（示例：{preview}{suffix}）"
-
-
-# ---------------------------------------------------------------------------
-# 解析实现
-# ---------------------------------------------------------------------------
 
 
 def _read_labelme(
@@ -599,28 +404,6 @@ def _positive_int(value: Any) -> int | None:
     return number if number > 0 else None
 
 
-def _resolve_image_size(
-    from_json: tuple[int, int] | None, image_path: str, json_path: str
-) -> tuple[int, int] | None:
-    """确定样本尺寸：优先用 JSON 的 imageWidth/imageHeight，缺失时用图片兜底并告警。"""
-    if from_json is not None:
-        return from_json
-    size = _read_image_size(image_path)
-    if size is None:
-        warnings.warn(
-            f"labelme JSON 缺少 imageWidth/imageHeight，且无法读取图片尺寸: {json_path}",
-            UserWarning,
-            stacklevel=3,
-        )
-        return None
-    warnings.warn(
-        f"labelme JSON 缺少 imageWidth/imageHeight，已用图片实际尺寸 {size} 兜底: {json_path}",
-        UserWarning,
-        stacklevel=3,
-    )
-    return size
-
-
 def _read_image_size(image_path: str) -> tuple[int, int] | None:
     """读取图片实际尺寸 ``(H, W)``；优先 PIL 头信息（不整图解码），失败回退 cv2。
 
@@ -688,37 +471,3 @@ def _verify_image_size(
             "warn（汇总告警并记录 meta）或 ignore（不校验）",
         )
     return mismatch
-
-
-def _image_size_mismatch_message(mismatches: Sequence[tuple[str, dict[str, Any]]]) -> str:
-    """构造「JSON 声明尺寸与图片实际尺寸不一致」聚合告警消息（最多列 5 个示例）。"""
-    previews: list[str] = []
-    for rel_path, info in list(mismatches)[:5]:
-        declared = info.get("declared")
-        actual = info.get("actual")
-        declared_text = f"{declared[1]}×{declared[0]}" if declared else "未知"
-        actual_text = f"{actual[1]}×{actual[0]}" if actual else "无法读取"
-        previews.append(f"{rel_path}（JSON 声明 {declared_text}，实际 {actual_text}）")
-    suffix = "；其余省略" if len(mismatches) > 5 else ""
-    return (
-        f"{len(mismatches)} 个样本的 labelme JSON 声明尺寸与图片实际尺寸不一致"
-        "（坐标将整体错位；已按 parse.labelme.image_size_check=warn 放行，"
-        "明细见 SampleRef.meta['image_size_mismatch']）：" + "；".join(previews) + suffix
-    )
-
-
-def _allowed_shape_types(spec: DVXDatasetSpec) -> tuple[str, ...]:
-    """按 ``data_type`` 过滤 ``parse.labelme.shape_types``，得到保留的形状类型。"""
-    if spec.data_type not in ("detection", "segmentation"):
-        raise DatasetSpecError(
-            f"labelme 布局只服务 detection / segmentation（当前 data_type={spec.data_type!r}）",
-            hint="分类请改用 layout: folder_per_class",
-        )
-    shape_types = spec.parse.labelme_shape_types
-    allowed = tuple(shape for shape, target in shape_types.items() if target == spec.data_type)
-    if not allowed:
-        raise DatasetSpecError(
-            f"parse.labelme.shape_types 中没有属于 {spec.data_type!r} 的形状",
-            hint="请检查 shape_types，例如 {rectangle: detection, polygon: segmentation}",
-        )
-    return allowed

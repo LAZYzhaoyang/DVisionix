@@ -1,785 +1,609 @@
 # -*- coding: utf-8 -*-
 # 作者: Zhaoyang Li
-# 用途: DVX 数据集规格（dvx_dataset.yaml）schema 与校验测试。
-"""DVX 数据集规格（``dvx_dataset.yaml``）schema 与校验测试。
+# 用途: DVX v2 规格校验（唯一读取路径；v1/缺版本/混合旧键明确拒读）。
+"""v2 spec validation tests (replaces the v1 schema positives; v1 is negative only)."""
 
-覆盖契约 P1-2 的 6 条校验规则、root 解析、多任务校验、parse 归一化与
-DVXDatasetSpec 的 class_names / num_classes / resolve_root 接口。
-全部夹具用 ``tmp_path`` 现造，不依赖 ``project/data``。
-"""
+from __future__ import annotations
 
-import os
+import copy
 
 import pytest
-import yaml
 
-from dvisionix.data.spec.schema import (
-    DVXDatasetSpec,
-    ParseConfig,
-    SplitConfig,
-    TaskSpec,
-    load_spec,
-)
+from dvisionix.data.spec import load_spec
+from dvisionix.data.spec.v2 import load_v2_spec
 from dvisionix.errors import DatasetSpecError
+from tests.test_data._v2_helpers import write_image, write_yaml
 
 pytestmark = pytest.mark.unit
 
-#: 用于区分"未传 classes"与"显式传 classes=None"
-_UNSET = object()
 
-
-# ---------------------------------------------------------------------------
-# 夹具辅助
-# ---------------------------------------------------------------------------
-
-
-def _write_yaml(tmp_path, payload, name="dvx_dataset.yaml"):
-    """把 payload 写成 yaml 文件并返回路径。"""
-    path = tmp_path / name
-    path.write_text(yaml.safe_dump(payload, allow_unicode=True, sort_keys=False), encoding="utf-8")
-    return str(path)
-
-
-def _payload(
-    tmp_path,
-    data_type="classification",
-    layout="folder_per_class",
-    classes=_UNSET,
-    splits=None,
-    **overrides,
-):
-    """构造一份合法 spec payload（可按需覆盖字段）。"""
-    root = tmp_path / "data"
-    root.mkdir(exist_ok=True)
-    if classes is _UNSET:
-        # BUG-009 / DR-DATA-01：分割类别表 0 号必须是 __background__
-        classes = (
-            ("__background__", "cat", "dog") if data_type == "segmentation" else ("cat", "dog")
-        )
-    if splits is None:
-        splits = {"mode": "ratio", "ratio": {"train": 0.8, "val": 0.2}, "seed": 42}
+def _folder_payload(root: str = "data", **overrides):
     payload = {
-        "version": 1,
-        "data_type": data_type,
-        "layout": layout,
-        "root": str(root),
-        "classes": list(classes) if classes is not None else None,
-        "splits": splits,
+        "version": 2,
+        "name": "demo",
+        "root": root,
+        "source": {"format": "folder", "layout": "per_class"},
+        "media": {"type": "image"},
+        "semantics": {"annotations": ["class"]},
+        "classes": ["cat", "dog"],
+        "splits": {
+            "type": "group_ratio",
+            "ratios": {"train": 0.8, "val": 0.2},
+            "seed": 42,
+        },
     }
     payload.update(overrides)
     return payload
 
 
-def _load_payload(tmp_path, payload, name="dvx_dataset.yaml"):
-    """写 yaml 并 load_spec。"""
-    return load_spec(_write_yaml(tmp_path, payload, name=name))
+def _labelme_payload(*, under: str = "box", root: str = "data", **overrides):
+    payload = {
+        "version": 2,
+        "name": "det",
+        "root": root,
+        "source": {
+            "format": "labelme",
+            "layout": "labelme",
+            "labelme": {"shape_types": ["rectangle" if under == "box" else "polygon"]},
+        },
+        "media": {"type": "image"},
+        "semantics": {"annotations": [under]},
+        "classes": ["cat", "dog"] if under == "box" else ["__background__", "cat", "dog"],
+        "splits": {
+            "type": "group_ratio",
+            "ratios": {"train": 1.0},
+            "seed": 42,
+            "stratify": "none",
+        },
+    }
+    payload.update(overrides)
+    return payload
 
 
-def _assert_spec_error(tmp_path, payload, match=None):
-    """断言 load_spec 抛 DatasetSpecError，且消息/提示符合预期。"""
+def _spec(tmp_path, payload, name="dvx.yaml"):
+    return load_spec(str(write_yaml(tmp_path / name, payload)))
+
+
+def _make_root(tmp_path, classes=("cat", "dog")):
+    root = tmp_path / "data"
+    write_image(root / classes[0] / "a.jpg")
+    return root
+
+
+def test_v2_minimal_folder_spec_loads(tmp_path):
+    _make_root(tmp_path)
+    spec = _spec(tmp_path, _folder_payload())
+    assert spec.name == "demo"
+    assert spec.classes == ("cat", "dog")
+    assert spec.source.format == "folder"
+    assert spec.source.layout == "per_class"
+    assert spec.splits.type == "group_ratio"
+    assert spec.splits.stratify == "class"
+    assert spec.ignore_index == 255
+    assert load_v2_spec(tmp_path / "dvx.yaml").name == "demo"
+    assert spec.spec_path == (tmp_path / "dvx.yaml").resolve()
+    assert spec.root_path == (tmp_path / "data").resolve()
+
+
+def test_public_loader_and_spec_alias_entry_paths(tmp_path):
+    """原公开入口仍可用：DVXDatasetSpec 为 V2DatasetSpec 别名，三处 load_spec 同函数。"""
+    from dvisionix.data import DVXDatasetSpec
+    from dvisionix.data import load_spec as data_load_spec
+    from dvisionix.data.spec import V2DatasetSpec
+    from dvisionix.data.spec import load_spec as spec_load_spec
+    from dvisionix.data.spec.schema import DVXDatasetSpec as schema_alias
+    from dvisionix.data.spec.schema import load_spec as schema_load_spec
+
+    _make_root(tmp_path)
+    path = write_yaml(tmp_path / "dvx.yaml", _folder_payload())
+    assert DVXDatasetSpec is V2DatasetSpec
+    assert schema_alias is V2DatasetSpec
+    assert data_load_spec is spec_load_spec is schema_load_spec
+    spec = data_load_spec(path)
+    assert isinstance(spec, DVXDatasetSpec)
+    assert isinstance(spec, V2DatasetSpec)
+    assert schema_load_spec(str(path)).name == spec.name
+
+
+@pytest.mark.parametrize("version", [None, 0, 1, 3, "2", True, 2.0])
+def test_version_must_be_integer_2(tmp_path, version):
+    payload = _folder_payload()
+    if version is None:
+        payload.pop("version")
+    else:
+        payload["version"] = version
     with pytest.raises(DatasetSpecError) as excinfo:
-        _load_payload(tmp_path, payload)
-    text = str(excinfo.value)
-    if match:
-        assert match in text
-    assert excinfo.value.hint, "DatasetSpecError 必须带 hint"
-    return excinfo.value
+        _spec(tmp_path, payload)
+    assert "version" in str(excinfo.value)
 
 
-# ---------------------------------------------------------------------------
-# 合法 spec 的解析
-# ---------------------------------------------------------------------------
+@pytest.mark.parametrize(
+    "legacy_key,legacy_value",
+    [
+        ("data_type", "classification"),
+        ("layout", "folder_per_class"),
+        ("parse", {}),
+        ("seg_mode", "semantic"),
+        ("ignore_index", 255),
+    ],
+)
+def test_v1_or_mixed_legacy_keys_rejected(tmp_path, legacy_key, legacy_value):
+    _make_root(tmp_path)
+    payload = _folder_payload()
+    payload[legacy_key] = legacy_value
+    with pytest.raises(DatasetSpecError) as excinfo:
+        _spec(tmp_path, payload)
+    assert legacy_key in str(excinfo.value)
+    assert "v1" in str(excinfo.value) or "旧键" in str(excinfo.value)
 
 
-class TestLoadSpec:
-    def test_classification_spec_fields(self, tmp_path):
-        payload = _payload(
-            tmp_path,
-            splits={
-                "mode": "ratio",
-                "ratio": {"train": 0.8, "val": 0.2},
-                "seed": 42,
-                "stratify": "class",
-            },
-        )
-        path = _write_yaml(tmp_path, payload)
-        spec = load_spec(path)
-
-        assert isinstance(spec, DVXDatasetSpec)
-        assert spec.version == 1
-        assert spec.data_type == "classification"
-        assert spec.layout == "folder_per_class"
-        assert spec.root == str(tmp_path / "data")
-        assert spec.classes == ["cat", "dog"]
-        assert spec.tasks is None
-        assert spec.seg_mode == "semantic"
-        assert spec.ignore_index == 255
-        assert spec.spec_path == path
-        assert spec.class_names() == ["cat", "dog"]
-        assert spec.num_classes() == 2
-        assert spec.resolve_root() == str(tmp_path / "data")
-        assert isinstance(spec.splits, SplitConfig)
-        assert spec.splits.mode == "ratio"
-        assert spec.splits.ratio == {"train": 0.8, "val": 0.2}
-        assert spec.splits.seed == 42
-        assert spec.splits.stratify == "class"
-        assert spec.splits.list_file is None
-        assert spec.splits.dir_map is None
-
-    def test_parse_defaults(self, tmp_path):
-        spec = _load_payload(tmp_path, _payload(tmp_path))
-        assert spec.parse == ParseConfig()
-        assert spec.parse.recursive is True
-        assert spec.parse.image_ext == (".jpg", ".jpeg", ".png", ".bmp")
-        assert spec.parse.labelme_ignore_labels == ("__ignore__", "__background__")
-        assert spec.parse.labelme_image_data == "ignore"
-        assert spec.parse.labelme_shape_types == {
-            "rectangle": "detection",
-            "polygon": "segmentation",
-        }
-
-    def test_parse_overrides_and_normalization(self, tmp_path):
-        payload = _payload(
-            tmp_path,
-            parse={
-                "recursive": False,
-                "image_ext": [".JPG", "png"],
-                "labelme": {
-                    "ignore_labels": ["__ignore__"],
-                    "image_data": "error",
-                    "shape_types": {"rectangle": "detection"},
-                },
-            },
-        )
-        with pytest.warns(UserWarning, match="前导点"):
-            spec = _load_payload(tmp_path, payload)
-        assert spec.parse.recursive is False
-        assert spec.parse.image_ext == (".jpg", ".png")
-        assert spec.parse.labelme_ignore_labels == ("__ignore__",)
-        assert spec.parse.labelme_image_data == "error"
-        assert spec.parse.labelme_shape_types == {"rectangle": "detection"}
-
-    def test_no_optional_sections(self, tmp_path):
-        payload = {
+def test_old_v1_spec_rejected_by_single_public_loader(tmp_path):
+    _make_root(tmp_path)
+    v1 = write_yaml(
+        tmp_path / "v1.yaml",
+        {
             "version": 1,
             "data_type": "classification",
             "layout": "folder_per_class",
-            "root": str(tmp_path / "data"),
-            "classes": ["cat"],
-        }
-        (tmp_path / "data").mkdir()
-        spec = _load_payload(tmp_path, payload)
-        assert spec.splits is None
-        assert spec.parse == ParseConfig()
-        assert spec.seg_mode == "semantic"
-        assert spec.ignore_index == 255
-        assert spec.tasks is None
-        assert spec.class_names() == ["cat"]
-
-    def test_root_relative_to_yaml_directory(self, tmp_path):
-        data_dir = tmp_path / "data"
-        data_dir.mkdir()
-        conf_dir = tmp_path / "conf"
-        conf_dir.mkdir()
-        payload = _payload(tmp_path)
-        payload["root"] = "../data"
-        path = _write_yaml(conf_dir, payload)
-        spec = load_spec(path)
-        assert spec.root == str(data_dir)
-        assert spec.resolve_root() == str(data_dir)
-
-    def test_root_absolute_path(self, tmp_path):
-        absolute = tmp_path / "somewhere"
-        absolute.mkdir()
-        payload = _payload(tmp_path)
-        payload["root"] = str(absolute)
-        spec = _load_payload(tmp_path, payload)
-        assert spec.root == str(absolute)
-
-    def test_chinese_class_names_keep_order(self, tmp_path):
-        names = ["幻影灰", "新卡其白", "新碳晶黑", "科技灰", "纳斯达克银"]
-        payload = _payload(tmp_path, classes=names)
-        spec = _load_payload(tmp_path, payload)
-        assert spec.classes == names
-        assert spec.class_names() == names
-        assert spec.num_classes() == 5
-
-    def test_detection_default_stratify_is_none(self, tmp_path):
-        payload = _payload(tmp_path, data_type="detection", layout="labelme")
-        spec = _load_payload(tmp_path, payload)
-        assert spec.splits.stratify == "none"
-        assert spec.splits.ratio == {"train": 0.8, "val": 0.2}
-
-    def test_segmentation_with_query_mode(self, tmp_path):
-        payload = _payload(
-            tmp_path,
-            data_type="segmentation",
-            layout="labelme",
-            classes=["__background__", "road"],
-            seg_mode="query",
-            ignore_index=254,
-        )
-        spec = _load_payload(tmp_path, payload)
-        assert spec.seg_mode == "query"
-        assert spec.ignore_index == 254
-        assert spec.class_names() == ["__background__", "road"]
-        assert spec.splits.stratify == "none"
-
-    def test_multitask_spec(self, tmp_path):
-        payload = _payload(tmp_path, data_type="multi_task_classification")
-        payload["classes"] = None
-        payload["tasks"] = [
-            {
-                "name": "licence",
-                "path": "T15C_1CCD6_licence",
-                "classes": ["无", "短牌照", "长牌照"],
-            },
-            {"name": "logo", "path": "T15C_1CCD6_logo", "classes": ["一体奇瑞标", "嵌入奇瑞标"]},
-        ]
-        spec = _load_payload(tmp_path, payload)
-
-        assert spec.classes is None
-        assert isinstance(spec.tasks, list)
-        assert [task.name for task in spec.tasks] == ["licence", "logo"]
-        assert spec.tasks[0] == TaskSpec(
-            name="licence", path="T15C_1CCD6_licence", classes=["无", "短牌照", "长牌照"]
-        )
-        assert spec.class_names("licence") == ["无", "短牌照", "长牌照"]
-        assert spec.class_names("logo") == ["一体奇瑞标", "嵌入奇瑞标"]
-        assert spec.num_classes("logo") == 2
-        assert spec.splits.stratify == "class"
-
-    def test_class_names_returns_copy(self, tmp_path):
-        spec = _load_payload(tmp_path, _payload(tmp_path))
-        names = spec.class_names()
-        names.append("fish")
-        assert spec.class_names() == ["cat", "dog"]
-
-    def test_splits_three_way_ratio(self, tmp_path):
-        payload = _payload(
-            tmp_path,
-            splits={
-                "mode": "ratio",
-                "ratio": {"train": 0.6, "val": 0.2, "test": 0.2},
-                "seed": 7,
-            },
-        )
-        spec = _load_payload(tmp_path, payload)
-        assert spec.splits.ratio == {"train": 0.6, "val": 0.2, "test": 0.2}
-        assert spec.splits.stratify == "class"
-
-    def test_list_mode_resolves_list_file(self, tmp_path):
-        payload = _payload(
-            tmp_path,
-            splits={"mode": "list", "list_file": "splits.json", "seed": 1},
-        )
-        spec = _load_payload(tmp_path, payload)
-        assert spec.splits.list_file == str(tmp_path / "splits.json")
-
-    def test_list_mode_absolute_list_file(self, tmp_path):
-        target = tmp_path / "meta" / "splits.yaml"
-        payload = _payload(
-            tmp_path,
-            splits={"mode": "list", "list_file": str(target)},
-        )
-        spec = _load_payload(tmp_path, payload)
-        assert spec.splits.list_file == str(target)
-
-    def test_dir_mode_dir_map(self, tmp_path):
-        payload = _payload(
-            tmp_path,
-            splits={
-                "mode": "dir",
-                "dir_map": {"train": "train_data/train", "val": "train_data/val"},
-            },
-        )
-        spec = _load_payload(tmp_path, payload)
-        assert spec.splits.mode == "dir"
-        assert spec.splits.dir_map == {
-            "train": "train_data/train",
-            "val": "train_data/val",
-        }
-
-    def test_unknown_key_only_warns(self, tmp_path):
-        payload = _payload(tmp_path, description="draft spec")
-        with pytest.warns(UserWarning, match="未知字段"):
-            spec = _load_payload(tmp_path, payload)
-        assert spec.class_names() == ["cat", "dog"]
-
-    def test_unknown_splits_key_warns(self, tmp_path):
-        payload = _payload(
-            tmp_path,
-            splits={
-                "mode": "ratio",
-                "ratio": {"train": 0.8, "val": 0.2},
-                "extra": True,
-            },
-        )
-        with pytest.warns(UserWarning, match="未知字段"):
-            spec = _load_payload(tmp_path, payload)
-        assert spec.splits.mode == "ratio"
-
-    def test_load_spec_is_from_yaml_alias(self, tmp_path):
-        payload = _payload(tmp_path)
-        path = _write_yaml(tmp_path, payload)
-        assert load_spec(path).root == DVXDatasetSpec.from_yaml(path).root
-
-
-# ---------------------------------------------------------------------------
-# 失败路径：文件与 YAML 本身
-# ---------------------------------------------------------------------------
-
-
-class TestFileErrors:
-    def test_missing_file(self, tmp_path):
-        with pytest.raises(DatasetSpecError) as excinfo:
-            load_spec(str(tmp_path / "nope.yaml"))
-        assert "不存在" in str(excinfo.value)
-        assert excinfo.value.hint
-
-    def test_invalid_yaml_syntax(self, tmp_path):
-        path = tmp_path / "dvx_dataset.yaml"
-        path.write_text("version: [1\n", encoding="utf-8")
-        with pytest.raises(DatasetSpecError) as excinfo:
-            load_spec(str(path))
-        assert "YAML" in str(excinfo.value)
-        assert excinfo.value.hint
-
-    def test_top_level_not_mapping(self, tmp_path):
-        path = tmp_path / "dvx_dataset.yaml"
-        path.write_text("- a\n- b\n", encoding="utf-8")
-        with pytest.raises(DatasetSpecError) as excinfo:
-            load_spec(str(path))
-        assert "顶层必须" in str(excinfo.value)
-        assert excinfo.value.hint
-
-    def test_empty_file(self, tmp_path):
-        path = tmp_path / "dvx_dataset.yaml"
-        path.write_text("", encoding="utf-8")
-        with pytest.raises(DatasetSpecError):
-            load_spec(str(path))
-
-    def test_missing_required_keys(self, tmp_path):
-        for key in ("version", "data_type", "layout"):
-            payload = _payload(tmp_path)
-            payload.pop(key)
-            _assert_spec_error(tmp_path, payload, match=key)
-
-
-# ---------------------------------------------------------------------------
-# 失败路径：规则 1（version / data_type / layout 组合）
-# ---------------------------------------------------------------------------
-
-
-class TestIdentityValidation:
-    @pytest.mark.parametrize("version", [2, 0, "1", True, None])
-    def test_invalid_version(self, tmp_path, version):
-        payload = _payload(tmp_path)
-        payload["version"] = version
-        _assert_spec_error(tmp_path, payload, match="version")
-
-    def test_invalid_data_type(self, tmp_path):
-        _assert_spec_error(tmp_path, _payload(tmp_path, data_type="foo"), match="data_type")
-
-    def test_invalid_layout(self, tmp_path):
-        _assert_spec_error(tmp_path, _payload(tmp_path, layout="foo"), match="layout")
-
-    def test_classification_layout_mismatch(self, tmp_path):
-        _assert_spec_error(tmp_path, _payload(tmp_path, layout="labelme"), match="组合非法")
-
-    def test_detection_layout_mismatch(self, tmp_path):
-        payload = _payload(tmp_path, data_type="detection", layout="labelme")
-        payload["layout"] = "folder_per_class"
-        _assert_spec_error(tmp_path, payload, match="组合非法")
-
-    def test_segmentation_layout_mismatch(self, tmp_path):
-        _assert_spec_error(
-            tmp_path,
-            _payload(tmp_path, data_type="segmentation", layout="folder_per_class"),
-            match="组合非法",
-        )
-
-
-# ---------------------------------------------------------------------------
-# 失败路径：规则 2/3（classes 与 tasks）
-# ---------------------------------------------------------------------------
-
-
-class TestClassesAndTasksValidation:
-    def test_missing_classes(self, tmp_path):
-        payload = _payload(tmp_path)
-        payload.pop("classes")
-        _assert_spec_error(tmp_path, payload, match="classes")
-
-    def test_empty_classes(self, tmp_path):
-        _assert_spec_error(tmp_path, _payload(tmp_path, classes=[]), match="不能为空")
-
-    def test_duplicate_classes(self, tmp_path):
-        payload = _payload(tmp_path, classes=["cat", "dog", "cat"])
-        _assert_spec_error(tmp_path, payload, match="重复类别")
-
-    def test_classes_not_list(self, tmp_path):
-        payload = _payload(tmp_path)
-        payload["classes"] = "cat"
-        _assert_spec_error(tmp_path, payload, match="必须是列表")
-
-    def test_classes_non_string(self, tmp_path):
-        payload = _payload(tmp_path)
-        payload["classes"] = ["cat", 1]
-        _assert_spec_error(tmp_path, payload, match="非空字符串")
-
-    def test_multitask_requires_tasks(self, tmp_path):
-        payload = _payload(tmp_path, data_type="multi_task_classification")
-        payload["classes"] = None
-        _assert_spec_error(tmp_path, payload, match="至少一个 task")
-
-    def test_multitask_rejects_top_level_classes(self, tmp_path):
-        payload = _payload(tmp_path, data_type="multi_task_classification")
-        payload["tasks"] = [{"name": "a", "path": "a", "classes": ["x"]}]
-        _assert_spec_error(tmp_path, payload, match="不得同时给出顶层 classes")
-
-    def test_multitask_empty_tasks(self, tmp_path):
-        payload = _payload(tmp_path, data_type="multi_task_classification", classes=None)
-        payload["tasks"] = []
-        _assert_spec_error(tmp_path, payload, match="至少一个 task")
-
-    @pytest.mark.parametrize(
-        "task, match",
-        [
-            ({"path": "a", "classes": ["x"]}, "name"),
-            ({"name": "a", "classes": ["x"]}, "path"),
-            ({"name": "a", "path": "a"}, "classes"),
-            ({"name": "a", "path": "a", "classes": []}, "不能为空"),
-            ({"name": "a", "path": "a", "classes": ["x", "x"]}, "重复类别"),
-            ({"name": "", "path": "a", "classes": ["x"]}, "name"),
-        ],
+            "root": "data",
+            "classes": ["cat", "dog"],
+        },
     )
-    def test_multitask_bad_task(self, tmp_path, task, match):
-        payload = _payload(tmp_path, data_type="multi_task_classification", classes=None)
-        payload["tasks"] = [task]
-        _assert_spec_error(tmp_path, payload, match=match)
-
-    def test_multitask_duplicate_task_names(self, tmp_path):
-        payload = _payload(tmp_path, data_type="multi_task_classification", classes=None)
-        payload["tasks"] = [
-            {"name": "same", "path": "a", "classes": ["x"]},
-            {"name": "same", "path": "b", "classes": ["y"]},
-        ]
-        _assert_spec_error(tmp_path, payload, match="任务名重复")
-
-    def test_tasks_only_for_multitask(self, tmp_path):
-        payload = _payload(tmp_path)
-        payload["tasks"] = [{"name": "a", "path": "a", "classes": ["x"]}]
-        _assert_spec_error(tmp_path, payload, match="仅用于")
-
-    def test_tasks_not_list(self, tmp_path):
-        payload = _payload(tmp_path, data_type="multi_task_classification", classes=None)
-        payload["tasks"] = {"name": "a"}
-        _assert_spec_error(tmp_path, payload, match="tasks 必须是列表")
-
-    def test_same_class_name_allowed_across_tasks(self, tmp_path):
-        payload = _payload(tmp_path, data_type="multi_task_classification", classes=None)
-        payload["tasks"] = [
-            {"name": "a", "path": "a", "classes": ["无", "有"]},
-            {"name": "b", "path": "b", "classes": ["无", "有"]},
-        ]
-        spec = _load_payload(tmp_path, payload)
-        assert spec.class_names("a") == ["无", "有"]
-        assert spec.class_names("b") == ["无", "有"]
-
-
-# ---------------------------------------------------------------------------
-# 失败路径：规则 4（seg_mode / ignore_index）
-# ---------------------------------------------------------------------------
-
-
-class TestSegModeValidation:
-    def test_invalid_seg_mode(self, tmp_path):
-        payload = _payload(tmp_path, data_type="segmentation", layout="labelme")
-        payload["seg_mode"] = "instance"
-        _assert_spec_error(tmp_path, payload, match="seg_mode")
-
-    def test_seg_mode_not_allowed_for_detection(self, tmp_path):
-        payload = _payload(tmp_path, data_type="detection", layout="labelme")
-        payload["seg_mode"] = "query"
-        _assert_spec_error(tmp_path, payload, match="仅 segmentation")
-
-    def test_seg_mode_semantic_allowed_for_detection(self, tmp_path):
-        payload = _payload(tmp_path, data_type="detection", layout="labelme", seg_mode="semantic")
-        spec = _load_payload(tmp_path, payload)
-        assert spec.seg_mode == "semantic"
-
-    def test_ignore_index_not_int(self, tmp_path):
-        payload = _payload(tmp_path, data_type="segmentation", layout="labelme")
-        payload["ignore_index"] = "255"
-        _assert_spec_error(tmp_path, payload, match="ignore_index")
-
-    def test_ignore_index_bool(self, tmp_path):
-        payload = _payload(tmp_path, data_type="segmentation", layout="labelme")
-        payload["ignore_index"] = True
-        _assert_spec_error(tmp_path, payload, match="ignore_index")
-
-
-# ---------------------------------------------------------------------------
-# 失败路径：规则 5（splits）
-# ---------------------------------------------------------------------------
-
-
-class TestSplitsValidation:
-    def test_invalid_mode(self, tmp_path):
-        payload = _payload(tmp_path, splits={"mode": "random"})
-        _assert_spec_error(tmp_path, payload, match="splits.mode")
-
-    def test_ratio_sum_not_one(self, tmp_path):
-        payload = _payload(tmp_path, splits={"mode": "ratio", "ratio": {"train": 0.7, "val": 0.2}})
-        _assert_spec_error(tmp_path, payload, match="之和")
-
-    def test_ratio_unknown_split_name(self, tmp_path):
-        payload = _payload(
-            tmp_path,
-            splits={"mode": "ratio", "ratio": {"train": 0.8, "valid": 0.2}},
-        )
-        _assert_spec_error(tmp_path, payload, match="非法切分名")
-
-    def test_ratio_missing_train(self, tmp_path):
-        payload = _payload(tmp_path, splits={"mode": "ratio", "ratio": {"val": 1.0}})
-        _assert_spec_error(tmp_path, payload, match="train")
-
-    def test_ratio_negative(self, tmp_path):
-        payload = _payload(
-            tmp_path,
-            splits={"mode": "ratio", "ratio": {"train": 1.2, "val": -0.2}},
-        )
-        _assert_spec_error(tmp_path, payload, match="负数")
-
-    def test_ratio_not_number(self, tmp_path):
-        payload = _payload(
-            tmp_path,
-            splits={"mode": "ratio", "ratio": {"train": "0.8", "val": "0.2"}},
-        )
-        _assert_spec_error(tmp_path, payload, match="必须是数字")
-
-    def test_ratio_not_mapping(self, tmp_path):
-        payload = _payload(tmp_path, splits={"mode": "ratio", "ratio": 0.8})
-        _assert_spec_error(tmp_path, payload, match="ratio")
-
-    def test_ratio_empty(self, tmp_path):
-        payload = _payload(tmp_path, splits={"mode": "ratio", "ratio": {}})
-        _assert_spec_error(tmp_path, payload, match="ratio")
-
-    def test_list_without_list_file(self, tmp_path):
-        _assert_spec_error(tmp_path, _payload(tmp_path, splits={"mode": "list"}), match="list_file")
-
-    def test_list_file_empty_string(self, tmp_path):
-        payload = _payload(tmp_path, splits={"mode": "list", "list_file": ""})
-        _assert_spec_error(tmp_path, payload, match="list_file")
-
-    def test_dir_without_dir_map(self, tmp_path):
-        _assert_spec_error(tmp_path, _payload(tmp_path, splits={"mode": "dir"}), match="dir_map")
-
-    def test_dir_empty_dir_map(self, tmp_path):
-        payload = _payload(tmp_path, splits={"mode": "dir", "dir_map": {}})
-        _assert_spec_error(tmp_path, payload, match="dir_map")
-
-    def test_dir_map_unknown_split(self, tmp_path):
-        payload = _payload(
-            tmp_path,
-            splits={"mode": "dir", "dir_map": {"train": "t", "valid": "v"}},
-        )
-        _assert_spec_error(tmp_path, payload, match="非法切分名")
-
-    def test_dir_map_missing_train(self, tmp_path):
-        payload = _payload(tmp_path, splits={"mode": "dir", "dir_map": {"val": "v"}})
-        _assert_spec_error(tmp_path, payload, match="train")
-
-    def test_dir_map_value_not_string(self, tmp_path):
-        payload = _payload(tmp_path, splits={"mode": "dir", "dir_map": {"train": 123}})
-        _assert_spec_error(tmp_path, payload, match="dir_map")
-
-    def test_seed_not_int(self, tmp_path):
-        payload = _payload(tmp_path, splits={"mode": "ratio", "seed": "42"})
-        _assert_spec_error(tmp_path, payload, match="seed")
-
-    def test_invalid_stratify(self, tmp_path):
-        payload = _payload(tmp_path, splits={"mode": "ratio", "stratify": "label"})
-        _assert_spec_error(tmp_path, payload, match="stratify")
-
-    def test_splits_not_mapping(self, tmp_path):
-        payload = _payload(tmp_path, splits=["ratio"])
-        _assert_spec_error(tmp_path, payload, match="splits 必须是映射")
-
-
-# ---------------------------------------------------------------------------
-# 失败路径：规则 6（root）与 parse
-# ---------------------------------------------------------------------------
-
-
-class TestRootAndParseValidation:
-    def test_root_missing_directory(self, tmp_path):
-        payload = _payload(tmp_path)
-        payload["root"] = str(tmp_path / "not-exist")
-        _assert_spec_error(tmp_path, payload, match="不存在")
-
-    def test_root_is_file(self, tmp_path):
-        file_path = tmp_path / "image.jpg"
-        file_path.write_bytes(b"x")
-        payload = _payload(tmp_path)
-        payload["root"] = str(file_path)
-        _assert_spec_error(tmp_path, payload, match="不是目录")
-
-    def test_root_none(self, tmp_path):
-        payload = _payload(tmp_path)
-        payload["root"] = None
-        _assert_spec_error(tmp_path, payload, match="root")
-
-    def test_root_empty_string(self, tmp_path):
-        payload = _payload(tmp_path)
-        payload["root"] = ""
-        _assert_spec_error(tmp_path, payload, match="root")
-
-    @pytest.mark.parametrize(
-        "parse, match",
-        [
-            ("not-a-mapping", "parse 必须是映射"),
-            ({"recursive": "yes"}, "recursive"),
-            ({"image_ext": []}, "image_ext"),
-            ({"image_ext": [".jpg", 3]}, "扩展名"),
-            ({"labelme": 3}, "labelme"),
-            ({"labelme": {"image_data": "raise"}}, "image_data"),
-            ({"labelme": {"ignore_labels": "x"}}, "ignore_labels"),
-            ({"labelme": {"ignore_labels": [""]}}, "非空字符串"),
-            ({"labelme": {"shape_types": "x"}}, "shape_types"),
-            ({"labelme": {"shape_types": {"rectangle": "foo"}}}, "目标任务"),
-            ({"labelme": {"shape_types": {"": "detection"}}}, "形状类型"),
-        ],
-    )
-    def test_bad_parse(self, tmp_path, parse, match):
-        _assert_spec_error(tmp_path, _payload(tmp_path, parse=parse), match=match)
-
-    def test_unknown_parse_key_only_warns(self, tmp_path):
-        payload = _payload(tmp_path, parse={"labelme": {"labelme_ignore": []}})
-        with pytest.warns(UserWarning, match="未知字段"):
-            spec = _load_payload(tmp_path, payload)
-        assert spec.parse == ParseConfig()
-
-
-# ---------------------------------------------------------------------------
-# class_names / num_classes 参数校验
-# ---------------------------------------------------------------------------
-
-
-class TestClassNamesAPI:
-    def test_multitask_requires_task(self, tmp_path):
-        payload = _payload(tmp_path, data_type="multi_task_classification", classes=None)
-        payload["tasks"] = [{"name": "a", "path": "a", "classes": ["x"]}]
-        spec = _load_payload(tmp_path, payload)
+    for loader in (load_spec, load_v2_spec):
         with pytest.raises(DatasetSpecError) as excinfo:
-            spec.class_names()
-        assert "必须指定 task" in str(excinfo.value)
-        assert excinfo.value.hint
+            loader(v1)
+        assert "version" in str(excinfo.value)
+        assert "v1" in str(excinfo.value)
+    # No v1 reader/fallback exists in the public package.
+    import dvisionix.data as data_pkg
 
-    def test_multitask_unknown_task(self, tmp_path):
-        payload = _payload(tmp_path, data_type="multi_task_classification", classes=None)
-        payload["tasks"] = [{"name": "a", "path": "a", "classes": ["x"]}]
-        spec = _load_payload(tmp_path, payload)
-        with pytest.raises(DatasetSpecError) as excinfo:
-            spec.num_classes("nope")
-        assert "未知任务" in str(excinfo.value)
-        assert "a" in (excinfo.value.hint or "")
-
-    def test_single_label_rejects_task(self, tmp_path):
-        spec = _load_payload(tmp_path, _payload(tmp_path))
-        with pytest.raises(DatasetSpecError) as excinfo:
-            spec.class_names("cat")
-        assert "不接受 task" in str(excinfo.value)
+    assert not hasattr(data_pkg, "SplitResult")
+    assert not hasattr(data_pkg, "scan_samples")
 
 
-# ---------------------------------------------------------------------------
-# 手工构造 DVXDatasetSpec 的 validate 路径
-# ---------------------------------------------------------------------------
+@pytest.mark.parametrize(
+    "mutate,expected",
+    [
+        (lambda p: p.__setitem__("mystery", 1), "未知字段"),
+        (lambda p: p.__setitem__("name", ""), "name"),
+        (lambda p: p.pop("root"), "root"),
+        (lambda p: p.__setitem__("root", "/abs"), "相对"),
+        (lambda p: p.pop("source"), "source"),
+        (lambda p: p["source"].__setitem__("format", "coco"), "source.format"),
+        (lambda p: p["source"].__setitem__("layout", "flat"), "flat"),
+        (lambda p: p["source"].__setitem__("mystery", 1), "未知字段"),
+        (lambda p: p["source"].__setitem__("format", "labelme"), "labelme"),
+        (lambda p: p["media"].__setitem__("type", "video"), "media.type"),
+        (lambda p: p["media"].__setitem__("mystery", 1), "未知字段"),
+        (lambda p: p["semantics"].__setitem__("annotations", ["mask"]), "annotations"),
+        (lambda p: p["semantics"].__setitem__("mystery", 1), "未知字段"),
+        (lambda p: p["semantics"].__setitem__("annotations", ["box"]), "box"),
+        (lambda p: p["semantics"].__setitem__("ignore_index", 1), "ignore_index"),
+        (lambda p: p.pop("semantics"), "semantics"),
+    ],
+)
+def test_bad_top_level_and_source_fields_rejected(tmp_path, mutate, expected):
+    _make_root(tmp_path)
+    payload = copy.deepcopy(_folder_payload())
+    mutate(payload)
+    with pytest.raises(DatasetSpecError) as excinfo:
+        _spec(tmp_path, payload)
+    assert expected in str(excinfo.value)
 
 
-def _manual_spec(tmp_path, **overrides):
-    """手工构造一个默认合法的检测 spec。"""
-    root = tmp_path / "manual-root"
-    root.mkdir(exist_ok=True)
-    fields = {
-        "version": 1,
-        "data_type": "detection",
-        "layout": "labelme",
-        "root": str(root),
-        "classes": ["a", "b"],
-        "tasks": None,
-        "splits": None,
-        "parse": ParseConfig(),
+def test_unknown_keys_are_rejected_not_warned(tmp_path):
+    _make_root(tmp_path)
+    payload = _folder_payload()
+    payload["extra"] = {"nested": 1}
+    with pytest.raises(DatasetSpecError) as excinfo:
+        _spec(tmp_path, payload)
+    assert "未知字段" in str(excinfo.value)
+
+
+@pytest.mark.parametrize(
+    "classes,expected",
+    [
+        (None, "classes"),
+        ([], "classes"),
+        (["cat", "cat"], "重复"),
+        (["cat", 1], "字符串"),
+        ("cat", "classes"),
+        ({"cat": 1}, "classes"),
+    ],
+)
+def test_classes_validation(tmp_path, classes, expected):
+    _make_root(tmp_path)
+    payload = _folder_payload()
+    payload["classes"] = classes
+    with pytest.raises(DatasetSpecError) as excinfo:
+        _spec(tmp_path, payload)
+    assert expected in str(excinfo.value)
+
+
+def test_classes_order_preserved_and_tasks_mutual_exclusion(tmp_path):
+    _make_root(tmp_path, classes=("幻影灰", "科技灰"))
+    payload = _folder_payload(classes=["幻影灰", "科技灰"])
+    spec = _spec(tmp_path, payload)
+    assert spec.classes == ("幻影灰", "科技灰")
+    tasks = [
+        {"name": "licence", "path": "licence", "classes": ["a", "b"]},
+        {"name": "logo", "path": "logo", "classes": ["a"]},
+    ]
+    multi = {
+        "version": 2,
+        "name": "mt",
+        "root": "data",
+        "source": {"format": "folder", "layout": "per_class"},
+        "media": {"type": "image"},
+        "semantics": {"annotations": ["class"]},
+        "tasks": tasks,
     }
-    fields.update(overrides)
-    return DVXDatasetSpec(**fields)
+    spec2 = _spec(tmp_path, multi, name="mt.yaml")
+    assert [task.name for task in spec2.tasks] == ["licence", "logo"]
+    assert spec2.tasks[0].classes == ("a", "b")
+    assert spec2.classes == ()
+    both = copy.deepcopy(multi)
+    both["classes"] = ["x"]
+    with pytest.raises(DatasetSpecError) as excinfo:
+        _spec(tmp_path, both, name="both.yaml")
+    assert "互斥" in str(excinfo.value)
 
 
-class TestManualSpec:
-    def test_validate_ok(self, tmp_path):
-        spec = _manual_spec(tmp_path)
-        spec.validate()
-        assert spec.class_names() == ["a", "b"]
-        assert spec.num_classes() == 2
-        assert spec.resolve_root() == str(tmp_path / "manual-root")
+@pytest.mark.parametrize(
+    "tasks,expected",
+    [
+        (None, "tasks"),
+        ([], "tasks"),
+        ([{"name": "t", "path": "t", "classes": []}], "classes"),
+        ([{"name": "t", "path": "t"}], "classes"),
+        ([{"name": "", "path": "t", "classes": ["a"]}], "name"),
+        (
+            [
+                {"name": "t", "path": "t", "classes": ["a"]},
+                {"name": "t", "path": "u", "classes": ["b"]},
+            ],
+            "重复",
+        ),
+        ([{"name": "t", "path": "/abs", "classes": ["a"]}], "相对"),
+        ([{"name": "t", "path": "t", "classes": ["a"], "x": 1}], "未知字段"),
+    ],
+)
+def test_tasks_validation(tmp_path, tasks, expected):
+    _make_root(tmp_path)
+    payload = {
+        "version": 2,
+        "name": "mt",
+        "root": "data",
+        "source": {"format": "folder", "layout": "per_class"},
+        "media": {"type": "image"},
+        "semantics": {"annotations": ["class"]},
+        "tasks": tasks,
+    }
+    with pytest.raises(DatasetSpecError) as excinfo:
+        _spec(tmp_path, payload)
+    assert expected in str(excinfo.value)
 
-    def test_validate_bad_version(self, tmp_path):
-        spec = _manual_spec(tmp_path, version=3)
-        with pytest.raises(DatasetSpecError):
-            spec.validate()
 
-    def test_validate_bad_parse_type(self, tmp_path):
-        spec = _manual_spec(tmp_path, parse={"recursive": True})
+def test_tasks_only_for_folder_and_not_with_box_polygon(tmp_path):
+    _make_root(tmp_path)
+    tasks = [{"name": "t", "path": "t", "classes": ["a"]}]
+    bad = {
+        "version": 2,
+        "name": "x",
+        "root": "data",
+        "source": {
+            "format": "labelme",
+            "layout": "labelme",
+            "labelme": {"shape_types": ["rectangle"]},
+        },
+        "media": {"type": "image"},
+        "semantics": {"annotations": ["box"]},
+        "classes": ["a"],
+        "tasks": tasks,
+    }
+    with pytest.raises(DatasetSpecError):
+        _spec(tmp_path, bad)
+    bad2 = copy.deepcopy(bad)
+    bad2["source"] = {"format": "folder", "layout": "per_class"}
+    bad2["semantics"] = {"annotations": ["class"]}
+    bad2["tasks"] = tasks
+    with pytest.raises(DatasetSpecError) as excinfo:
+        _spec(tmp_path, bad2)
+    assert "folder" in str(excinfo.value) or "tasks" in str(excinfo.value)
+
+
+def test_labelme_schema_requires_explicit_shape_types_and_semantics(tmp_path):
+    root = tmp_path / "data"
+    write_image(root / "a.jpg")
+    base = _labelme_payload()
+    spec = _spec(tmp_path, base)
+    assert spec.source.labelme.shape_types == ("rectangle",)
+    assert spec.source.labelme.ignore_labels == ("__ignore__", "__background__")
+    assert spec.source.labelme.image_size_check == "error"
+    assert spec.source.labelme.image_data == "ignore"
+    cases = [
+        (lambda p: p["source"]["labelme"].pop("shape_types"), "shape_types"),
+        (lambda p: p["source"]["labelme"].__setitem__("shape_types", []), "shape_types"),
+        (lambda p: p["source"]["labelme"].__setitem__("shape_types", ["circle"]), "shape_types"),
+        (
+            lambda p: p["source"]["labelme"].__setitem__("shape_types", ["rectangle", "polygon"]),
+            "shape_types",
+        ),
+        (lambda p: p["source"]["labelme"].__setitem__("image_data", "keep"), "image_data"),
+        (
+            lambda p: p["source"]["labelme"].__setitem__("image_size_check", "loud"),
+            "image_size_check",
+        ),
+        (lambda p: p["source"]["labelme"].__setitem__("pred_score_min", 1.5), "pred_score_min"),
+        (lambda p: p["source"]["labelme"].__setitem__("pred_score_field", ""), "pred_score_field"),
+        (lambda p: p["source"]["labelme"].__setitem__("void_labels", ["x"]), "void_labels"),
+        (lambda p: p["source"].pop("labelme"), "labelme"),
+    ]
+    for index, (mutate, expected) in enumerate(cases):
+        payload = copy.deepcopy(base)
+        mutate(payload)
         with pytest.raises(DatasetSpecError) as excinfo:
-            spec.validate()
-        assert "ParseConfig" in str(excinfo.value)
+            _spec(tmp_path, payload, name=f"bad_{index}.yaml")
+        assert expected in str(excinfo.value)
 
-    def test_validate_bad_parse_values(self, tmp_path):
-        spec = _manual_spec(tmp_path, parse=ParseConfig(image_ext=("jpg",)))
+
+def test_polygon_requires_background_and_ignore_index_only_polygon(tmp_path):
+    root = tmp_path / "data"
+    write_image(root / "a.jpg")
+    payload = _labelme_payload(under="polygon")
+    payload["classes"] = ["cat", "dog"]
+    with pytest.raises(DatasetSpecError) as excinfo:
+        _spec(tmp_path, payload)
+    assert "__background__" in str(excinfo.value)
+    payload["classes"] = ["__background__", "cat", "dog"]
+    spec = _spec(tmp_path, payload)
+    assert spec.ignore_index == 255
+    payload["semantics"]["ignore_index"] = 0
+    assert _spec(tmp_path, payload, name="zero.yaml").ignore_index == 0
+    box = _labelme_payload()
+    box["semantics"]["ignore_index"] = 255
+    with pytest.raises(DatasetSpecError) as excinfo:
+        _spec(tmp_path, box, name="box_ignore.yaml")
+    assert "ignore_index" in str(excinfo.value)
+
+
+@pytest.mark.parametrize(
+    "splits,expected",
+    [
+        (None, "splits"),
+        ({}, "splits"),
+        ({"type": "ratio"}, "type"),
+        ({"type": "group_ratio"}, "ratios"),
+        ({"type": "group_ratio", "ratios": {}}, "ratios"),
+        ({"type": "group_ratio", "ratios": {"train": 0.5}}, "总和"),
+        ({"type": "group_ratio", "ratios": {"train": 0.5, "valid": 0.5}}, "非法分区名"),
+        ({"type": "group_ratio", "ratios": {"train": -0.1, "val": 1.1}}, "0, 1"),
+        ({"type": "group_ratio", "ratios": {"train": "x"}}, "数字"),
+        (
+            {"type": "group_ratio", "ratios": {"train": 1.0}, "seed": "x"},
+            "seed",
+        ),
+        (
+            {"type": "group_ratio", "ratios": {"train": 1.0}, "stratify": "label"},
+            "stratify",
+        ),
+        (
+            {"type": "group_ratio", "ratios": {"train": 1.0}, "group_by": "bucket"},
+            "group_by",
+        ),
+        (
+            {"type": "group_ratio", "ratios": {"train": 1.0}, "group_regex": "^(a)"},
+            "group_by",
+        ),
+        (
+            {
+                "type": "group_ratio",
+                "ratios": {"train": 1.0},
+                "group_by": "filename",
+                "group_regex": "(",
+            },
+            "正则",
+        ),
+        (
+            {"type": "group_ratio", "ratios": {"train": 1.0}, "group_by": "meta"},
+            "group_regex",
+        ),
+        (
+            {
+                "type": "group_ratio",
+                "ratios": {"train": 1.0},
+                "group_by": "meta",
+                "group_regex": "session",
+            },
+            "fields",
+        ),
+        ({"type": "source"}, "dir_map"),
+        ({"type": "source", "dir_map": {}}, "dir_map"),
+        ({"type": "source", "dir_map": {"val": "v"}}, "train"),
+        ({"type": "source", "dir_map": {"train": "/abs"}}, "相对"),
+        ({"type": "source", "dir_map": {"train": "../x"}}, "逃逸"),
+        ({"type": "source", "dir_map": {"train": "x", "dev": "y"}}, "非法切分名"),
+        ({"type": "manifest"}, "path"),
+        ({"type": "manifest", "path": "/abs.json"}, "相对"),
+        ({"type": "manifest", "path": "../x.json"}, ".."),
+        ({"type": "source", "dir_map": {"train": "x"}, "stratify": "class"}, "未知字段"),
+    ],
+)
+def test_splits_validation(tmp_path, splits, expected):
+    _make_root(tmp_path)
+    payload = _folder_payload()
+    if splits is None:
+        payload.pop("splits")
+    else:
+        payload["splits"] = splits
+    if splits is None:
+        spec = _spec(tmp_path, payload)
+        assert spec.splits is None
+        return
+    with pytest.raises(DatasetSpecError) as excinfo:
+        _spec(tmp_path, payload)
+    assert expected in str(excinfo.value)
+
+
+def test_group_by_meta_accepts_native_keys_without_fields(tmp_path):
+    root = tmp_path / "data"
+    for class_name in ("cat", "dog"):
+        for index in range(2):
+            write_image(root / class_name / f"{index}.jpg")
+    payload = _folder_payload(
+        splits={
+            "type": "group_ratio",
+            "ratios": {"train": 0.5, "val": 0.5},
+            "seed": 42,
+            "group_by": "meta",
+            "group_regex": "class_name",
+        }
+    )
+    spec = _spec(tmp_path, payload)
+    assert spec.splits.group_by == "meta" and spec.splits.group_regex == "class_name"
+    labelme = _labelme_payload(
+        splits={
+            "type": "group_ratio",
+            "ratios": {"train": 0.5, "val": 0.5},
+            "seed": 42,
+            "stratify": "none",
+            "group_by": "meta",
+            "group_regex": "skipped_shapes",
+        }
+    )
+    spec2 = _spec(tmp_path, labelme, name="lm.yaml")
+    assert spec2.splits.group_regex == "skipped_shapes"
+
+
+def test_fields_validation(tmp_path):
+    _make_root(tmp_path)
+    payload = _folder_payload()
+    payload["fields"] = {"view": {"type": "int", "min": 0, "max": 10}}
+    spec = _spec(tmp_path, payload)
+    assert spec.fields["view"].type == "int"
+    bad_cases = [
+        ({"x": {"type": "list"}}, "type"),
+        ({"x": {"type": "int", "min": "a"}}, "min"),
+        ({"x": {"type": "int", "min": 5, "max": 1}}, "min"),
+        ({"x": {"type": "str", "enum": []}}, "enum"),
+        ({"x": {"type": "int", "unknown": 1}}, "未知字段"),
+        ({"": {"type": "int"}}, "字段名"),
+    ]
+    for index, (fields, expected) in enumerate(bad_cases):
+        bad = copy.deepcopy(payload)
+        bad["fields"] = fields
         with pytest.raises(DatasetSpecError) as excinfo:
-            spec.validate()
-        assert "扩展名" in str(excinfo.value)
+            _spec(tmp_path, bad, name=f"fields_{index}.yaml")
+        assert expected in str(excinfo.value)
 
-    def test_validate_bad_split_config_type(self, tmp_path):
-        spec = _manual_spec(tmp_path, splits={"mode": "ratio"})
-        with pytest.raises(DatasetSpecError) as excinfo:
-            spec.validate()
-        assert "SplitConfig" in str(excinfo.value)
 
-    def test_validate_bad_ratio(self, tmp_path):
-        spec = _manual_spec(tmp_path, splits=SplitConfig(mode="ratio", ratio={"train": 0.5}))
-        with pytest.raises(DatasetSpecError):
-            spec.validate()
+def test_identities_fields_and_relations_cross_validation(tmp_path):
+    _make_root(tmp_path)
+    bad = _folder_payload()
+    bad["identities"] = {"namespace": "ns"}
+    with pytest.raises(DatasetSpecError) as excinfo:
+        _spec(tmp_path, bad)
+    assert "identity" in str(excinfo.value)
+    bad2 = _folder_payload()
+    bad2["semantics"] = {"annotations": ["class"], "relations": ["positive_pair"]}
+    with pytest.raises(DatasetSpecError) as excinfo:
+        _spec(tmp_path, bad2)
+    assert "relations" in str(excinfo.value)
+    bad3 = _folder_payload()
+    bad3["semantics"] = {"annotations": ["class"], "relations": ["bogus"]}
+    with pytest.raises(DatasetSpecError):
+        _spec(tmp_path, bad3)
 
-    def test_validate_bad_dir_map(self, tmp_path):
-        spec = _manual_spec(tmp_path, splits=SplitConfig(mode="dir", dir_map=None))
-        with pytest.raises(DatasetSpecError):
-            spec.validate()
 
-    def test_validate_tasks_only_for_multitask(self, tmp_path):
-        tasks = [TaskSpec(name="a", path="a", classes=["x"])]
-        spec = _manual_spec(tmp_path, tasks=tasks)
-        with pytest.raises(DatasetSpecError) as excinfo:
-            spec.validate()
-        assert "仅用于" in str(excinfo.value)
+def test_protocol_retrieval_validation(tmp_path):
+    _make_root(tmp_path)
+    base = {
+        "version": 2,
+        "name": "ret",
+        "root": "data",
+        "source": {"format": "jsonl", "layout": "manifest", "manifest": "records.jsonl"},
+        "media": {"type": "image"},
+        "semantics": {"annotations": ["identity"]},
+        "identities": {"namespace": "ns"},
+        "splits": {"type": "group_ratio", "ratios": {"train": 0.5, "test": 0.5}, "seed": 42},
+        "protocols": {
+            "retrieval": {
+                "query": "q.jsonl",
+                "gallery": "g.jsonl",
+                "positive_rule": "same_identity",
+                "exclude_self": True,
+                "eval_split": "test",
+                "no_positive": "report",
+            }
+        },
+    }
 
-    def test_validate_bad_task(self, tmp_path):
-        tasks = [TaskSpec(name="", path="a", classes=["x"])]
-        spec = _manual_spec(
-            tmp_path,
-            data_type="multi_task_classification",
-            layout="folder_per_class",
-            classes=None,
-            tasks=tasks,
+    def write_json(name, rows):
+        (tmp_path / name).write_text(
+            "".join('{"sample_id": "%s"}\n' % row for row in rows), encoding="utf-8"
         )
-        with pytest.raises(DatasetSpecError) as excinfo:
-            spec.validate()
-        assert "name" in str(excinfo.value)
 
-    def test_resolve_root_relative_without_spec_path(self, tmp_path, monkeypatch):
-        (tmp_path / "rel-data").mkdir()
-        monkeypatch.chdir(tmp_path)
-        spec = _manual_spec(tmp_path, root="rel-data")
-        assert spec.resolve_root() == os.path.realpath(str(tmp_path / "rel-data"))
+    write_json("q.jsonl", ["a"])
+    write_json("g.jsonl", ["b"])
+    spec = _spec(tmp_path, base)
+    assert spec.retrieval is not None and spec.retrieval.eval_split == "test"
+    bad_cases = [
+        (
+            lambda p: p["protocols"]["retrieval"].__setitem__("positive_rule", "same_class"),
+            "positive_rule",
+        ),
+        (lambda p: p["protocols"]["retrieval"].__setitem__("exclude_self", "yes"), "exclude_self"),
+        (lambda p: p["protocols"]["retrieval"].__setitem__("no_positive", "drop"), "no_positive"),
+        (lambda p: p["protocols"]["retrieval"].__setitem__("eval_split", "dev"), "eval_split"),
+        (lambda p: p["protocols"]["retrieval"].__setitem__("pair_relations", True), "relations"),
+        (lambda p: p["protocols"]["retrieval"].pop("query"), "query"),
+        (lambda p: p["protocols"].__setitem__("other", {}), "未知字段"),
+    ]
+    import copy
+
+    for index, (mutate, expected) in enumerate(bad_cases):
+        payload = copy.deepcopy(base)
+        mutate(payload)
+        with pytest.raises(DatasetSpecError) as excinfo:
+            _spec(tmp_path, payload, name=f"proto_{index}.yaml")
+        assert expected in str(excinfo.value)
+
+
+def test_missing_spec_file_empty_file_and_bad_yaml(tmp_path):
+    _make_root(tmp_path)
+    with pytest.raises(DatasetSpecError) as excinfo:
+        load_spec(tmp_path / "missing.yaml")
+    assert "不存在" in str(excinfo.value)
+    empty = tmp_path / "empty.yaml"
+    empty.write_text("", encoding="utf-8")
+    with pytest.raises(DatasetSpecError):
+        load_spec(empty)
+    bad = tmp_path / "bad.yaml"
+    bad.write_text("version: 2\nname: [unclosed\n", encoding="utf-8")
+    with pytest.raises(DatasetSpecError):
+        load_spec(bad)
+    not_mapping = tmp_path / "list.yaml"
+    not_mapping.write_text("- 1\n- 2\n", encoding="utf-8")
+    with pytest.raises(DatasetSpecError):
+        load_spec(not_mapping)
+
+
+def test_root_and_media_paths(tmp_path):
+    (tmp_path / "data").mkdir()
+    payload = _folder_payload()
+    payload["root"] = "missing"
+    with pytest.raises(DatasetSpecError) as excinfo:
+        _spec(tmp_path, payload)
+    assert "root" in str(excinfo.value)
+    payload = _folder_payload(root="data")
+    payload["root"] = "data"
+    _make_root(tmp_path)
+    assert _spec(tmp_path, payload).root_path == (tmp_path / "data").resolve()
+
+
+def test_v2_rejects_tasks_unsupported_source_and_bad_relations(tmp_path):
+    _make_root(tmp_path)
+    payload = _folder_payload(splits={"type": "source"})  # source requires dir_map unless yolo
+    with pytest.raises(DatasetSpecError) as excinfo:
+        _spec(tmp_path, payload)
+    assert "dir_map" in str(excinfo.value)

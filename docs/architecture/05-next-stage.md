@@ -287,6 +287,8 @@ export: {entry: embed}
 | S4 视频与多模态（75–140 人日） | 先 Session、MOT 推理和 SOT 训练，再补可训练 MOT、示例、文本、联合、VOS 和 C5。 | AC-02 通用图、AC-05/06 功能证据、AC-07 状态；训练与效果另证。 |
 | S5 独立原生端（暂缓，40–75 人日） | 依赖稳定模型包、硬件和负责人另行启动；不阻塞 S3/S4。 | 两平台、两语言及适用后端完成 AC-07。当前不建工程、不引依赖。 |
 
+> **S1-D 实现状态（2026-12-29）**：S1-D 阶段 B 已按 [ADR-0018](../decisions/0018-single-dvx-v2-switch.md) 完成唯一 `version: 2` 公开读取/切分/转换/CLI/模板/测试/文档切换；v1 规格/reader/下标 `SplitResult` 原地拒读并退出（无兼容层）；四类公开入口与阶段 A v1 基线对照 PASS，v1 全入口拒读 PASS，COIL-20/COCO8 公共 API/CLI direct/ref/copy 指纹与 r4 全等（证据 `delivery-evidence/S1/D/cutover/phase_b/`）。**S1-D 获批 A 范围（AC-03 身份/划分/三路子集与 AC-08 例外）已独立通过**（2026-12-29 task-16 最终 PASS，证据包 `delivery-evidence/S1/D/review/S1-D-r7-task19-final-review.md`）；不表示完整 AC-03/AC-08、S1-T/R、真实数据 v2 适配/baseline、`project/data`（仍为 v1 只读）或发布通过。实现细节以 [数据契约](../contracts/03-data.md)、[数据语义](../domain/data-semantics.md) 与 [status](../todo/status.md) §3.3 为准；本页仍是目标设计。
+
 > **S1-M 实现状态（2026-12-28）**：负责人已批准本文件对应的 S1-M 公共方案（仓外 `S1-CONTRACT-REVIEW.md`）；C1–C4 的实验性规格/受控组合/固定顺序链/固定共享双塔实现与证据已提交，并已通过 task-8 独立审查（2026-12-28 最终 PASS，仅 S1-M 获批范围；证据包相对标识 `delivery-evidence/S1/M/review/S1-M-r5-final-review.md`；见 [ADR-0017](../decisions/0017-s1m-model-spec-composition.md)、[模型契约](../contracts/04-models.md) `C-MOD-23`、[status.md](../todo/status.md)）。S1-D/T/R、完整 AC-02/03/07、真实数据、通用 DAG、C++/发布未实现/未批准。
 
 估算按单维护者、含测试与文档，不含采购、标注、规模训练和算法调优。S0/S1 优先 CPU、小模型、固定 seed、关闭预训练下载、1–2 个 epoch。最小身份样例可取 8 个物体各 8 个视角，前 4 个身份训练，其余每身份 2 查询、6 图库；另构造可手算异常样例。实例需真实多边形和异常记录；视频先短片段验证接口，再用完整带标注序列评价。来源、授权与子集选择随运行记录，不把第三方资源放入仓库或让测试联网。

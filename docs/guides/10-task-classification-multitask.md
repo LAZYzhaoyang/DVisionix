@@ -114,17 +114,19 @@ checkpoint:
 | `data.dataset` / `data.spec` | 固定 `dvx` + `dvx_dataset.yaml` 路径（相对路径按执行目录解析，spec 内 `root` 相对 spec 文件） |
 | `checkpoint.monitor` | **必须真实存在**于 epoch 日志（DR-TRAIN-03）：`val_loss` / `val_accuracy` 等，拼错则 best/早停静默失效；`scheduler: reduce_on_plateau` 缺 `monitor` 则构建期 `ConfigError`（`BUG-035` fixed） |
 
-**数据规格**（`data_type: classification`，模板见 `configs/datasets/classification_folder.example.yaml`）：
+**数据规格**（v2：`semantics.annotations: [class]` + `classes`，模板见 `configs/datasets/classification_folder.example.yaml`）：
 
 ```yaml
-version: 1
-data_type: classification
-layout: folder_per_class
+version: 2
+name: my_cls
 root: .
+media: {type: image}
+source: {format: folder, layout: per_class}
+semantics: {annotations: [class]}
 classes: [none, short_plate, long_plate]   # 顺序即 label id（DR-DATA-01）
 splits:
-  mode: ratio
-  ratio: {train: 0.8, val: 0.2}
+  type: group_ratio
+  ratios: {train: 0.8, val: 0.2}
   seed: 42
   stratify: class
 ```
@@ -193,13 +195,15 @@ loss: {type: "cross_entropy"}                 # margin 头输出缩放余弦 log
 
 ### 4.4 路由式多任务分类
 
-**数据**：DVX `data_type: multi_task_classification`，目录为 `<任务>/<类别>/*`，每个任务独立类表；spec 用 `tasks` 而不是顶层 `classes`：
+**数据**：DVX v2 顶层 `tasks`（派生 `multi_task_classification`），目录为 `<任务>/<类别>/*`，每个任务独立类表；`tasks` 与顶层 `classes` 互斥：
 
 ```yaml
-version: 1
-data_type: multi_task_classification
-layout: folder_per_class
+version: 2
+name: my_multi
 root: .
+media: {type: image}
+source: {format: folder, layout: per_class}
+semantics: {annotations: [class]}
 tasks:
   - name: licence
     path: licence
@@ -208,10 +212,10 @@ tasks:
     path: logo
     classes: [integrated, embedded]
 splits:
-  mode: ratio
-  ratio: {train: 0.8, val: 0.2}
+  type: group_ratio
+  ratios: {train: 0.8, val: 0.2}
   seed: 42
-  stratify: class          # ratio 模式按 (task, label) 分层
+  stratify: class          # 按 (task, label) 分层
 ```
 
 任务目录不能重叠（同一图片被两个任务扫到会报 `AnnotationError`）。生成草稿与体检：
