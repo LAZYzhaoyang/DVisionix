@@ -181,7 +181,8 @@ class Registry:
         else:
             raise RegistryError(
                 f"cfg[type] must be str or callable, got {type(obj_type)}",
-                hint="type 需为已注册名字符串，或可直接调用的类/函数对象（例如 type: simple_cnn）",
+                hint="type 需为已注册名字符串，或可直接调用的类/函数对象"
+                "（例如 type: linear_classifier）",
             )
 
         kwargs = dict(default_kwargs)

@@ -27,7 +27,7 @@ python tools/train.py --config configs/classification/demo_synthetic.yaml --work
 - 期望日志（节选，数值随随机性变化）：
 
 ```text
-[INFO] Task: classification, model: simple_cnn
+[INFO] Task: classification, model: linear_classifier
 [INFO] Work dir: /tmp/dvx_smoke/demo_synthetic_cls/20261213-170051-82be4156
 [INFO] Train batches: 8, Val batches: 2
 [INFO] Epoch [1] summary: train_loss: 2.5802 | train_acc: 0.2422 | val_loss: 1.4255 | val_accuracy: 0.2500 | ...

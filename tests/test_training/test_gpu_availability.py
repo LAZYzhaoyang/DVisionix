@@ -31,8 +31,8 @@ import pytest
 import torch
 from torch.utils.data import DataLoader
 
-from dvisionix.models import SimpleCNN
 from dvisionix.training import ClassificationTask, LinearEvalTask, Trainer
+from tests.fixtures.isolated_models import IsolatedSimpleCNN
 
 NUM_CLASSES = 3
 needs_cuda = pytest.mark.skipif(not torch.cuda.is_available(), reason="需要 CUDA 设备")
@@ -95,13 +95,13 @@ def test_resume_on_cuda_restores_rng_state(tmp_path):
     path = os.path.join(str(tmp_path), "cuda_ckpt.pt")
     saver = make("cuda")
     assert saver.device.type == "cuda"
-    saver.model = SimpleCNN(num_classes=NUM_CLASSES, in_channels=3).to("cuda")
+    saver.model = IsolatedSimpleCNN(num_classes=NUM_CLASSES, in_channels=3).to("cuda")
     saver.save_checkpoint(path)
 
     # 修复前：map_location="cuda" 会把 CPU 的 RNG 状态张量搬到 GPU，
     # 这里抛 "RNG state must be a torch.ByteTensor"
     resumed = make("cuda")
-    resumed.load_checkpoint(path, SimpleCNN(num_classes=NUM_CLASSES, in_channels=3))
+    resumed.load_checkpoint(path, IsolatedSimpleCNN(num_classes=NUM_CLASSES, in_channels=3))
     assert resumed.device.type == "cuda"
 
 
@@ -120,7 +120,7 @@ def test_checkpoint_rng_tensor_stays_on_cpu(tmp_path):
         log_interval=999,
         device="cuda",
     )
-    trainer.model = SimpleCNN(num_classes=NUM_CLASSES, in_channels=3).to("cuda")
+    trainer.model = IsolatedSimpleCNN(num_classes=NUM_CLASSES, in_channels=3).to("cuda")
     path = os.path.join(str(tmp_path), "rng.pt")
     trainer.save_checkpoint(path)
 

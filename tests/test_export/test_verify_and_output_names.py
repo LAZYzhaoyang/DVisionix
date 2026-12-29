@@ -30,7 +30,7 @@ import pytest
 import torch.nn as nn
 
 from dvisionix.export import ONNXExporter
-from dvisionix.models import SimpleCNN
+from tests.fixtures.isolated_models import IsolatedSimpleCNN
 
 try:
     import onnx  # noqa: F401
@@ -110,7 +110,7 @@ def test_verify_rejects_invalid_num_samples(tmp_path, num_samples):
     """verify 入口必须拒绝 num_samples<1 及非整数值，而不是静默假通过。"""
     pytest.importorskip("onnx")
     exporter, _result, path = _export(
-        tmp_path, SimpleCNN(num_classes=3), "verify_invalid.onnx", input_shape=(3, 32, 32)
+        tmp_path, IsolatedSimpleCNN(num_classes=3), "verify_invalid.onnx", input_shape=(3, 32, 32)
     )
 
     with pytest.raises(ValueError, match="num_samples"):
@@ -121,7 +121,7 @@ def test_verify_zero_samples_does_not_report_passed(tmp_path):
     """回归锁定：修复前 verify(num_samples=0) 返回 passed=True，修复后必须抛错。"""
     pytest.importorskip("onnx")
     exporter, _result, path = _export(
-        tmp_path, SimpleCNN(num_classes=3), "verify_zero.onnx", input_shape=(3, 32, 32)
+        tmp_path, IsolatedSimpleCNN(num_classes=3), "verify_zero.onnx", input_shape=(3, 32, 32)
     )
 
     with pytest.raises(ValueError, match="num_samples"):
@@ -132,7 +132,7 @@ def test_verify_zero_samples_does_not_report_passed(tmp_path):
 def test_verify_accepts_positive_int_samples(tmp_path):
     """合法正整数 num_samples 仍正常校验（回归）。"""
     exporter, result, _path = _export(
-        tmp_path, SimpleCNN(num_classes=3), "verify_ok.onnx", input_shape=(3, 32, 32)
+        tmp_path, IsolatedSimpleCNN(num_classes=3), "verify_ok.onnx", input_shape=(3, 32, 32)
     )
 
     report = exporter.verify(result, num_samples=2)

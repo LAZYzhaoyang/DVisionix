@@ -164,6 +164,7 @@ sidecar schema）。
 |---|---|
 | 参数 | `--config`（必填）/ `--checkpoint`（必填）/ `--output`（必填）/ `--format`（默认 `onnx`，无 choices）/ `--dynamic-batch`（store_true）/ `--opset`（默认 17）/ `--verify`（store_true）/ `--trusted`（store_true）/ `--device`（默认 `cpu`）/ `--cfg-options`（`nargs="*"`，`key=value`） |
 | 流程 | 读配置（+`--cfg-options` 覆盖）→ 校验 `model` 段（缺失 → `ConfigError`）→ `build_model` → 载入 checkpoint（`trusted` 控制 `weights_only`；失败 → `CheckpointError`）→ `resolve_export_spec(cfg)`：`model.in_channels` 默认 3、`data.image_size` 默认 32、`data.mean/std` 经 `resolve_normalization`（默认 ImageNet）与 `task_type` 构造 `preprocess`（与训练预设同源）→ `build_exporter(--format, model, input_shape, device, task_type, normalize, preprocess)` → `export(output, dynamic_batch, opset_version)` |
+| 配置模型 | 默认/演示配置已改用内置 MobileNetV3 / MiT / YOLO（检测显式 `yolo_detection`）；导出仍按同一配置构建模型，导出 API/参数/产物/预处理语义不变；`model.in_channels` 缺省仍按 3 处理，旧测试模型注册无兼容层 |
 | sidecar | 固定 `<output>.json`（如 `model.onnx.json`）；**先 verify 后落盘**，使 `parity_max_abs_diff` 已回填（不 verify 时为 `null`）；`sidecar.preprocess` 与训练实际归一化同源（`BUG-045` fixed@61fc886） |
 | 产物 | 模型文件 + sidecar；stdout 打印导出摘要与（`--verify` 时）逐输出一致性明细 |
 | 退出码 | 成功 `0`；`--verify` 不通过 → `sys.exit(1)`（ONNX 与 sidecar 仍已写出）；其它未捕获异常（`ConfigError`/`CheckpointError`/`ValueError`/`NotImplementedError`）→ traceback 且退出码 `1`；argparse 错误 `2` |

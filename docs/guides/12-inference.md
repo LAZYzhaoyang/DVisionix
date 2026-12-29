@@ -27,7 +27,7 @@
 
 - 项目 conda 环境（`conda activate dvisionix`）；需要 `cv2`、`PIL`、`numpy`、`torch`（推理必需；未做缺失降级）。
 - **checkpoint**：`tools/train.py` 的 `checkpoints/best.pt` / `last.pt` 是完整 Trainer checkpoint（含优化器/RNG 等非张量状态），推理**必须加 `--trusted`**；纯 state_dict（如 `ema_last.pt`）可不加（DR-ART-08，C-INF-05）。
-- **配置一致**：`--config` 必须与训练时一致（模型结构 / `model.num_classes` / `data.image_size`），否则 `load_state_dict(strict=True)` 抛 `CheckpointError`。
+- **配置一致**：`--config` 必须与训练时一致（模型结构 / `model.num_classes` / `data.image_size`），否则 `load_state_dict(strict=True)` 抛 `CheckpointError`。默认/演示配置已改用内置 MobileNetV3 / MiT / YOLO（检测显式 `yolo_detection`），推理仍需用同一配置构建对应模型。
 - **checkpoint schema v2（v2.0.2 起）**：完整 Trainer checkpoint 带 `schema_version=2`（新增 `history`/`history_epochs`）；推理侧 `from_checkpoint` 取 `model_state_dict`，不消费 history 字段。若你的外部工具直接解析 checkpoint，请按 `schema_version` 升级——v1 旧文件仍可被 Trainer 读取（历史视为空），但 v2 字段在旧加载器中不可见。
 - **训练入口与产物**见 [05-training.md](05-training.md)；产物布局见 [domain/artifact-contract.md](../domain/artifact-contract.md)。
 
@@ -167,7 +167,7 @@ print(meta.original_size, meta.processed_size, meta.scale)
 
 - 序列化：`to_dict()`（numpy→list，不含原图，**总是带 `schema_version`**）、`to_json(path=None)`、`save(path)`（等价 `to_json(path)`）、`Results.load(path)`；**没有** `from_dict` / `save_json`。JSON 不保留 dtype：`load` 后 `probs`/`boxes`/`scores` 为 `float64`，`labels`/`mask` 仍 `int64`（C-INF-04）。旧版无 `schema_version` 的 JSON 可读但会告警；未知 `schema_version` 抛 `InferenceError`。
 
-分类结果 JSON 结构示例（toy 模型随机权重，仅示意字段；数值无业务含义）：
+分类结果 JSON 结构示例（示例模型/测试夹具随机权重，仅示意字段；数值无业务含义）：
 
 ```json
 {

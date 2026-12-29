@@ -42,7 +42,6 @@ import torch
 from dvisionix.config import Config
 from dvisionix.data.transforms import ImageNormalize
 from dvisionix.inference import PreprocessPipeline, PreprocessSpec
-from dvisionix.models import SimpleCNN
 from dvisionix.training import (
     ClassificationTask,
     DetectionTask,
@@ -54,6 +53,7 @@ from dvisionix.training import (
     build_task,
 )
 from dvisionix.training.tasks import MultiTaskClassificationTask
+from tests.fixtures.isolated_models import IsolatedSimpleCNN
 from tools import train as train_tool
 
 try:
@@ -65,7 +65,7 @@ except ImportError:  # pragma: no cover - 可选依赖
 
 pytestmark = pytest.mark.unit
 
-#: 测试用输入边长 / 类别数（与 toy SimpleCNN 对齐）
+#: 测试用输入边长 / 类别数（与测试夹具 IsolatedSimpleCNN 对齐）
 _IMAGE_SIZE = 32
 _NUM_CLASSES = 3
 
@@ -94,7 +94,7 @@ def _config_text(mean=None, std=None):
     lines = [
         "task_type: classification",
         "model:",
-        "  type: simple_cnn",
+        "  type: isolated_simple_cnn",
         f"  num_classes: {_NUM_CLASSES}",
         "data:",
         f"  image_size: {_IMAGE_SIZE}",
@@ -114,9 +114,9 @@ def _write_config(tmp_path, *, mean=None, std=None):
 
 
 def _write_checkpoint(tmp_path):
-    """保存与最小配置同构的 SimpleCNN 纯 state_dict。"""
+    """保存与最小配置同构的 IsolatedSimpleCNN 纯 state_dict。"""
     path = tmp_path / "model.pt"
-    torch.save(SimpleCNN(num_classes=_NUM_CLASSES).state_dict(), path)
+    torch.save(IsolatedSimpleCNN(num_classes=_NUM_CLASSES).state_dict(), path)
     return str(path)
 
 
@@ -185,7 +185,7 @@ def test_build_data_wires_custom_mean_std_into_train_and_val_transforms(tmp_path
     cfg = Config(
         {
             "task_type": "classification",
-            "model": {"type": "simple_cnn", "num_classes": _NUM_CLASSES},
+            "model": {"type": "isolated_simple_cnn", "num_classes": _NUM_CLASSES},
             "data": {
                 "dataset": "synthetic",
                 "image_size": _IMAGE_SIZE,
@@ -219,7 +219,7 @@ def test_build_data_default_config_keeps_imagenet(tmp_path):
     cfg = Config(
         {
             "task_type": "classification",
-            "model": {"type": "simple_cnn", "num_classes": _NUM_CLASSES},
+            "model": {"type": "isolated_simple_cnn", "num_classes": _NUM_CLASSES},
             "data": {
                 "dataset": "synthetic",
                 "image_size": _IMAGE_SIZE,
@@ -316,7 +316,7 @@ def test_export_best_onnx_sidecar_preprocess_matches_custom_mean_std(tmp_path):
     cfg = Config(
         {
             "task_type": "classification",
-            "model": {"type": "simple_cnn", "num_classes": _NUM_CLASSES, "in_channels": 3},
+            "model": {"type": "isolated_simple_cnn", "num_classes": _NUM_CLASSES, "in_channels": 3},
             "data": {
                 "image_size": _IMAGE_SIZE,
                 "mean": list(_CUSTOM_MEAN),
@@ -327,7 +327,7 @@ def test_export_best_onnx_sidecar_preprocess_matches_custom_mean_std(tmp_path):
     ckpt_dir = tmp_path / "checkpoints"
     ckpt_dir.mkdir(parents=True)
     torch.save(
-        {"model_state_dict": SimpleCNN(num_classes=_NUM_CLASSES).state_dict()},
+        {"model_state_dict": IsolatedSimpleCNN(num_classes=_NUM_CLASSES).state_dict()},
         ckpt_dir / "best.pt",
     )
 
@@ -345,14 +345,14 @@ def test_export_best_onnx_sidecar_defaults_to_imagenet(tmp_path):
     cfg = Config(
         {
             "task_type": "classification",
-            "model": {"type": "simple_cnn", "num_classes": _NUM_CLASSES, "in_channels": 3},
+            "model": {"type": "isolated_simple_cnn", "num_classes": _NUM_CLASSES, "in_channels": 3},
             "data": {"image_size": _IMAGE_SIZE},
         }
     )
     ckpt_dir = tmp_path / "checkpoints"
     ckpt_dir.mkdir(parents=True)
     torch.save(
-        {"model_state_dict": SimpleCNN(num_classes=_NUM_CLASSES).state_dict()},
+        {"model_state_dict": IsolatedSimpleCNN(num_classes=_NUM_CLASSES).state_dict()},
         ckpt_dir / "best.pt",
     )
 
@@ -444,7 +444,7 @@ def test_infer_cli_uses_configured_normalization(tmp_path):
     payload = json.loads((output_dir / "sample.json").read_text(encoding="utf-8"))
     inference_probs = np.asarray(payload["probs"], dtype=np.float32)
 
-    model = SimpleCNN(num_classes=_NUM_CLASSES)
+    model = IsolatedSimpleCNN(num_classes=_NUM_CLASSES)
     model.load_state_dict(torch.load(checkpoint, map_location="cpu", weights_only=True))
     model.eval()
     normalized = _manual_normalize(rgb, _CUSTOM_MEAN, _CUSTOM_STD).transpose(2, 0, 1)

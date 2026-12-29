@@ -55,7 +55,7 @@ parse:
 
 | 配置 | 模型 | 要点 |
 |---|---|---|
-| `demo_synthetic.yaml` | toy `simple_segmentation` | 冒烟用，非组件化 |
+| `demo_synthetic.yaml` | `segmentation_model` + `mit_backbone` + `segformer_head`（继承默认配置，仅覆盖 `model.num_classes: 3`） | 冒烟用；内置组件组合，无 timm 依赖 |
 | `deeplabv3_synthetic.yaml` | `segmentation_model` + `timm_backbone(resnet18, out_indices=[4])` + `deeplabv3_head` | 单尺度头，无 neck |
 | `segformer_mit_synthetic.yaml` | `segmentation_model` + `mit_backbone` + `segformer_head` | 多尺度头，官方推荐起点 |
 | `swin_unet_synthetic.yaml` | `swin_unet`（Swin encoder + `swin_unet_decoder` 跳连） | 整体模型，`d_model` 对齐骨干 |

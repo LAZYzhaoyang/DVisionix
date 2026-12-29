@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
 # 作者: Zhaoyang Li
-# 用途: P4-A2 预测器测试（toy 三模型端到端 + checkpoint 加载 + 状态恢复）。
+# 用途: P4-A2 预测器测试（测试夹具三模型端到端 + checkpoint 加载 + 状态恢复）。
 """P4-A2 预测器测试。
 
 覆盖契约 ``docs/history/design/v2_p4_contract.md`` §3 与 §6 中 A2 的验收项：
 
-- toy 三模型（``SimpleCNN`` / ``GridDetectionModel`` / ``SimpleSegmentationModel``）
+- 测试夹具三模型（``IsolatedSimpleCNN`` / ``IsolatedGridDetectionModel`` / ``IsolatedSimpleSegmentationModel``）
   端到端跑通 ``predict``，不依赖任何真实数据集；
 - 检测框全部落在原图范围内，且反变换结果与「直接 decode 后按 scale 缩放」一致；
 - 分割 mask 形状等于原图，且上采样方式确为最近邻；
@@ -28,7 +28,11 @@ from dvisionix.inference.predictors import (
     SegmentationPredictor,
     build_predictor,
 )
-from dvisionix.models.toy import GridDetectionModel, SimpleCNN, SimpleSegmentationModel
+from tests.fixtures.isolated_models import (
+    IsolatedGridDetectionModel,
+    IsolatedSimpleCNN,
+    IsolatedSimpleSegmentationModel,
+)
 
 #: 图片尺寸（H, W）都刻意选非正方形且不被预处理尺寸整除，便于暴露坐标/插值错误
 IMAGE_HW = (37, 53)
@@ -78,16 +82,16 @@ def _make_image(size=IMAGE_HW) -> np.ndarray:
 
 @pytest.fixture(autouse=True)
 def _reset_seed() -> None:
-    """每个测试前固定随机种子，保证 toy 模型初始化与输入可复现。"""
+    """每个测试前固定随机种子，保证测试夹具模型初始化与输入可复现。"""
     torch.manual_seed(0)
     np.random.seed(0)
 
 
 @pytest.fixture
 def classification_predictor() -> ClassificationPredictor:
-    """``SimpleCNN`` 分类预测器（32x32 输入是 SimpleCNN 的固定展平尺寸）。"""
+    """``IsolatedSimpleCNN`` 分类预测器（32x32 输入是 IsolatedSimpleCNN 的固定展平尺寸）。"""
     return ClassificationPredictor(
-        SimpleCNN(num_classes=3),
+        IsolatedSimpleCNN(num_classes=3),
         "classification",
         device="cpu",
         image_size=32,
@@ -97,9 +101,9 @@ def classification_predictor() -> ClassificationPredictor:
 
 @pytest.fixture
 def detection_predictor() -> DetectionPredictor:
-    """``GridDetectionModel`` 检测预测器（低阈值保证能拿到非空框）。"""
+    """``IsolatedGridDetectionModel`` 检测预测器（低阈值保证能拿到非空框）。"""
     return DetectionPredictor(
-        GridDetectionModel(num_classes=3),
+        IsolatedGridDetectionModel(num_classes=3),
         "detection",
         device="cpu",
         image_size=64,
@@ -109,9 +113,9 @@ def detection_predictor() -> DetectionPredictor:
 
 @pytest.fixture
 def segmentation_predictor() -> SegmentationPredictor:
-    """``SimpleSegmentationModel`` 分割预测器。"""
+    """``IsolatedSimpleSegmentationModel`` 分割预测器。"""
     return SegmentationPredictor(
-        SimpleSegmentationModel(num_classes=3),
+        IsolatedSimpleSegmentationModel(num_classes=3),
         "segmentation",
         device="cpu",
         image_size=64,
@@ -146,7 +150,7 @@ def test_classification_returns_probs_and_sorted_topk(classification_predictor):
 def test_classification_topk_truncated_to_num_classes():
     """分类：topk 大于类别数时截断为 num_classes。"""
     predictor = ClassificationPredictor(
-        SimpleCNN(num_classes=2), "classification", device="cpu", image_size=32, topk=5
+        IsolatedSimpleCNN(num_classes=2), "classification", device="cpu", image_size=32, topk=5
     )
     assert len(predictor.predict(_make_image()).topk) == 2
 
@@ -155,14 +159,14 @@ def test_classification_invalid_topk_raises_config_error():
     """分类：topk < 1 是非法配置。"""
     with pytest.raises(ConfigError):
         ClassificationPredictor(
-            SimpleCNN(num_classes=3), "classification", device="cpu", image_size=32, topk=0
+            IsolatedSimpleCNN(num_classes=3), "classification", device="cpu", image_size=32, topk=0
         )
 
 
 def test_classification_class_names_written_to_meta(classification_predictor):
     """分类：class_names 写入 Results.meta，供可视化/JSON 使用。"""
     predictor = ClassificationPredictor(
-        SimpleCNN(num_classes=3),
+        IsolatedSimpleCNN(num_classes=3),
         "classification",
         device="cpu",
         image_size=32,
@@ -227,7 +231,7 @@ def test_detection_reverse_transform_matches_manual_decode(detection_predictor):
 def test_detection_empty_result_keeps_shapes():
     """检测：阈值过高时返回空数组而不是 None 或崩溃。"""
     predictor = DetectionPredictor(
-        GridDetectionModel(num_classes=3),
+        IsolatedGridDetectionModel(num_classes=3),
         "detection",
         device="cpu",
         image_size=64,
@@ -280,7 +284,7 @@ def test_segmentation_mask_uses_nearest_upsampling(segmentation_predictor):
 def test_segmentation_return_probs_writes_meta():
     """分割：return_probs=True 时把原图尺寸的 softmax 概率写入 Results.meta。"""
     predictor = SegmentationPredictor(
-        SimpleSegmentationModel(num_classes=3),
+        IsolatedSimpleSegmentationModel(num_classes=3),
         "segmentation",
         device="cpu",
         image_size=64,
@@ -322,9 +326,9 @@ def test_needs_batch_model_receives_batch_dict():
 @pytest.mark.parametrize(
     ("model_factory", "task_type", "image_size"),
     [
-        (lambda: SimpleCNN(num_classes=3), "classification", 32),
-        (lambda: GridDetectionModel(num_classes=3), "detection", 64),
-        (lambda: SimpleSegmentationModel(num_classes=3), "segmentation", 64),
+        (lambda: IsolatedSimpleCNN(num_classes=3), "classification", 32),
+        (lambda: IsolatedGridDetectionModel(num_classes=3), "detection", 64),
+        (lambda: IsolatedSimpleSegmentationModel(num_classes=3), "segmentation", 64),
     ],
     ids=["classification", "detection", "segmentation"],
 )
@@ -355,9 +359,14 @@ def test_predict_restores_training_mode_after_forward_error():
 @pytest.mark.parametrize(
     ("model_factory", "task_type", "predictor_cls", "image_size"),
     [
-        (lambda: SimpleCNN(num_classes=3), "classification", ClassificationPredictor, 32),
-        (lambda: GridDetectionModel(num_classes=3), "detection", DetectionPredictor, 64),
-        (lambda: SimpleSegmentationModel(num_classes=3), "segmentation", SegmentationPredictor, 64),
+        (lambda: IsolatedSimpleCNN(num_classes=3), "classification", ClassificationPredictor, 32),
+        (lambda: IsolatedGridDetectionModel(num_classes=3), "detection", DetectionPredictor, 64),
+        (
+            lambda: IsolatedSimpleSegmentationModel(num_classes=3),
+            "segmentation",
+            SegmentationPredictor,
+            64,
+        ),
     ],
     ids=["classification", "detection", "segmentation"],
 )
@@ -375,7 +384,7 @@ def test_build_predictor_returns_matching_subclass(
 def test_build_predictor_forwards_task_kwargs():
     """build_predictor：子类参数（topk）透传。"""
     predictor = build_predictor(
-        SimpleCNN(num_classes=3), "classification", device="cpu", image_size=32, topk=2
+        IsolatedSimpleCNN(num_classes=3), "classification", device="cpu", image_size=32, topk=2
     )
     assert isinstance(predictor, ClassificationPredictor)
     assert predictor.topk == 2
@@ -385,7 +394,7 @@ def test_build_predictor_forwards_task_kwargs():
 def test_build_predictor_unsupported_task_raises_config_error():
     """build_predictor：不支持的任务类型抛 ConfigError。"""
     with pytest.raises(ConfigError) as excinfo:
-        build_predictor(SimpleCNN(num_classes=3), "simclr", device="cpu")
+        build_predictor(IsolatedSimpleCNN(num_classes=3), "simclr", device="cpu")
     assert "不支持的推理任务类型" in str(excinfo.value)
 
 
@@ -394,11 +403,11 @@ def test_build_predictor_unsupported_task_raises_config_error():
 # ---------------------------------------------------------------------------
 def test_from_checkpoint_loads_plain_state_dict(tmp_path):
     """from_checkpoint：纯 state_dict 往返，权重逐键一致。"""
-    source = SimpleCNN(num_classes=3)
+    source = IsolatedSimpleCNN(num_classes=3)
     path = tmp_path / "plain.pt"
     torch.save(source.state_dict(), path)
 
-    loaded = SimpleCNN(num_classes=3)
+    loaded = IsolatedSimpleCNN(num_classes=3)
     predictor = ClassificationPredictor.from_checkpoint(
         loaded, str(path), "classification", image_size=32, device="cpu"
     )
@@ -410,11 +419,11 @@ def test_from_checkpoint_loads_plain_state_dict(tmp_path):
 
 def test_from_checkpoint_reads_model_state_dict_key(tmp_path):
     """from_checkpoint：Trainer 存档自动取 model_state_dict，忽略其它键。"""
-    source = GridDetectionModel(num_classes=3)
+    source = IsolatedGridDetectionModel(num_classes=3)
     path = tmp_path / "trainer.pt"
     torch.save({"model_state_dict": source.state_dict(), "epoch": 7, "best": 0.5}, path)
 
-    loaded = GridDetectionModel(num_classes=3)
+    loaded = IsolatedGridDetectionModel(num_classes=3)
     DetectionPredictor.from_checkpoint(loaded, str(path), "detection", image_size=64, device="cpu")
     for key, value in source.state_dict().items():
         assert torch.equal(loaded.state_dict()[key], value)
@@ -422,12 +431,12 @@ def test_from_checkpoint_reads_model_state_dict_key(tmp_path):
 
 def test_from_checkpoint_strips_ddp_and_compile_prefixes(tmp_path):
     """from_checkpoint：剥离 module.（DDP）与 _orig_mod.（torch.compile）前缀。"""
-    source = SimpleSegmentationModel(num_classes=3)
+    source = IsolatedSimpleSegmentationModel(num_classes=3)
     wrapped = {f"module._orig_mod.{key}": value for key, value in source.state_dict().items()}
     path = tmp_path / "wrapped.pt"
     torch.save(wrapped, path)
 
-    loaded = SimpleSegmentationModel(num_classes=3)
+    loaded = IsolatedSimpleSegmentationModel(num_classes=3)
     SegmentationPredictor.from_checkpoint(
         loaded, str(path), "segmentation", image_size=64, device="cpu"
     )
@@ -437,7 +446,7 @@ def test_from_checkpoint_strips_ddp_and_compile_prefixes(tmp_path):
 
 def test_from_checkpoint_full_checkpoint_requires_trusted(tmp_path):
     """from_checkpoint：完整 Trainer 存档在安全模式下失败，提示 trusted=True。"""
-    source = SimpleCNN(num_classes=3)
+    source = IsolatedSimpleCNN(num_classes=3)
     path = tmp_path / "full.pt"
     torch.save(
         {"model_state_dict": source.state_dict(), "rng_state": _OpaqueState(), "epoch": 3},
@@ -446,12 +455,16 @@ def test_from_checkpoint_full_checkpoint_requires_trusted(tmp_path):
 
     with pytest.raises(CheckpointError) as excinfo:
         ClassificationPredictor.from_checkpoint(
-            SimpleCNN(num_classes=3), str(path), "classification", image_size=32, device="cpu"
+            IsolatedSimpleCNN(num_classes=3),
+            str(path),
+            "classification",
+            image_size=32,
+            device="cpu",
         )
     assert "trusted=True" in str(excinfo.value)
 
     # 显式信任后可以正常加载（非张量状态被忽略，只取 model_state_dict）
-    loaded = SimpleCNN(num_classes=3)
+    loaded = IsolatedSimpleCNN(num_classes=3)
     ClassificationPredictor.from_checkpoint(
         loaded,
         str(path),
@@ -467,10 +480,14 @@ def test_from_checkpoint_full_checkpoint_requires_trusted(tmp_path):
 def test_from_checkpoint_structure_mismatch_raises(tmp_path):
     """from_checkpoint：键/形状不匹配时 strict 加载报 CheckpointError。"""
     path = tmp_path / "mismatch.pt"
-    torch.save(SimpleCNN(num_classes=5).state_dict(), path)
+    torch.save(IsolatedSimpleCNN(num_classes=5).state_dict(), path)
     with pytest.raises(CheckpointError) as excinfo:
         ClassificationPredictor.from_checkpoint(
-            SimpleCNN(num_classes=3), str(path), "classification", image_size=32, device="cpu"
+            IsolatedSimpleCNN(num_classes=3),
+            str(path),
+            "classification",
+            image_size=32,
+            device="cpu",
         )
     assert "结构不匹配" in str(excinfo.value)
 
@@ -481,7 +498,11 @@ def test_from_checkpoint_corrupt_file_raises(tmp_path):
     path.write_bytes(b"this is not a torch checkpoint")
     with pytest.raises(CheckpointError) as excinfo:
         ClassificationPredictor.from_checkpoint(
-            SimpleCNN(num_classes=3), str(path), "classification", image_size=32, device="cpu"
+            IsolatedSimpleCNN(num_classes=3),
+            str(path),
+            "classification",
+            image_size=32,
+            device="cpu",
         )
     assert "trusted=True" in str(excinfo.value)
 
@@ -491,7 +512,11 @@ def test_from_checkpoint_missing_file_raises(tmp_path):
     path = tmp_path / "nope.pt"
     with pytest.raises(CheckpointError) as excinfo:
         ClassificationPredictor.from_checkpoint(
-            SimpleCNN(num_classes=3), str(path), "classification", image_size=32, device="cpu"
+            IsolatedSimpleCNN(num_classes=3),
+            str(path),
+            "classification",
+            image_size=32,
+            device="cpu",
         )
     assert "不存在" in str(excinfo.value)
 
@@ -502,6 +527,10 @@ def test_from_checkpoint_non_state_dict_raises(tmp_path):
     torch.save([1, 2, 3], path)
     with pytest.raises(CheckpointError) as excinfo:
         ClassificationPredictor.from_checkpoint(
-            SimpleCNN(num_classes=3), str(path), "classification", image_size=32, device="cpu"
+            IsolatedSimpleCNN(num_classes=3),
+            str(path),
+            "classification",
+            image_size=32,
+            device="cpu",
         )
     assert "state_dict" in str(excinfo.value)

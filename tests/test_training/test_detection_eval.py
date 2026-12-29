@@ -12,8 +12,9 @@ import torch
 from torch.utils.data import DataLoader, Dataset
 
 from dvisionix.data import detection_collate
-from dvisionix.models import GridDetectionModel, batched_nms, box_iou, nms
+from dvisionix.models import batched_nms, box_iou, nms
 from dvisionix.training import evaluate_detection
+from tests.fixtures.isolated_models import IsolatedGridDetectionModel
 
 
 def test_box_iou():
@@ -52,8 +53,13 @@ def test_batched_nms_keeps_diff_classes():
     assert len(keep) == 2
 
 
-def test_decode_shapes():
-    model = GridDetectionModel(num_classes=3)
+def test_fixture_detection_decode_shapes():
+    """夹具自检：IsolatedGridDetectionModel.decode 输出形状（内部经生产 batched_nms）。
+
+    生产检测器 decode 回归见 test_model_contracts、test_decode_correctness、
+    test_detectors 与 FCOS 专项；本节点不再代表生产 GridDetectionModel。
+    """
+    model = IsolatedGridDetectionModel(num_classes=3)
     out = model(torch.randn(2, 3, 64, 64))
     boxes, scores, labels = model.decode(out, (64, 64), score_threshold=0.0)
     assert len(boxes) == len(scores) == len(labels) == 2
@@ -76,7 +82,7 @@ class _DetDS(Dataset):
 
 
 def test_evaluate_detection_runs():
-    model = GridDetectionModel(num_classes=3)
+    model = IsolatedGridDetectionModel(num_classes=3)
     ds = _DetDS()
     loader = DataLoader(ds, batch_size=4, collate_fn=detection_collate)
     result = evaluate_detection(
@@ -123,8 +129,8 @@ if __name__ == "__main__":
     print("ok test_nms_removes_overlaps")
     test_batched_nms_keeps_diff_classes()
     print("ok test_batched_nms_keeps_diff_classes")
-    test_decode_shapes()
-    print("ok test_decode_shapes")
+    test_fixture_detection_decode_shapes()
+    print("ok test_fixture_detection_decode_shapes")
     test_evaluate_detection_runs()
     print("ok test_evaluate_detection_runs")
     test_map_perfect_and_wrong()

@@ -23,8 +23,8 @@ import pytest
 import torch
 from torch.utils.data import DataLoader, Dataset
 
-from dvisionix.models import SimpleCNN
 from dvisionix.training import EMA, ClassificationTask, Trainer
+from tests.fixtures.isolated_models import IsolatedSimpleCNN
 
 NUM_CLASSES = 3
 IMAGE_SIZE = 32
@@ -164,7 +164,7 @@ def test_ema_update_count_equals_optimizer_steps(tmp_path, accum):
     expected_steps = _expected_steps(total_batches, accum)
 
     ema = _TrackingEMA(decay=DECAY, swap_for_validation=False)
-    model = SimpleCNN(num_classes=NUM_CLASSES, in_channels=3)
+    model = IsolatedSimpleCNN(num_classes=NUM_CLASSES, in_channels=3)
     trainer = Trainer(
         _task(),
         train_loader,
@@ -222,7 +222,7 @@ def test_accum_1_ema_matches_per_step_reference(tmp_path):
         work_dir=str(tmp_path),
         callbacks=[ema],
     )
-    trainer.fit(SimpleCNN(num_classes=NUM_CLASSES, in_channels=3))
+    trainer.fit(IsolatedSimpleCNN(num_classes=NUM_CLASSES, in_channels=3))
 
     assert trainer.global_step == len(train_loader) == 5
     assert ema.stepped_flags == [True] * 5
@@ -279,6 +279,12 @@ def _free_port() -> int:
 
 def _ddp_worker(rank: int, world_size: int, port: int, queue) -> None:
     try:
+        from tests.fixtures.isolated_models import (
+            register_isolated_models,
+            unregister_isolated_models,
+        )
+
+        register_isolated_models()
         os.environ["MASTER_ADDR"] = "127.0.0.1"
         os.environ["MASTER_PORT"] = str(port)
         os.environ["RANK"] = str(rank)
@@ -301,7 +307,7 @@ def _ddp_worker(rank: int, world_size: int, port: int, queue) -> None:
             accumulate_grad_batches=DDP_ACCUM,
             callbacks=[ema],
         )
-        model = SimpleCNN(num_classes=NUM_CLASSES, in_channels=3)
+        model = IsolatedSimpleCNN(num_classes=NUM_CLASSES, in_channels=3)
         trainer.fit(model)
         # 只比较参数影子（DDP 不保证最后一个 batch 之后的浮点 BN buffer 在各 rank 已同步，
         # 那是 DDP buffer 语义而非 EMA 累积问题）；参数经 all-reduce 后各 rank 一致。
@@ -333,6 +339,7 @@ def _ddp_worker(rank: int, world_size: int, port: int, queue) -> None:
             }
         )
     finally:
+        unregister_isolated_models()
         import torch.distributed as dist
 
         if dist.is_initialized():

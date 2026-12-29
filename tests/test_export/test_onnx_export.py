@@ -10,7 +10,7 @@ import torch
 import torch.nn as nn
 
 from dvisionix.export import ONNXExporter
-from dvisionix.models import GridDetectionModel, SimpleCNN
+from tests.fixtures.isolated_models import IsolatedGridDetectionModel, IsolatedSimpleCNN
 
 try:
     import onnxruntime  # noqa: F401
@@ -47,18 +47,20 @@ class DictOutputModel(nn.Module):
 
 
 @pytest.mark.skipif(not HAS_ORT, reason="onnxruntime 未安装")
-def test_simple_cnn_export_and_verify(tmp_path):
-    path = os.path.join(tmp_path, "simple_cnn.onnx")
-    ex = ONNXExporter(SimpleCNN(num_classes=4), input_shape=(3, 32, 32), device="cpu")
+def test_isolated_classifier_export_and_verify(tmp_path):
+    path = os.path.join(tmp_path, "isolated_classifier.onnx")
+    ex = ONNXExporter(IsolatedSimpleCNN(num_classes=4), input_shape=(3, 32, 32), device="cpu")
     ex.export(path)
     assert os.path.exists(path) and os.path.getsize(path) > 0
     assert ex.verify(path, num_samples=2)
 
 
 @pytest.mark.skipif(not HAS_ORT, reason="onnxruntime 未安装")
-def test_grid_detection_export_and_verify(tmp_path):
-    path = os.path.join(tmp_path, "grid_det.onnx")
-    ex = ONNXExporter(GridDetectionModel(num_classes=3), input_shape=(3, 64, 64), device="cpu")
+def test_isolated_detector_export_and_verify(tmp_path):
+    path = os.path.join(tmp_path, "isolated_detector.onnx")
+    ex = ONNXExporter(
+        IsolatedGridDetectionModel(num_classes=3), input_shape=(3, 64, 64), device="cpu"
+    )
     ex.export(path)
     assert ex.verify(path, num_samples=2)
 
@@ -85,14 +87,14 @@ def test_dict_output_names_and_verify(tmp_path):
 
 
 def test_backend_validation(tmp_path):
-    ex = ONNXExporter(SimpleCNN(num_classes=4), input_shape=(3, 32, 32), device="cpu")
+    ex = ONNXExporter(IsolatedSimpleCNN(num_classes=4), input_shape=(3, 32, 32), device="cpu")
     with pytest.raises(ValueError, match="backend"):
         ex.export(os.path.join(tmp_path, "x.onnx"), backend="foo")
 
 
 def test_no_input_spec_raises():
     with pytest.raises(ValueError, match="input_shape|input_shapes|dummy_inputs"):
-        ONNXExporter(SimpleCNN(num_classes=4), device="cpu")
+        ONNXExporter(IsolatedSimpleCNN(num_classes=4), device="cpu")
 
 
 def test_dummy_inputs_custom(tmp_path):
@@ -106,7 +108,7 @@ def test_dynamo_backend_optional(tmp_path):
     onnxscript = pytest.importorskip("onnxscript")
     del onnxscript
     path = os.path.join(tmp_path, "dynamo.onnx")
-    ex = ONNXExporter(SimpleCNN(num_classes=4), input_shape=(3, 32, 32), device="cpu")
+    ex = ONNXExporter(IsolatedSimpleCNN(num_classes=4), input_shape=(3, 32, 32), device="cpu")
     ex.export(path, backend="dynamo")
     assert os.path.exists(path)
 
@@ -115,7 +117,7 @@ def test_dynamo_backend_optional(tmp_path):
 def test_metadata_written(tmp_path):
     path = os.path.join(tmp_path, "meta.onnx")
     ex = ONNXExporter(
-        SimpleCNN(num_classes=4),
+        IsolatedSimpleCNN(num_classes=4),
         input_shape=(3, 32, 32),
         device="cpu",
         task_type="classification",

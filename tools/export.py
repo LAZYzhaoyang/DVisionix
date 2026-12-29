@@ -40,7 +40,7 @@ from dvisionix.training.checkpoint import strip_wrapper_prefixes
 
 #: 默认导出的 ONNX opset 版本
 _DEFAULT_OPSET = 17
-#: 配置缺少 ``data.image_size`` 时的默认输入边长（与 toy SimpleCNN 对齐）
+#: 配置缺少 ``data.image_size`` 时的默认输入边长（与默认分类配置 32×32 对齐）
 _DEFAULT_IMAGE_SIZE = 32
 
 
@@ -262,7 +262,7 @@ def main(argv=None):
         raise ConfigError(
             "配置缺少 model 段",
             hint="在 YAML 中提供 model: {type: ..., num_classes: ...}，"
-            "例如 model: {type: simple_cnn, num_classes: 3}",
+            "例如 model: {type: linear_classifier, num_classes: 3, backbone: {...}, head: {...}}",
         )
 
     model = build_model(cfg.model.to_dict())

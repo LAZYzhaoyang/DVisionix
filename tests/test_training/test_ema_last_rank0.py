@@ -31,8 +31,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-from dvisionix.models import SimpleCNN  # noqa: E402
 from dvisionix.training import EMA, ClassificationTask, Trainer  # noqa: E402
+from tests.fixtures.isolated_models import IsolatedSimpleCNN  # noqa: E402
 
 IMAGE_SIZE = 32
 NUM_CLASSES = 3
@@ -209,7 +209,7 @@ class _DS(Dataset):
 def test_single_process_trainer_writes_loadable_ema_last(tmp_path):
     """单进程回归：真实 Trainer + save_final 产出可加载、键完整、内容为 EMA 影子的产物。"""
     loader = DataLoader(_DS(8), batch_size=2, shuffle=False)
-    model = SimpleCNN(num_classes=NUM_CLASSES, in_channels=3)
+    model = IsolatedSimpleCNN(num_classes=NUM_CLASSES, in_channels=3)
     ema = EMA(decay=0.9, save_final=True)
     trainer = Trainer(
         ClassificationTask(num_classes=NUM_CLASSES),
@@ -284,6 +284,12 @@ def _ddp_worker(rank: int, world_size: int, port: int, work_dir: str, queue) -> 
     original_save = torch.save
     save_calls = []
     try:
+        from tests.fixtures.isolated_models import (
+            register_isolated_models,
+            unregister_isolated_models,
+        )
+
+        register_isolated_models()
         os.environ["MASTER_ADDR"] = "127.0.0.1"
         os.environ["MASTER_PORT"] = str(port)
         os.environ["RANK"] = str(rank)
@@ -305,7 +311,7 @@ def _ddp_worker(rank: int, world_size: int, port: int, work_dir: str, queue) -> 
             scheduler_cfg={"type": "cosine", "T_max": 100},
         )
         ema = EMA(decay=0.9, save_final=True)
-        model = SimpleCNN(num_classes=NUM_CLASSES, in_channels=3)
+        model = IsolatedSimpleCNN(num_classes=NUM_CLASSES, in_channels=3)
         trainer = Trainer(
             task,
             loader,
@@ -378,6 +384,7 @@ def _ddp_worker(rank: int, world_size: int, port: int, work_dir: str, queue) -> 
             }
         )
     finally:
+        unregister_isolated_models()
         torch.save = original_save
         if dist.is_initialized():
             dist.destroy_process_group()

@@ -4,9 +4,15 @@ _base_: "base.yaml"
 task_type: "classification"
 
 model:
-  type: "simple_cnn"
+  type: "linear_classifier"
   num_classes: 10
-  in_channels: 3
+  backbone:
+    type: "mobilenetv3_backbone"
+    in_channels: 3
+    features_only: false
+    width_mult: 1.0
+  head:
+    type: "cls_head"
 
 loss:
   type: "cross_entropy"

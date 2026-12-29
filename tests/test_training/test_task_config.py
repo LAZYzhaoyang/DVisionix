@@ -7,7 +7,6 @@ import torch
 from torch.utils.data import DataLoader
 
 from dvisionix.metrics import MetricCollection
-from dvisionix.models import SimpleCNN
 from dvisionix.models.losses import CrossEntropy, FocalLoss
 from dvisionix.training import (
     OPTIMIZERS,
@@ -19,6 +18,7 @@ from dvisionix.training import (
     build_scheduler,
     build_task,
 )
+from tests.fixtures.isolated_models import IsolatedSimpleCNN
 
 
 class _TinyDS(torch.utils.data.Dataset):
@@ -44,7 +44,7 @@ def test_build_task_from_config_classification():
     )
     assert isinstance(task, ClassificationTask)
     assert isinstance(task.loss, FocalLoss)
-    opt_cfg = task.configure_optimizers(SimpleCNN(num_classes=4))
+    opt_cfg = task.configure_optimizers(IsolatedSimpleCNN(num_classes=4))
     assert isinstance(opt_cfg["optimizer"], torch.optim.AdamW)
     assert isinstance(opt_cfg["lr_scheduler"], torch.optim.lr_scheduler.CosineAnnealingLR)
     assert task.metrics is not None and len(task.metrics) == 4  # acc/p/r/f1
@@ -77,7 +77,7 @@ def test_custom_metrics_injection():
 def test_optimizer_and_scheduler_registries():
     assert "adamw" in OPTIMIZERS and "sgd" in OPTIMIZERS
     assert "cosine" in SCHEDULERS and "reduce_on_plateau" in SCHEDULERS
-    model = SimpleCNN(num_classes=3)
+    model = IsolatedSimpleCNN(num_classes=3)
     opt = build_optimizer({"type": "sgd", "lr": 0.1, "momentum": 0.9}, model.parameters())
     assert isinstance(opt, torch.optim.SGD)
     sched, monitor = build_scheduler({"type": "cosine", "T_max": 10}, opt)
@@ -94,8 +94,8 @@ def test_validation_metrics_integration():
     v1.0.0 那列裸名来自 fit() 在 ``_evaluate`` 之外**重复调用**
     ``on_validation_epoch_end()``，第二次是在已 reset 的累加器上算出的全 0。
     """
-    from dvisionix.models import SimpleCNN
     from dvisionix.training import Trainer
+    from tests.fixtures.isolated_models import IsolatedSimpleCNN
 
     train_ds = _TinyDS(n=8, num_classes=3)
     val_ds = _TinyDS(n=6, num_classes=3)
@@ -104,7 +104,7 @@ def test_validation_metrics_integration():
 
     task = ClassificationTask(num_classes=3)
     trainer = Trainer(task, train_loader, val_loader, max_epochs=1, device="cpu", log_interval=999)
-    result = trainer.fit(SimpleCNN(num_classes=3))
+    result = trainer.fit(IsolatedSimpleCNN(num_classes=3))
     last_epoch = result["history"][-1]
     assert "train_loss" in last_epoch and "val_loss" in last_epoch
     assert "val_accuracy" in last_epoch  # MetricCollection 指标（带 val_ 前缀）

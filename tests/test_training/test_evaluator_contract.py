@@ -16,10 +16,10 @@ import pytest
 import torch
 from torch.utils.data import DataLoader
 
-from dvisionix.models import SimpleCNN
 from dvisionix.training import ClassificationTask, Trainer
 from dvisionix.training.callbacks import Callback
 from dvisionix.training.trainer import _infer_batch_size
+from tests.fixtures.isolated_models import IsolatedSimpleCNN
 
 NUM_CLASSES = 3
 
@@ -107,7 +107,7 @@ def test_infer_batch_size_raises_without_image():
 def test_validate_uses_same_implementation_as_training_validation():
     """独立 validate() 必须与训练中验证给出相同的指标。"""
     trainer = _trainer(n=8, batch_size=4)
-    model = SimpleCNN(num_classes=NUM_CLASSES, in_channels=3)
+    model = IsolatedSimpleCNN(num_classes=NUM_CLASSES, in_channels=3)
 
     history = trainer.fit(model)["history"][-1]
     fresh = trainer.validate(model)
@@ -122,7 +122,7 @@ def test_validate_fires_validation_callbacks():
     """独立 validate() 必须触发 on_validation_begin/end —— EMA 的权重交换依赖它们。"""
     recorder = _Recorder()
     trainer = _trainer(n=8, batch_size=4, callbacks=[recorder])
-    model = SimpleCNN(num_classes=NUM_CLASSES, in_channels=3)
+    model = IsolatedSimpleCNN(num_classes=NUM_CLASSES, in_channels=3)
 
     trainer.validate(model)
     assert recorder.events == ["begin", "end"]
@@ -141,7 +141,7 @@ def test_validation_metrics_are_not_computed_twice():
     现在指标以 ``val_`` 前缀并入，且只算一次。
     """
     trainer = _trainer(n=8, batch_size=4)
-    history = trainer.fit(SimpleCNN(num_classes=NUM_CLASSES, in_channels=3))["history"][-1]
+    history = trainer.fit(IsolatedSimpleCNN(num_classes=NUM_CLASSES, in_channels=3))["history"][-1]
 
     assert "val_accuracy" in history
     assert "accuracy" not in history, "epoch 级指标不应再以裸名出现（避免与 train_/val_ 混淆）"

@@ -23,7 +23,7 @@ R1-R7 的定义来自旧 CodePlan 第四章（历史来源，原文见 `docs/arc
 | R4 decode 策略 | 模型专属解码与其 head/detector 同文件；多模型共享、契约一致的纯函数放 `postprocess.py`；每个模型保留 `decode()` 实例方法做薄桥接 | 机器（签名门禁）+ 人工（放置位置） | `DR-MODEL-03` |
 | R5 组合器经 Registry | classifiers/segmenters/detectors 只能通过 `BACKBONES/NECKS/HEADS` 构建下层，不得直接 import 具体类 | 人工评审 | `DR-MODEL-08` |
 | R6 新增组件流程 | 新算子→`layers/` 或 `necks/`；新 head/backbone 只引用下层；每头一文件；注册即用 + 可运行配置 + 测试 + 契约 | 人工 + E2E 门禁自动发现配置 | `DR-MODEL-02` |
-| R7 组合器子包 | classifiers/segmenters/detectors 均为子包、每类一文件；教学模型 `models/toy/` 与生产组件隔离 | 人工评审（无机器门禁） | `DR-MODEL-08/09` |
+| R7 组合器子包 | classifiers/segmenters/detectors 均为子包、每类一文件；测试专用模型只在 `tests/fixtures/` 构建，与生产组件/正式注册隔离 | 人工评审（无独立机器门禁；测试含隔离/负向/打包断言） | `DR-MODEL-08/09` |
 
 ### 1.2 规则总表
 
@@ -37,7 +37,7 @@ R1-R7 的定义来自旧 CodePlan 第四章（历史来源，原文见 `docs/arc
 | `DR-MODEL-06` | backbone 必须暴露 `out_channels`（多尺度）与 `num_features`（单向量），`features_only=True` 时还暴露 `out_strides`（各输出层真实 stride，供辅助头/损失对齐）；neck 暴露 `out_channels`/`num_outs` | 组合器靠这两个协议注入头通道数；辅助头按真实 stride 监督，猜 stride 会错位 | `models/backbones/feature.py:62-107`；`models/backbones/sequential.py:80-105`；`models/detectors/base.py:41-58,81-90`；`models/detectors/yolov9.py:93-140`；`tools/train.py:704-742,906-907` | `tests/test_models`、`tests/test_models/test_yolov9_aux_stride.py`、E2E 门禁 | **待修**（`BUG-060` open：`YOLOv9Loss` 默认 `aux_strides=(4,8)` 与单层辅助头冲突、timm 骨干无 `out_strides` 时跳过校验；`out_strides` 与装配期校验已随 `BUG-011` fixed@f1b3675 生效） |
 | `DR-MODEL-07` | `forward` 只返回**原始预测**（logits/raw dict），不得内含 NMS/decode/后处理 | 后处理属于 decode/推理层，混入模型会破坏训练/导出一致性 | `models/base.py:22-25,53-56`；`models/detectors/base.py:92-94` | 人工评审 | 生效 |
 | `DR-MODEL-08` | 组合器经 Registry 构建下层；每类一文件（R5+R7） | 直接 import 具体类会让「注册即用」失效、产生横向依赖 | `models/detectors/base.py:41-71`；`models/classifiers/linear.py:13-50`；`models/segmenters/base.py:40-110` | 人工评审 | 生效 |
-| `DR-MODEL-09` | 文件组织固定；toy 模型只放 `models/toy/`，生产组件不依赖 toy | 教学模型与生产组件混放会让门禁/文档口径混乱 | `models/toy/__init__.py:1-29`；`docs/architecture.md:320` | 人工评审（**无机器门禁**，规则待补测试） | 生效 |
+| `DR-MODEL-09` | 文件组织固定；测试专用模型只在 `tests/fixtures/` 构造并隔离注册/清理，不进入生产注册、官方配置或发行物；正式库不保留 toy 注册；`GridAssigner`/`GridDetectionLoss` 与 FCOS 等正式共享能力保留 | 测试模型混入生产会污染注册/默认配置/发行物；同时测试仍需模型载体，不能借退出删除共享算法 | `tests/fixtures/isolated_models.py`、`tests/conftest.py`、`tests/test_models/test_isolated_fixtures.py`、`tests/test_models/test_isolated_fixture_ownership.py`、`tests/test_config/test_production_configs.py`、`tests/test_registry/test_registry.py`、`tests/test_packaging.py` | 测试/评审：隔离守卫、负向退出、发行物不含 toy、六配置与 CPU 离线用例（**无独立机器门禁**） | 生效（S0-B，2026-12-28） |
 | `DR-MODEL-10` | 注册命名可预测（类名 + snake_case 双注册）；选择器优先级 `type` > `_name_` > 兼容 `name`；重复注册/未注册/非法选择器默认抛 `RegistryError`（`BUG-053` fixed@b3264c2） | 配置里同名歧义会让组件静默构建错；重复注册覆盖是事故源；裸异常无法统一捕获 | `registry.py:26-29,47-188` | `tests/test_registry/test_registry.py:22-111`、`tests/test_registry/test_exceptions.py` | 生效（`BUG-053` fixed@b3264c2） |
 | `DR-MODEL-11` | 能力声明：`supported_tasks` 非空优先于 `task_type`；`task_type` 类属性不得被实例 `None` 覆盖 | 能力声明是三级契约的输入，被覆盖会误报/漏报 | `models/base.py:34-51,92-121`；`training/contract.py:94-110` | `tests/test_training/test_contracts.py:179-206` | 生效 |
 | `DR-MODEL-12` | 顶层 `import dvisionix` 不得拉起 torch/视觉重依赖；注册表只在 import 对应子模块后填充 | 惰性导入是启动性能与可选依赖降级的保证 | `dvisionix/__init__.py:30-92` | `tests/test_registry/test_registry.py`、`docs/todo/status.md` | 生效 |
@@ -145,16 +145,16 @@ R1-R7 的定义来自旧 CodePlan 第四章（历史来源，原文见 `docs/arc
 | 违反后果 | 换组件配置不生效；新增组合模型与子包组织漂移。 |
 | 关联 | `DR-MODEL-01/02`、R5/R7、`ADR-0002`。 |
 
-### DR-MODEL-09 文件组织与 toy 隔离（无机器门禁，规则待补测试）
+### DR-MODEL-09 文件组织与测试模型隔离（无独立机器门禁；隔离/负向/打包测试补充）
 
 | 字段 | 内容 |
 |---|---|
-| 规则 | 目录组织固定：`layers/` 通用算子、`backbones/`、`necks/`、`heads/<task>/`、`losses/<task>/`、`detectors/`、`classifiers/`、`segmenters/` 各一类一文件；**教学模型只能放 `models/toy/`**，生产组件不得 import toy，toy 不得进入官方配置/门禁的「生产组件清单」。新增/移动文件必须同步契约与 `docs/architecture/01-module-map.md`。 |
-| 原因 | 教学模型与生产组件混放会让「组件清单/docstring/门禁」口径混乱（`ADR-0003` 的 R7 说明）；该规则**没有机器门禁**（`docs/architecture.md:320` 明确检查器不覆盖 R4-R7 语义），只能靠评审与新增测试。 |
-| 代码位置 | 组织：`models/toy/__init__.py:1-29`（4 个教学模型 + 注册别名，docstring 声明「不与组件化模型混放」）、`models/__init__.py`（生产组件导出）；门禁缺口：`docs/architecture.md:320`（不检查 R4-R7）、`tools/check_layering.py:15-18`（只 R1-R3）。 |
-| 检查方式 | 人工评审；**待补**：应有测试断言「toy 模型不出现在 `configs/**`/生产导出中」「生产组件不 import toy」。当前无此测试。 |
-| 违反后果 | 文档组件清单与真实清单漂移；toy 模型被误当生产模型发布/训练。 |
-| 关联 | `DR-MODEL-02/08`、R7、`ADR-0003`。 |
+| 规则 | 目录组织固定：`layers/` 通用算子、`backbones/`、`necks/`、`heads/<task>/`、`losses/<task>/`、`detectors/`、`classifiers/`、`segmenters/` 各一类一文件；**测试专用模型只在 `tests/fixtures/` 定义**，使用独立测试注册键、在测试作用域临时注册并清理（含失败/子进程），不进入生产注册表、官方配置或 wheel/sdist；正式库不保留 `models/toy/`/toy 注册，旧 Toy 无兼容层；`GridAssigner`/`GridDetectionLoss`、FCOS 等正式共享实现不因退出测试模型删除。新增/移动文件必须同步契约与 `docs/architecture/01-module-map.md`。 |
+| 原因 | 测试模型混入生产会让组件清单、默认配置、打包和门禁口径混乱；同时测试仍需模型载体，必须把载体限制在隔离测试范围并保留共享算法（`ADR-0003` 的 R7 说明、`ADR-0016`）。 |
+| 代码位置 | 测试夹具/守卫：`tests/fixtures/isolated_models.py`（4 个夹具类 + `isolated_*` 键）、`tests/conftest.py`（ownership token 清理/既有键身份断言）、`tests/test_models/test_isolated_fixtures.py`、`tests/test_models/test_isolated_fixture_ownership.py`、`tests/test_config/test_production_configs.py`、`tests/test_registry/test_registry.py:test_removed_toy_exports_and_registrations`、`tests/test_packaging.py:test_distributions_contain_no_retired_toy_module`；正式库无 `dvisionix/models/toy/`。原门禁缺口仍存：`tools/check_layering.py:15-18` 只检查 R1-R3、`docs/architecture.md:320` 不检查 R4-R7 语义。 |
+| 检查方式 | 测试与评审：隔离/清理/预注册 ownership、负向退出（6+2 键/模块/公开导出）、发行物不含 toy/tests、六默认/demo 配置与 CPU 离线（timm 阻塞）用例；仍**无独立 AST/机器门禁**，不要以 CI 绿替代评审。 |
+| 违反后果 | 测试模型回流正式注册/配置/发行物或残留全局副作用；测试模型被误当生产模型发布/训练；共享损失/FCOS 被误删。 |
+| 关联 | `DR-MODEL-02/08`、R7、`ADR-0003`、`ADR-0016`。 |
 
 ### DR-MODEL-10 注册命名/选择器优先级/重复注册报错
 
@@ -206,6 +206,6 @@ R1-R7 的定义来自旧 CodePlan 第四章（历史来源，原文见 `docs/arc
 - **与训练**：`DR-TRAIN-02`（`on_validation_epoch_end` 前缀）依赖 `DR-MODEL-07`（forward 原始预测）；DDP/compile 包装层不转发自定义方法/类属性，`DR-MODEL-03/05` 的消费端必须先 `_unwrap_model`（`BUG-001` fixed@6668fe4），否则会污染 `DR-TRAIN-02` 的验证指标；`DR-TRAIN-13` 的 `train_*` 分片遗留见 `TD-034`。
 - **与配置**：`DR-MODEL-10` 的 `type`/`_name_` 选择器是 `DR-CFG-01` 加载链的最后一环；新增配置键必须同时更新 schema（`DR-CFG-03`）。
 - **与产物**：`DR-MODEL-07` 的原始预测契约是 ONNX 导出（`DR-ART-07`）能与 PyTorch 对齐的前提。
-- **门禁边界**：机器门禁只有 `check_layering.py`（R1-R3）+ `tests/test_model_contracts.py`（R4 签名）+ E2E 配置门禁（R6 的「可运行」部分）。R4 放置位置、R5、R6 的测试/契约部分、R7、`DR-MODEL-09` 全部靠人工评审——**不要用「CI 绿」证明这些规则成立**。
+- **门禁边界**：机器门禁只有 `check_layering.py`（R1-R3）+ `tests/test_model_contracts.py`（R4 签名）+ E2E 配置门禁（R6 的「可运行」部分）；`DR-MODEL-09` 另有测试夹具隔离/负向退出/不打包等专项测试补充，但无独立 AST 机器门禁。R4 放置位置、R5、R6 的测试/契约部分、R7 仍靠人工评审——**不要用「CI 绿」证明这些规则成立**。
 - **P2 语义变更（`BUG-027` fixed@4b9822a，`ADR-0015`）**：MaskFormer/Mask2Former 的 `semantic_logits` 统一为语义概率图（值域 `[0,1]`、每像素类和 1；`pred_logits`/`pred_masks` 仍 logits；`maskformer_semantic_probs`/`normalize_semantic_probs` 为唯一公式；`maskformer_decode`/`panoptic_decode`/推理回退共用）。该变更由 `C-MOD-18/22` 与 `07-inference.md` 约束，不属于 R1-R7 的违反；历史 MaskFormer 语义训练/结果不可比。
 - **未决缺口**：`BUG-058`/`060`/`066`/`067`/`068`（见 §1.3）；修复前不得在文档/测试中声称这些边界已覆盖。

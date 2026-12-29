@@ -52,8 +52,8 @@ def test_per_class_metric_does_not_crash_training(tmp_path):
     """per_class=True 的指标必须能跑完训练（旧实现直接 TypeError）。"""
     from torch.utils.data import DataLoader
 
-    from dvisionix.models import SimpleSegmentationModel
     from dvisionix.training import SegmentationTask
+    from tests.fixtures.isolated_models import IsolatedSimpleSegmentationModel
 
     loader = DataLoader(_SegDS(), batch_size=4)
     task = SegmentationTask(
@@ -69,7 +69,7 @@ def test_per_class_metric_does_not_crash_training(tmp_path):
         log_interval=999,
         work_dir=str(tmp_path),
     )
-    result = trainer.fit(SimpleSegmentationModel(num_classes=4, in_channels=3))
+    result = trainer.fit(IsolatedSimpleSegmentationModel(num_classes=4, in_channels=3))
 
     last = result["history"][-1]
     # 逐类信息应被展开成标量子键，而不是被丢弃
@@ -141,8 +141,8 @@ def test_early_stopping_restores_from_disk_when_no_snapshot(tmp_path):
     """本进程没有 best_weights 快照时，应改从 checkpoints/best.pt 恢复。"""
     from torch.utils.data import DataLoader
 
-    from dvisionix.models import SimpleCNN
     from dvisionix.training.callbacks import EarlyStopping
+    from tests.fixtures.isolated_models import IsolatedSimpleCNN
 
     loader = DataLoader(
         torch.utils.data.TensorDataset(torch.randn(6, 3, 16, 16), torch.randint(0, 3, (6,))),
@@ -157,7 +157,7 @@ def test_early_stopping_restores_from_disk_when_no_snapshot(tmp_path):
             return {"image": torch.randn(3, 16, 16), "label": torch.tensor(i % 3)}
 
     loader = DataLoader(_DS(), batch_size=2)
-    model = SimpleCNN(num_classes=3, in_channels=3)
+    model = IsolatedSimpleCNN(num_classes=3, in_channels=3)
     best_state = {k: v.clone() for k, v in model.state_dict().items()}
 
     # 人为把模型参数改掉，模拟"续训后已在别处训练过"
@@ -227,10 +227,10 @@ def _trainer(tmp_path):
 @pytest.mark.unit
 def test_save_checkpoint_stores_unwrapped_keys(tmp_path):
     """被包装的模型保存时必须剥掉 module./_orig_mod. 前缀。"""
-    from dvisionix.models import SimpleCNN
+    from tests.fixtures.isolated_models import IsolatedSimpleCNN
 
     trainer = _trainer(tmp_path)
-    trainer.model = _Wrapper(SimpleCNN(num_classes=3, in_channels=3))
+    trainer.model = _Wrapper(IsolatedSimpleCNN(num_classes=3, in_channels=3))
     path = os.path.join(str(tmp_path), "wrapped.pt")
     trainer.save_checkpoint(path)
 
@@ -242,10 +242,10 @@ def test_save_checkpoint_stores_unwrapped_keys(tmp_path):
 @pytest.mark.unit
 def test_load_checkpoint_accepts_prefixed_state_dict(tmp_path):
     """历史 checkpoint 里的包装前缀必须被自动剥离后加载。"""
-    from dvisionix.models import SimpleCNN
+    from tests.fixtures.isolated_models import IsolatedSimpleCNN
 
     trainer = _trainer(tmp_path)
-    plain = SimpleCNN(num_classes=3, in_channels=3)
+    plain = IsolatedSimpleCNN(num_classes=3, in_channels=3)
     prefixed = {f"module.{k}": v for k, v in plain.state_dict().items()}
 
     path = os.path.join(str(tmp_path), "prefixed.pt")
@@ -257,7 +257,7 @@ def test_load_checkpoint_accepts_prefixed_state_dict(tmp_path):
             "global_step": 0,
             "model_state_dict": prefixed,
             "task_type": "ClassificationTask",
-            "model_type": "SimpleCNN",
+            "model_type": "IsolatedSimpleCNN",
         },
         path,
     )

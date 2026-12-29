@@ -200,8 +200,10 @@ def _worker_ddp_e2e(rank, world_size, port, queue, work_dir):
         from dvisionix.config import Config
         from dvisionix.models import build_model
         from dvisionix.training import Trainer
+        from tests.fixtures.isolated_models import register_isolated_models
         from tools import train as train_tool
 
+        register_isolated_models()
         writes = _track_imwrite(rank)
         original_exists = None
         if rank != 0:
@@ -212,7 +214,11 @@ def _worker_ddp_e2e(rank, world_size, port, queue, work_dir):
                 {
                     "task_type": "classification",
                     "experiment_name": "ddp_synthetic_bug031",
-                    "model": {"type": "simple_cnn", "num_classes": 4, "in_channels": 3},
+                    "model": {
+                        "type": "isolated_simple_cnn",
+                        "num_classes": 4,
+                        "in_channels": 3,
+                    },
                     "data": {
                         "dataset": "synthetic",
                         "image_size": IMAGE_SIZE,
@@ -241,7 +247,7 @@ def _worker_ddp_e2e(rank, world_size, port, queue, work_dir):
 
         if not dist.is_initialized():
             dist.init_process_group(backend="gloo", rank=rank, world_size=world_size)
-        model = build_model({"type": "simple_cnn", "num_classes": 4, "in_channels": 3})
+        model = build_model({"type": "isolated_simple_cnn", "num_classes": 4, "in_channels": 3})
         trainer = Trainer(
             task,
             train_loader,
@@ -278,6 +284,9 @@ def _worker_ddp_e2e(rank, world_size, port, queue, work_dir):
             }
         )
     finally:
+        from tests.fixtures.isolated_models import unregister_isolated_models
+
+        unregister_isolated_models()
         if dist.is_initialized():
             dist.destroy_process_group()
 

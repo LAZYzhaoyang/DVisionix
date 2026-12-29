@@ -1,6 +1,6 @@
 # ADR-0016: 下一阶段可组合模型、数据标准与独立部署边界
 
-> 状态: 草稿（负责人已确认目标方向，ADR 待维护者登记生效；未改变现行运行行为）
+> 状态: 生效（2026-12-28 负责人授权登记；仅确认目标边界，S0 测试模型退出/默认配置切换已按批准实施并通过独立验收（2026-12-28，证据包相对标识 `delivery-evidence/S0/review-BC/S0-BC-r3-final-review.md`）；不扩大为 S1 API/DVX 规格审批，旧 DVX 当前支持、训练核心与发布计划不变）
 > 受众: maintainer / 实现团队 / agent
 > 更新触发: 维护者确认决策状态、实施批次改变相关契约、目标边界被取代或回滚时同步索引
 > 相关: [需求基线](../requirements.md)、[实施交接](../architecture/05-next-stage.md)、[ADR 索引](README.md)、[路线图](../todo/roadmap.md)
@@ -37,4 +37,4 @@
 ## 6. 关联
 
 - [现行接口](../contracts/README.md)、[模型规则](../domain/model-dev-rules.md)、[历史 DVX 决策](0004-dvx-dataset-standard.md)。
-- 实施时遵循 DR-DOC-01，同批更新[变更记录](../../CHANGELOG.md)、对应契约、领域规则、指南和待办；本次仅交付设计。
+- 实施时遵循 DR-DOC-01，同批更新[变更记录](../../CHANGELOG.md)、对应契约、领域规则、指南和待办；本 ADR 初稿仅交付设计（“本次”指初稿提交时）；后续 S0 实施与独立验收按 2026-12-28 批准另行留证（证据包相对标识 `delivery-evidence/S0/review-BC/S0-BC-r3-final-review.md`），不改变本决策与后续审批边界。

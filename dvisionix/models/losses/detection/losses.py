@@ -50,7 +50,7 @@ class ObjectnessLoss(BaseLoss):
 @LOSSES.register()
 @LOSSES.register(name="grid_detection")
 class GridDetectionLoss(BaseLoss):
-    """单阶段网格检测损失（GridDetectionModel 配套）。
+    """单阶段网格检测损失（配合 GridAssigner 使用；DetectionTask 默认损失）。
 
     Args:
         num_classes: 类别数。

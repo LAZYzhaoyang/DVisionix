@@ -17,7 +17,7 @@ import dvisionix.metrics  # noqa: F401
 import dvisionix.models  # noqa: F401
 import dvisionix.training  # noqa: F401
 from dvisionix.errors import RegistryError
-from dvisionix.registry import LOSSES, METRICS, MODELS, TASKS, Registry, build_from_cfg
+from dvisionix.registry import HEADS, LOSSES, METRICS, MODELS, TASKS, Registry, build_from_cfg
 
 
 def test_register_and_build():
@@ -83,21 +83,53 @@ def test_default_kwargs_overridden_by_cfg():
 
 
 def test_global_registries_populated():
-    assert "SimpleCNN" in MODELS
-    assert "simple_cnn" in MODELS
+    assert "LinearClassifier" in MODELS
+    assert "linear_classifier" in MODELS
+    assert "YOLODetector" in MODELS and "yolo" in MODELS
+    assert "FCOSDetector" in MODELS and "fcos" in MODELS
+    assert "GridDetectionLoss" in LOSSES and "grid_detection" in LOSSES
     assert "ClassificationTask" in TASKS
     assert "DiceLoss" in LOSSES
     assert "ClassificationMetrics" in METRICS
 
 
-def test_build_model_simple_cnn():
-    m = MODELS.build({"type": "simple_cnn", "num_classes": 4})
-    assert m.__class__.__name__ == "SimpleCNN"
+def test_removed_toy_exports_and_registrations():
+    """S0-B 退出锁定：Toy 模块、公开导出与 6+2 注册键均不得回流。"""
+    import importlib.util
+
+    import dvisionix.models as models_pkg
+
+    assert importlib.util.find_spec("dvisionix.models.toy") is None
+    for name in (
+        "SimpleCNN",
+        "SimpleSegmentationModel",
+        "GridDetectionModel",
+        "DetHead",
+        "toy",
+    ):
+        assert not hasattr(models_pkg, name), name
+        assert name not in models_pkg.__all__, name
+    for key in (
+        "SimpleCNN",
+        "simple_cnn",
+        "SimpleSegmentationModel",
+        "simple_segmentation",
+        "GridDetectionModel",
+        "grid_detection",
+    ):
+        assert key not in MODELS, key
+    for key in ("DetHead", "det_head"):
+        assert key not in HEADS, key
+
+
+def test_build_model_from_isolated_fixture():
+    m = MODELS.build({"type": "isolated_simple_cnn", "num_classes": 4})
+    assert m.__class__.__name__ == "IsolatedSimpleCNN"
 
 
 def test_build_from_cfg_helper():
-    m = build_from_cfg({"type": "simple_cnn", "num_classes": 3}, MODELS)
-    assert m.__class__.__name__ == "SimpleCNN"
+    m = build_from_cfg({"type": "isolated_simple_cnn", "num_classes": 3}, MODELS)
+    assert m.__class__.__name__ == "IsolatedSimpleCNN"
 
 
 # ---------------------------------------------------------------------------

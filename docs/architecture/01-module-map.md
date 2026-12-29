@@ -44,7 +44,7 @@ flowchart TB
 
 - 实线是「典型调用方向」：组合器装配组件，组件使用算子，算子只依赖 torch 与注册表。虚线表示 R1 允许上层直接使用任意下层（层号单调不减）；指向 level 3/4 的依赖**始终放行**，因为它们是公共底座。
 - 图上只画 `dvisionix.models` 子树与三个基础设施模块——**这正是清单的全部覆盖范围**。`data/`、`training/`、`config/`、`metrics/`、`export/`、`inference/`、`models/__init__.py` 不在清单中，检查器完全跳过（结构性缺口见 `TD-024`，详见 [tech-debt.md](../todo/tech-debt.md)）。
-- 按文件计，库内**约四成**源码不在分层判定范围内（`models/toy`、`models/__init__.py` 与上述目录）；精确扫描与计数见 `docs/todo/status.md` 的分层检查记录。这表示「R1-R3 通过」不等于全库依赖方向正确。
+- 按文件计，库内部分源码不在分层判定范围内（`models/__init__.py` 与上述目录；测试夹具在 `tests/` 不属于库内）；精确扫描与计数见 `docs/todo/status.md` 的分层检查记录。这表示「R1-R3 通过」不等于全库依赖方向正确。
 - **已登记例外（5 条例外，含 R2）**：`layers.yaml` 的 `exceptions` 段登记 4 条 R3（骨干共享基类、NMS-free 头继承 YOLO 头、losses 子包/顶层共享 base 等）与 **1 条 R2**：`registry → errors`（`BUG-053` 收口 `8c2bad9`）。`registry` 与 `errors` 同属 infrastructure 层（level 4），`errors` 是所有层的共同底座；登记例外后 `registry.py` 恢复直接 `from .errors import RegistryError`，不再用 `from dvisionix import errors as _errors` 绕过。例外命中数/违规数/扫描文件数统一见 [status.md](../todo/status.md)（本页不复制现状数字）。
 
 R1-R3 的判定语义（详见 [`tools/check_layering.py`](../../tools/check_layering.py) 与 `ADR-0003`）：
@@ -62,7 +62,7 @@ R1-R3 的判定语义（详见 [`tools/check_layering.py`](../../tools/check_lay
 | `config/` | YAML 加载与 `_base_` 继承、深合并与 `_delete_`、点号访问、CLI 覆盖、schema 校验（顶层/`training`/`checkpoint` 告警，`model`/`data`/`loss`/`metrics` 子键白名单校验，`BUG-049` fixed；`checkpoint.*` 全量接线与 `data.return_meta` 拒绝、`training.pretrained_backbone` 旧位置兼容，`BUG-050` fixed；`task`/`training.ema` 未知子键仍不校验，`BUG-062`/`BUG-069` open）、`config.resolved.yaml` | `config/config.py`、`config/schema.py`、`config/defaults/*.yaml` |
 | `registry.py` + `errors.py` | 13 个全局注册表与 `Registry.build`（未命中/重复注册/非法构建统一抛 `RegistryError`，含可用名与拼写建议，`BUG-053` fixed）；领域异常族（`ConfigError`/`DatasetSpecError`/`SplitError`/`TaskDataMismatchError`/`CheckpointError`/`RegistryError`/`ExportError`…，均可 `except DVisionixError`） | `registry.py`、`errors.py` |
 | `data/` | `Sample` 契约、`BaseDataset`、DVX 规格与切分（group/session 感知切分 + `SplitResult.fingerprint`/`sample_count` 陈旧校验，`BUG-051` fixed；det 分层按主类+框数）、labelme/folder 解析（伪标签阈值、`image_size_check` 尺寸校验默认 `error`，`BUG-052` fixed；void 像素）、栅格化、原子/几何同步/第三方变换、归一化单一来源 `resolve_normalization`（`BUG-045` fixed）、数据集预设（原生 id → 连续 label 映射）、collate | `data/sample.py`、`data/base.py`、`data/spec/`、`data/parsers/`、`data/transforms/`、`data/presets.py`、`data/collate.py`、`data/dvx_dataset.py` |
-| `models/` | 模型基类与任务能力声明；算子层、骨干、颈部、头、损失、检测器、组合器、后处理原语、教学模型；MaskFormer/Mask2Former `semantic_logits` 概率口径与共享 `maskformer_semantic_probs`（`BUG-027` fixed） | `models/base.py`、`models/layers/`、`models/backbones/`、`models/necks/`、`models/heads/`、`models/losses/`、`models/detectors/`、`models/classifiers/`、`models/segmenters/`、`models/postprocess.py`、`models/toy/` |
+| `models/` | 模型基类与任务能力声明；算子层、骨干、颈部、头、损失、检测器、组合器、后处理原语；MaskFormer/Mask2Former `semantic_logits` 概率口径与共享 `maskformer_semantic_probs`（`BUG-027` fixed）；测试专用模型已移出本包至 `tests/fixtures/` | `models/base.py`、`models/layers/`、`models/backbones/`、`models/necks/`、`models/heads/`、`models/losses/`、`models/detectors/`、`models/classifiers/`、`models/segmenters/`、`models/postprocess.py` |
 | `training/` | 统一 Trainer（per-rank RNG 派生、DDP `drop_last`、`one_cycle` step 级、compile 运行期回退、优化步 EMA 标记、空 loader 边界）、Task 体系、回调（含 `ema_last` 仅 rank0 原子写，`BUG-055` fixed）、优化器/调度器注册表（plateau monitor 构建期校验）、checkpoint 契约、三级契约校验、workdir、装配层（`checkpoint.*` 接线）、检测评估 | `training/trainer.py`、`training/tasks/`、`training/callbacks/`、`training/optim/`、`training/checkpoint.py`、`training/contract.py`、`training/workdir.py`、`training/builder.py`、`training/evaluation.py` |
 | `metrics/` | 原子指标、`MetricCollection`、预设组合、检测/分割/全景评估实现；**多标签指标 `metrics/multilabel.py`**（5 个多标签指标类 + `MultiLabelMetrics` 预设，`BUG-041` fixed）；Panoptic 严格 `>0.5`/COCO SQ（`BUG-038` fixed）、MaskAP 缓存优化（`BUG-039` fixed）、torchmetrics 哨兵清洗（`BUG-040` fixed） | `metrics/base.py`、`metrics/collection.py`、`metrics/{classification,multilabel,segmentation,detection,panoptic}.py`、`metrics/presets.py` |
 | `inference/` | 预处理规格与流水线（`resolve_normalization`/`resolve_preprocess_spec_from_config` 与训练/导出同源，`BUG-045` fixed）、统一 `Results`（`schema_version=1` 与 `load` 校验，`BUG-047` fixed）、三任务 Predictor、结果序列化/可视化 | `inference/preprocess.py`、`inference/results.py`、`inference/predictors.py` |
@@ -76,10 +76,10 @@ R1-R3 的判定语义（详见 [`tools/check_layering.py`](../../tools/check_lay
 
 | 注册表 | 定义处 | 主要注册来源 | 构建入口 | 键风格 |
 |---|---|---|---|---|
-| `MODELS` | `registry.py` | `models/{detectors,classifiers,segmenters,toy}` | `models.build_model` | 类名 + snake_case 双键 |
+| `MODELS` | `registry.py` | `models/{detectors,classifiers,segmenters}` | `models.build_model` | 类名 + snake_case 双键 |
 | `BACKBONES` | `registry.py` | `models/backbones/` | 组合器经 `BACKBONES.build` | 双键 |
 | `NECKS` | `registry.py` | `models/necks/` | 组合器经 `NECKS.build` | 双键 |
-| `HEADS` | `registry.py` | `models/heads/`、`models/toy/detection_head.py` | 组合器经 `HEADS.build` | 双键 |
+| `HEADS` | `registry.py` | `models/heads/` | 组合器经 `HEADS.build` | 双键 |
 | `LAYERS` | `registry.py` | `models/layers/` | `models.layers.build_layer`（norm/激活走 `build_norm_layer`/`build_activation_layer` 的独立名表） | 双键 |
 | `LOSSES` | `registry.py` | `models/losses/` | `models.losses.build_loss(es)` | 双键 |
 | `DATASETS` | `registry.py` | `data/base.py`、`data/presets.py`、`data/datasets/` | `data.build_dataset` | 双键（含多别名） |
@@ -160,7 +160,7 @@ flowchart LR
 | 分层例外先登记再改代码 | `DR-MODEL-01`、`ADR-0003` | 新增例外必须与引入它的代码同一变更；`reason` 必须能说明为什么下沉/注入不可行；R2 例外尤其谨慎（当前仅 `registry → errors` 1 条，`BUG-053` 收口登记）；未命中的过期例外需人工清理 |
 | 新组件成套交付 | `DR-MODEL-02` | 注册 + 可运行配置 + 测试 + 契约更新 + `docs/todo` 状态 |
 | 组件文件组织 | `DR-MODEL-08`、`R7` | 每头/每类一文件；组合器是子包；新增组合模型在对应子包新建文件并导出 |
-| toy 隔离 | `DR-MODEL-09` | 教学模型只放 `models/toy/`，不得与生产组件混放；当前**无机器门禁**，靠评审 |
+| 测试模型隔离 | `DR-MODEL-09` | 测试专用模型只在 `tests/fixtures/` 构建、隔离注册/清理且不打包；正式库不保留 toy 注册；**无独立机器门禁**，由隔离/负向/打包测试与评审覆盖 |
 | decode 统一契约 | `DR-MODEL-03` | 前两个位置参数必须是 `(preds, image_hw)`，并接受 `score_threshold`/`iou_threshold`/`max_detections`；由 `tests/test_model_contracts.py` 门禁 |
 | 能力声明优先序 | `DR-MODEL-11` | `supported_tasks` 优先于 `task_type`；类属性不得被实例属性覆盖 |
 | `input_style`/`needs_batch` 契约 | `DR-MODEL-04`、`DR-MODEL-05` | 多尺度头自声明 `input_style="multi_scale"`（官方多尺度检测头自 v2.1 起全部声明，`BUG-023` fixed）；`strides` 与特征层数在构建期交叉校验；需要 `batch` 的模型声明 `needs_batch=True` |
@@ -210,7 +210,7 @@ flowchart LR
 **其他缺口**
 
 - 分层机器检查只覆盖 `models` 子树与基础设施；`data/`、`training/`、`config/`、`metrics/`、`export/`、`inference/` 无 R1-R3 约束（约四成文件），跨层耦合可能漂移（`TD-024`）。
-- `models/toy` 隔离、`R4`-`R7` 的语义约束没有任何机器门禁，只靠评审与专项测试。
+- `tests/fixtures` 测试模型隔离、`R4`-`R7` 的语义约束没有独立机器门禁，只靠评审与专项测试（`DR-MODEL-09` 已有隔离/负向/打包测试覆盖）。
 - 导出面缺口：部分公开数据集预设未在 `dvisionix.data` 顶层导出；`dvisionix.models.__all__` 曾有重复导出项；根包不导出 `LAYERS`/`EXPORTERS`/`OPTIMIZERS`/`SCHEDULERS`。
 - `decode` 的**数值**契约只覆盖部分检测器（`TD-026`），签名门禁不等于标签/坐标对应关系正确；`DetectionPredictor` 未剥包装（`BUG-065` open）。
 - **P2 新增缺口（open，暂缓）**：`metrics/multilabel.py` 已纳入注册/导出，但 `check_docs` 尚未实现 inventory→契约覆盖检查（`BUG-075`）；`tools/benchmark.py` 无测试、`tools/` 不在覆盖率门禁（`BUG-073`）；`.gitignore` 未覆盖 `<repo>/project/data`（`BUG-074`）；ADE20K 预设目录布局与官方不符（`BUG-071`）；`hparam_search` 默认把 `runs/` 写进仓库（`BUG-072`）；`task`/`training.ema`/`scheduler` 子键仍不校验（`BUG-062`/`BUG-069`/`TD-050`）。

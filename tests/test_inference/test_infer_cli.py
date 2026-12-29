@@ -3,7 +3,7 @@
 # 用途: tools/infer.py 命令行入口测试（P4-B）。
 """``tools/infer.py`` 命令行入口测试。
 
-用 toy ``SimpleCNN`` + 纯 state_dict checkpoint + 最小配置，在 tmp 目录中
+用测试夹具 ``IsolatedSimpleCNN`` + 纯 state_dict checkpoint + 最小配置，在 tmp 目录中
 端到端跑一遍 ``main()``（通过 monkeypatch ``sys.argv`` 注入参数），
 验证 JSON / 可视化产物的数量与基本内容。
 """
@@ -16,7 +16,7 @@ import cv2
 import numpy as np
 import torch
 
-from dvisionix.models import SimpleCNN
+from tests.fixtures.isolated_models import IsolatedSimpleCNN
 from tools.infer import main
 
 #: 测试用输入图片边长
@@ -28,7 +28,7 @@ _NUM_CLASSES = 3
 _CONFIG_TEXT = """\
 task_type: classification
 model:
-  type: simple_cnn
+  type: isolated_simple_cnn
   num_classes: 3
 data:
   image_size: 32
@@ -50,7 +50,7 @@ def _prepare_cli_inputs(tmp_path):
         cv2.imwrite(str(input_dir / f"sample_{index}.png"), image)
 
     checkpoint = tmp_path / "model.pt"
-    torch.save(SimpleCNN(num_classes=_NUM_CLASSES).state_dict(), checkpoint)
+    torch.save(IsolatedSimpleCNN(num_classes=_NUM_CLASSES).state_dict(), checkpoint)
 
     config = tmp_path / "config.yaml"
     config.write_text(_CONFIG_TEXT, encoding="utf-8")

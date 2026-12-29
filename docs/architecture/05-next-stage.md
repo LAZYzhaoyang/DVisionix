@@ -3,7 +3,7 @@
 > 状态: 生效（2026-12-28 负责人确认的目标架构；不是已交付功能或发布计划）
 > 受众: 实现团队 / 测试团队 / maintainer / agent
 > 更新触发: 负责人变更范围、跨模块边界、分期依赖或验收口径时由架构维护者更新；实施 PR 落地后补充对应契约和证据链接
-> 相关: [需求基线](../requirements.md)、[ADR-0016 草稿](../decisions/0016-next-stage-boundaries.md)、[现行架构](00-overview.md)、[现行契约](../contracts/README.md)、[路线图](../todo/roadmap.md)
+> 相关: [需求基线](../requirements.md)、[ADR-0016](../decisions/0016-next-stage-boundaries.md)、[现行架构](00-overview.md)、[现行契约](../contracts/README.md)、[路线图](../todo/roadmap.md)
 
 ## 1. 从哪里开始
 

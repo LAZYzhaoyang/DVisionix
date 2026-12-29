@@ -22,8 +22,8 @@ import pytest
 import torch
 from torch.utils.data import DataLoader
 
-from dvisionix.models import SimpleCNN
 from dvisionix.training import Callback, ClassificationTask, ModelCheckpoint, Trainer
+from tests.fixtures.isolated_models import IsolatedSimpleCNN
 
 NUM_CLASSES = 3
 IMAGE_SIZE = 32
@@ -44,8 +44,8 @@ class _DS(torch.utils.data.Dataset):
         return {"image": self.images[index], "label": self.labels[index]}
 
 
-def _model() -> SimpleCNN:
-    return SimpleCNN(num_classes=NUM_CLASSES, in_channels=3)
+def _model() -> IsolatedSimpleCNN:
+    return IsolatedSimpleCNN(num_classes=NUM_CLASSES, in_channels=3)
 
 
 def _callbacks(work_dir: str, monitor: str = "val_loss"):

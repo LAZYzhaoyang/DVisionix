@@ -170,6 +170,7 @@ preprocess=None, topk=5, **kwargs)`；`topk<1` → `ConfigError`。后处理：
 |---|---|
 | 输入 | `--input` 为单文件或目录；目录**递归**收集 `.jpg/.jpeg/.png/.bmp`（大小写不敏感）并按路径排序；目录无图或路径不存在 → `FileNotFoundError` |
 | 必填 | `--config` / `--checkpoint` / `--input` / `--output`；`task_type` 取 `--task-type` 或配置 `task_type`，都没有 → `ConfigError`；配置无 `model` → `ConfigError`；checkpoint 不存在 → `FileNotFoundError` |
+| 配置模型 | 默认/演示配置已改用内置 MobileNetV3 / MiT / YOLO（检测显式 `yolo_detection`）；CLI 按同一配置构建模型，推理 API、阈值优先级与结果语义不变；旧测试模型注册无兼容层 |
 | 预处理 | `image_size` / `class_names` 取 `data.image_size`（缺省 224）/ `data.classes`；`data.mean/std` 经 `resolve_preprocess_spec_from_config` 与训练/导出同源，构造 `PreprocessPipeline(spec)`；预测器与 `from_checkpoint` 复用推理库实现，CLI 不重复前后处理（`BUG-045` fixed@61fc886） |
 | 阈值优先级 | 显式 CLI（新增 `--score-threshold` / `--iou-threshold` / `--mask-threshold` / `--max-detections`）> 配置 `task.{score_threshold,iou_threshold,mask_threshold,max_detections}` > 预测器默认值；只下发当前任务预测器接受的键；显式 CLI 指定了该任务不支持参数或取值非法 → `ConfigError`（`BUG-047` fixed@bea8bc3；实现 `resolve_predictor_thresholds`） |
 | 输出路径 | 目录输入镜像输入相对目录：`output/<相对目录>/<stem>.json`（`--save-vis` 同样镜像 `_vis.jpg` 并建父目录）；单文件与单层目录输入保持 `output/<stem>.json`（兼容旧布局）；同一相对目录同 stem 不同扩展名（如 `a/x.jpg` 与 `a/x.png`）在写盘前 `ConfigError`，不静默覆盖（`plan_output_paths`）；`--save-json` 默认开、`--no-save-json` 关闭；stdout 打印 `[i/N] path` 与汇总 |

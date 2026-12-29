@@ -424,7 +424,7 @@ def _validate_model_section(model: Any, warnings: List[str], registries: Dict[st
     # 模型段不接受 **kwargs 兜底：第一方模型的 **kwargs 会静默丢弃未知键（BUG-049 根因）
     extra_allowed = set(MODEL_KEYS)
     if "type" not in model and "_name_" not in model:
-        extra_allowed.add("name")  # 旧写法：``model: {name: simple_cnn}``
+        extra_allowed.add("name")  # 旧写法：``model: {name: linear_classifier}``
     _check_component_params(
         model,
         "model",

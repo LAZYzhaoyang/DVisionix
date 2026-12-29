@@ -10,12 +10,12 @@ import pytest
 import torch
 from torch.utils.data import DataLoader
 
-from dvisionix.models import SimpleCNN
 from dvisionix.training import (
     ClassificationTask,
     EarlyStopping,
     Trainer,
 )
+from tests.fixtures.isolated_models import IsolatedSimpleCNN
 
 
 class _TinyDataset(torch.utils.data.Dataset):
@@ -55,7 +55,7 @@ class TestAMPSmoke:
     def test_amp_cpu_falls_back(self):
         trainer = _make_trainer(amp=True)
         assert trainer.scaler is None  # CPU 不启用 GradScaler
-        model = SimpleCNN(num_classes=3, in_channels=3)
+        model = IsolatedSimpleCNN(num_classes=3, in_channels=3)
         result = trainer.fit(model)
         assert result["global_step"] > 0
 
@@ -65,7 +65,7 @@ class TestGradientAccumulation:
 
     def test_accum_reduces_optimizer_steps(self):
         trainer = _make_trainer(accumulate_grad_batches=2)
-        model = SimpleCNN(num_classes=3, in_channels=3)
+        model = IsolatedSimpleCNN(num_classes=3, in_channels=3)
         result = trainer.fit(model)
         # 数据集 8 / batch 2 = 4 个 batch，accum=2 => 2 次 optimizer.step()
         assert result["global_step"] == 2
@@ -75,8 +75,8 @@ class TestSeedReproducibility:
     """相同 seed 应得到相同的最终参数。"""
 
     def test_same_seed_same_weights(self):
-        model_a = SimpleCNN(num_classes=3, in_channels=3)
-        model_b = SimpleCNN(num_classes=3, in_channels=3)
+        model_a = IsolatedSimpleCNN(num_classes=3, in_channels=3)
+        model_b = IsolatedSimpleCNN(num_classes=3, in_channels=3)
         # 起点对齐
         model_b.load_state_dict(model_a.state_dict())
 
@@ -98,7 +98,7 @@ class TestResume:
             es = EarlyStopping(monitor="val_loss", patience=100)
 
             trainer = _make_trainer(callbacks=[es])
-            model = SimpleCNN(num_classes=3, in_channels=3)
+            model = IsolatedSimpleCNN(num_classes=3, in_channels=3)
             trainer.fit(model)
 
             saved_best = es.best_value
@@ -110,7 +110,7 @@ class TestResume:
             # 新 trainer 从 checkpoint 恢复
             es2 = EarlyStopping(monitor="val_loss", patience=100)
             trainer2 = _make_trainer(callbacks=[es2])
-            model2 = SimpleCNN(num_classes=3, in_channels=3)
+            model2 = IsolatedSimpleCNN(num_classes=3, in_channels=3)
             # 手动挂 optimizer 后再 load（模拟真实流程）
             opt_cfg = trainer2.task.configure_optimizers(model2)
             trainer2.model = model2.to(trainer2.device)
@@ -152,7 +152,7 @@ class TestWeightedAggregation:
             device="cpu",
             log_interval=999,
         )
-        model = SimpleCNN(num_classes=3, in_channels=3)
+        model = IsolatedSimpleCNN(num_classes=3, in_channels=3)
         trainer.fit(model)
         # 主要验证不抛异常且 global_step 正确（2 batch => 2 步）
         assert trainer.global_step == 2

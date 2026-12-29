@@ -24,7 +24,7 @@
 - 项目 conda 环境；ONNX 导出与校验需 `onnx` + `onnxruntime`（`pip install -e .[export]`，或 `.[full]`）。
 - `dynamo` 后端额外需要 **手动** `pip install onnxscript`（未进 extras，LIM-020）；`simplify=True` 需要手动 `pip install onnxsim`。
 - **checkpoint**：`tools/export.py` 用 `torch.load(weights_only=not trusted)`；完整 Trainer checkpoint（`best.pt`/`last.pt`）**必须 `--trusted`**，纯 state_dict 可不加（DR-ART-08）。配置/训练产物里的完整 checkpoint 自 v2.0.2 起是 **schema v2**（新增 `history`/`history_epochs`）：导出侧只读取 `model_state_dict`，不受影响；外部工具/旧加载器自行解析 checkpoint 时请按 `schema_version` 升级（v1 旧文件仍可被 Trainer 读取，历史视为空）。
-- `--config` 必须与训练一致（模型结构 / `num_classes` / `in_channels`）；导出只读 `model` / `data.image_size` / `data.mean` / `data.std` / `task_type`，**不构建数据集**，`data.spec` 占位路径不影响导出。
+- `--config` 必须与训练一致（模型结构 / `num_classes` / 输入通道）；导出只读 `model` / `data.image_size` / `data.mean` / `data.std` / `task_type`，**不构建数据集**，`data.spec` 占位路径不影响导出。默认/演示配置已改用内置 MobileNetV3 / MiT / YOLO（检测显式 `yolo_detection`），导出按同一配置构建模型；`model.in_channels` 缺省仍按 3 处理（非 3 通道模型请显式提供）。
 - **sidecar 预处理与训练/推理同源（P2 起，`BUG-045` fixed）**：`data.mean/std` 现在是训练实际消费的归一化（此前训练预设固定 ImageNet、只有 sidecar 读配置）；导出 `resolve_export_spec`、训练 `build_transforms`、推理 `resolve_preprocess_spec_from_config` 都走同一 `resolve_normalization`。未配置回退 ImageNet；非法 `mean/std` 构建期 `ConfigError`。**旧 checkpoint 不记录归一化**：隔离加载时（没有原配置）只能回退 ImageNet——需显式提供 `data.mean/std`（`TD-046`）；历史自定义 mean/std 实验结论不可比。
 - 预处理规格的语义见 [12-inference.md](12-inference.md)（`PreprocessSpec` 是 sidecar 的 `preprocess` 字段）。
 

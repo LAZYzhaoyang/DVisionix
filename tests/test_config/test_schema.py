@@ -12,7 +12,7 @@ def _base_config():
     return {
         "task_type": "classification",
         "experiment_name": "exp",
-        "model": {"name": "simple_cnn", "num_classes": 4},
+        "model": {"name": "isolated_simple_cnn", "num_classes": 4},
         "data": {"image_size": 32},
         "training": {"num_epochs": 2, "batch_size": 16},
     }

@@ -31,7 +31,7 @@ from dvisionix.export import (
     build_exporter,
 )
 from dvisionix.inference import PreprocessSpec
-from dvisionix.models import SimpleCNN
+from tests.fixtures.isolated_models import IsolatedSimpleCNN
 
 try:
     import onnx  # noqa: F401
@@ -187,7 +187,7 @@ def test_build_exporter_onnx_forwards_kwargs():
     """build_exporter 按注册名构建并透传构造参数。"""
     exporter = build_exporter(
         "onnx",
-        SimpleCNN(num_classes=4),
+        IsolatedSimpleCNN(num_classes=4),
         input_shape=(3, 32, 32),
         device="cpu",
         task_type="classification",
@@ -202,7 +202,7 @@ def test_build_exporter_onnx_forwards_kwargs():
 def test_build_exporter_unknown_format_raises_config_error():
     """未知格式必须抛 ConfigError，且消息列出全部已注册格式。"""
     with pytest.raises(ConfigError) as excinfo:
-        build_exporter("not-a-format", SimpleCNN(num_classes=4))
+        build_exporter("not-a-format", IsolatedSimpleCNN(num_classes=4))
     message = str(excinfo.value)
     assert "onnx" in message
     assert "tensorrt" in message
@@ -211,14 +211,14 @@ def test_build_exporter_unknown_format_raises_config_error():
 @pytest.mark.unit
 def test_build_exporter_tensorrt_placeholder():
     """tensorrt 可被构建为占位导出器。"""
-    exporter = build_exporter("tensorrt", SimpleCNN(num_classes=4))
+    exporter = build_exporter("tensorrt", IsolatedSimpleCNN(num_classes=4))
     assert isinstance(exporter, TensorRTExporter)
 
 
 @pytest.mark.unit
 def test_tensorrt_export_not_implemented(tmp_path):
     """TensorRT 扩展点的 export 必须显式抛 NotImplementedError。"""
-    exporter = build_exporter("tensorrt", SimpleCNN(num_classes=4))
+    exporter = build_exporter("tensorrt", IsolatedSimpleCNN(num_classes=4))
     with pytest.raises(NotImplementedError, match="TensorRT"):
         exporter.export(os.path.join(str(tmp_path), "model.trt"))
 
@@ -234,7 +234,7 @@ def test_base_exporter_verify_not_implemented():
             raise NotImplementedError
 
     with pytest.raises(NotImplementedError, match="verify"):
-        StubExporter(SimpleCNN(num_classes=4)).verify("stub.bin")
+        StubExporter(IsolatedSimpleCNN(num_classes=4)).verify("stub.bin")
 
 
 # ---------------------------------------------------------------------------
@@ -252,7 +252,7 @@ def test_onnx_export_returns_export_result(tmp_path):
         "scale": 1.0 / 255.0,
     }
     exporter = ONNXExporter(
-        SimpleCNN(num_classes=4),
+        IsolatedSimpleCNN(num_classes=4),
         input_shape=(3, 32, 32),
         device="cpu",
         task_type="classification",
@@ -286,7 +286,7 @@ def test_onnx_export_returns_export_result(tmp_path):
 def test_onnx_export_preprocess_defaults_to_imagenet(tmp_path):
     """未显式给 normalize 时，按契约使用 ImageNet 均值/标准差与 1/255 缩放。"""
     exporter = ONNXExporter(
-        SimpleCNN(num_classes=3),
+        IsolatedSimpleCNN(num_classes=3),
         input_shape=(3, 32, 32),
         device="cpu",
         task_type="classification",
@@ -304,7 +304,7 @@ def test_onnx_export_explicit_preprocess_wins(tmp_path):
     """显式传入的 preprocess 优先于 task_type 推断。"""
     spec = PreprocessSpec(task_type="detection", image_size=64)
     exporter = ONNXExporter(
-        SimpleCNN(num_classes=3),
+        IsolatedSimpleCNN(num_classes=3),
         input_shape=(3, 32, 32),
         device="cpu",
         task_type="classification",
@@ -317,7 +317,7 @@ def test_onnx_export_explicit_preprocess_wins(tmp_path):
 @pytest.mark.unit
 def test_onnx_export_without_task_type_has_no_preprocess(tmp_path):
     """既未显式传 preprocess、也没有 task_type 时，preprocess 为 None。"""
-    exporter = ONNXExporter(SimpleCNN(num_classes=3), input_shape=(3, 32, 32), device="cpu")
+    exporter = ONNXExporter(IsolatedSimpleCNN(num_classes=3), input_shape=(3, 32, 32), device="cpu")
     result = exporter.export(os.path.join(str(tmp_path), "no_prep.onnx"))
     assert result.preprocess is None
 
@@ -327,7 +327,7 @@ def test_onnx_metadata_contains_export_result(tmp_path):
     """metadata_props 含 dvisionix_export，且原有 normalize_* / output_path_map 保留。"""
     output_path = os.path.join(str(tmp_path), "metadata.onnx")
     exporter = ONNXExporter(
-        SimpleCNN(num_classes=3),
+        IsolatedSimpleCNN(num_classes=3),
         input_shape=(3, 32, 32),
         device="cpu",
         task_type="classification",
@@ -362,7 +362,7 @@ def test_onnx_metadata_contains_export_result(tmp_path):
 def test_onnx_verify_returns_report_and_backfills_result(tmp_path):
     """verify 返回 VerifyReport，逐输出明细正确，并回填 parity_max_abs_diff。"""
     exporter = ONNXExporter(
-        SimpleCNN(num_classes=4),
+        IsolatedSimpleCNN(num_classes=4),
         input_shape=(3, 32, 32),
         device="cpu",
         task_type="classification",

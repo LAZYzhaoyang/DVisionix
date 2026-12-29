@@ -43,7 +43,7 @@ def _config(**overrides) -> dict:
     """最小合法分类配置（可直接被 Config.validate_schema 接受）。"""
     payload = {
         "task_type": "classification",
-        "model": {"type": "simple_cnn", "num_classes": 4, "in_channels": 3},
+        "model": {"type": "isolated_simple_cnn", "num_classes": 4, "in_channels": 3},
         "data": {"image_size": 32, "dataset": "synthetic"},
         "training": {"num_epochs": 1, "batch_size": 2},
     }
@@ -64,11 +64,11 @@ def _validate(payload) -> list:
 class TestUnknownSubkeysRaise:
     def test_model_typo_raises(self):
         with pytest.raises(ConfigError, match="num_class"):
-            _validate(_config(model={"type": "simple_cnn", "num_class": 4}))
+            _validate(_config(model={"type": "isolated_simple_cnn", "num_class": 4}))
 
     def test_model_typo_hint_suggests_correct_key(self):
         with pytest.raises(ConfigError) as excinfo:
-            _validate(_config(model={"type": "simple_cnn", "num_class": 4}))
+            _validate(_config(model={"type": "isolated_simple_cnn", "num_class": 4}))
         assert "num_classes" in (excinfo.value.hint or "")
 
     def test_data_typo_raises(self):
@@ -170,7 +170,7 @@ class TestComponentSelectorErrors:
     def test_unknown_model_type_raises_with_hint(self):
         with pytest.raises(ConfigError) as excinfo:
             _validate(_config(model={"type": "no_such_model", "num_classes": 3}))
-        assert "simple_cnn" in (excinfo.value.hint or "")
+        assert "isolated_simple_cnn" in (excinfo.value.hint or "")
 
     def test_missing_model_type_raises(self):
         with pytest.raises(ConfigError, match="type"):
@@ -251,7 +251,9 @@ class TestDynamicWhitelistAcceptsRealParams:
     def test_model_level_extension_key_on_model_is_still_error(self):
         """模型类虽声明 **kwargs，但第一方模型的 **kwargs 会静默丢弃 → 仍然报错。"""
         with pytest.raises(ConfigError, match="unused_key"):
-            _validate(_config(model={"type": "simple_cnn", "num_classes": 4, "unused_key": 1}))
+            _validate(
+                _config(model={"type": "isolated_simple_cnn", "num_classes": 4, "unused_key": 1})
+            )
 
 
 # ---------------------------------------------------------------------------
@@ -345,7 +347,7 @@ def test_fresh_process_validate_schema_catches_typo_without_manual_imports():
         "from dvisionix.config import Config\n"
         "from dvisionix.errors import ConfigError\n"
         "payload = {'task_type': 'classification',\n"
-        "            'model': {'type': 'simple_cnn', 'num_class': 4}}\n"
+        "            'model': {'type': 'linear_classifier', 'num_class': 4}}\n"
         "try:\n"
         "    Config(payload).validate_schema('classification')\n"
         "except ConfigError:\n"

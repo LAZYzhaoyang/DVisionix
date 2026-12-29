@@ -56,7 +56,7 @@ loss: {type: "yolo_detection"}      # LOSSES
 
 | 注册名 | 说明 / 用途 |
 |---|---|
-| `sequential_backbone` | 用 `LAYERS` 配置列表拼装的 CNN；教学、快速验证、自定义小骨干 |
+| `sequential_backbone` | 用 `LAYERS` 配置列表拼装的 CNN；轻量、快速验证、自定义小骨干 |
 | `convnext_backbone` | ConvNeXt（stem stride 4 + 4 stage，输出 stride 4/8/16/32），通用检测/分割 |
 | `convnextv2_backbone` | ConvNeXtV2（GRN 替代 LayerScale）；GRN 已按官方公式实现（含 identity、`beta` 加性、零初始化恒等；`BUG-017` fixed）→ 历史 ConvNeXtV2 训练曲线/权重不可比 |
 | `cspdarknet_backbone` | YOLOv5 风格 CSPDarknet（输出 stride 8/16/32/64），YOLO 系检测 |
@@ -137,7 +137,8 @@ loss: {type: "yolo_detection"}      # LOSSES
 | `multi_task_classifier` | 共享骨干 + 每任务分类头，按样本路由（见 [10-task-classification-multitask.md](10-task-classification-multitask.md)） |
 | `segmentation_model` | 骨干 + 可选 neck + 分割头（含 MaskFormer 系 full 模式） |
 | `swin_unet` | Swin-UNet 组合器（骨干 + 解码器） |
-| `simple_cnn` / `simple_segmentation` / `grid_detection` | `models/toy` 教学模型，仅演示/快速验证，禁止用于生产（DR-MODEL-09） |
+
+> 已退出的历史 Toy 模型（`simple_cnn`/`simple_segmentation`/`grid_detection`）与 `DetHead` 不再注册/导出，无兼容层；测试所需载体是 `tests/fixtures/isolated_models.py` 的 `Isolated*` 夹具（`isolated_*` 独立键，只在测试作用域注册/清理，不进入 `MODELS`/生产配置/发行物，`DR-MODEL-09`）。
 
 ### 4.8 损失（`LOSSES`）
 
@@ -147,7 +148,7 @@ loss: {type: "yolo_detection"}      # LOSSES
 | 对比学习 | `info_nce`（SimCLR） |
 | 蒸馏 | `distillation`、`feature_distill` |
 | 检测基础组件 | `giou`、`ciou`、`l1_box`、`objectness`、`sigmoid_focal` |
-| 检测整体损失 | `fcos_detection`、`retinanet_detection`、`yolo_detection`、`yolo_v9_detection`、`yolo_v10_detection`、`detr_detection`、`dino_detection`、`centernet_detection`、`grid_detection` |
+| 检测整体损失 | `fcos_detection`、`retinanet_detection`、`yolo_detection`、`yolo_v9_detection`、`yolo_v10_detection`、`detr_detection`、`dino_detection`、`centernet_detection`、`grid_detection`（`GridDetectionLoss` 共享实现与裸 `DetectionTask` 默认损失保留） |
 | 分割 | `dice`、`combined_segmentation`、`maskformer_loss` |
 
 ### 4.9 指标（`METRICS`）

@@ -23,7 +23,7 @@ import torch.nn as nn
 
 from dvisionix.export import ONNXExporter
 from dvisionix.export.onnx_exporter import _flatten_outputs
-from dvisionix.models import SimpleCNN
+from tests.fixtures.isolated_models import IsolatedSimpleCNN
 
 try:
     import onnxruntime  # noqa: F401
@@ -113,14 +113,14 @@ class TestFlattenOutputs:
 @pytest.mark.unit
 class TestModelStatePreservation:
     def test_construction_does_not_mutate_model(self):
-        model = SimpleCNN(num_classes=3, in_channels=3)
+        model = IsolatedSimpleCNN(num_classes=3, in_channels=3)
         model.train()
         ONNXExporter(model, input_shape=(3, 32, 32))
         assert model.training is True, "构造导出器不得改变调用者模型的 train/eval 状态"
 
     @pytest.mark.skipif(not HAS_ONNX, reason="onnx 未安装")
     def test_export_restores_training_mode(self, tmp_path):
-        model = SimpleCNN(num_classes=3, in_channels=3)
+        model = IsolatedSimpleCNN(num_classes=3, in_channels=3)
         model.train()
         exporter = ONNXExporter(model, input_shape=(3, 32, 32))
         exporter.export(os.path.join(str(tmp_path), "m.onnx"))
@@ -145,14 +145,14 @@ class TestModelStatePreservation:
 @pytest.mark.unit
 def test_dynamo_rejects_dynamic_axes(tmp_path):
     """dynamo 导出用 dynamic_shapes，必须显式拒绝而不是静默忽略 dynamic_axes。"""
-    exporter = ONNXExporter(SimpleCNN(num_classes=3), input_shape=(3, 32, 32))
+    exporter = ONNXExporter(IsolatedSimpleCNN(num_classes=3), input_shape=(3, 32, 32))
     with pytest.raises(ValueError, match="dynamic_axes"):
         exporter.export(os.path.join(str(tmp_path), "d.onnx"), backend="dynamo", dynamic_batch=True)
 
 
 @pytest.mark.unit
 def test_invalid_backend_raises(tmp_path):
-    exporter = ONNXExporter(SimpleCNN(num_classes=3), input_shape=(3, 32, 32))
+    exporter = ONNXExporter(IsolatedSimpleCNN(num_classes=3), input_shape=(3, 32, 32))
     with pytest.raises(ValueError, match="backend"):
         exporter.export(os.path.join(str(tmp_path), "x.onnx"), backend="nope")
 
@@ -166,7 +166,7 @@ def test_invalid_backend_raises(tmp_path):
 class TestOrtVerification:
     def test_classification_roundtrip(self, tmp_path):
         path = os.path.join(str(tmp_path), "cls.onnx")
-        exporter = ONNXExporter(SimpleCNN(num_classes=4), input_shape=(3, 32, 32))
+        exporter = ONNXExporter(IsolatedSimpleCNN(num_classes=4), input_shape=(3, 32, 32))
         exporter.export(path)
         assert exporter.verify(path, num_samples=2)
 
@@ -214,7 +214,7 @@ class TestOrtVerification:
         import numpy as np
 
         path = os.path.join(str(tmp_path), "dyn.onnx")
-        exporter = ONNXExporter(SimpleCNN(num_classes=4), input_shape=(3, 32, 32))
+        exporter = ONNXExporter(IsolatedSimpleCNN(num_classes=4), input_shape=(3, 32, 32))
         exporter.export(path, dynamic_batch=True)
 
         session = onnxruntime.InferenceSession(path, providers=["CPUExecutionProvider"])

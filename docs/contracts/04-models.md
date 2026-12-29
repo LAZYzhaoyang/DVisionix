@@ -266,14 +266,28 @@ DINO 训练态去噪契约（`BUG-005` fixed@52a621b，`DR-MODEL-05`）：
 | 解码 | `decode(preds, image_hw, **kwargs)` 委托给 head；head 无 `decode` → `NotImplementedError` |
 | 已知偏差 | 无（`BUG-027` fixed@4b9822a：`semantic_logits` 统一为概率图，见 `C-MOD-22`；`BUG-044` fixed@b5427bf：`full` 模式输出经推理链路由 `SegmentationPredictor` 按 dict 分派解码，见 `07-inference.md`）；Mask2Former 多尺度融合与全背景 NaN 回退见 `C-MOD-21` |
 
-#### C-MOD-19 教学模型 toy 隔离
+#### C-MOD-19 测试模型与生产边界
 
-- `dvisionix.models.toy`：`SimpleCNN` / `SimpleSegmentationModel` / `GridDetectionModel` /
-  `DetHead`，仅用于演示与快速验证；前三个注册到 `MODELS`（注册名 `simple_cnn` /
-  `simple_segmentation` / `grid_detection`），`DetHead` 不单独注册。
-- 隔离规则：教学模型不得混入组件化子包；生产路径使用 `LinearClassifier` /
-  `SegmentationModel` / 检测器（`DR-MODEL-09`）。
-- 无机器门禁：当前仅靠文件组织与评审保证，规则待补测试（TD）。
+- **正式库不保留测试模型或 Toy 注册**：`dvisionix.models.toy` 模块、`MODELS` 的
+  `SimpleCNN`/`simple_cnn`、`SimpleSegmentationModel`/`simple_segmentation`、
+  `GridDetectionModel`/`grid_detection` 与 `HEADS` 的 `DetHead`/`det_head` 已退出，
+  `dvisionix.models` 不再公开导出，也不提供旧注册/权重兼容层。
+- **测试专用模型只在测试夹具**：定义在 `tests/fixtures/isolated_models.py`，使用
+  `isolated_*` 独立注册键，由测试作用域临时注册并在结束/失败/子进程路径清理；
+  `tests/` 不进入 wheel/sdist，夹具不进入生产注册表/官方配置/发行物；测试不得 import
+  `dvisionix.models.toy` 或将夹具当作生产模型（`DR-MODEL-09`）。
+- **正式能力保留**：生产路径使用 `LinearClassifier` / `SegmentationModel` /
+  `YOLODetector` / `FCOSDetector` 等；默认/演示配置使用内置 MobileNetV3 / MiT /
+  `sequential_backbone`+`PANet`+YOLO（检测显式 `yolo_detection`）。`GridAssigner`/
+  `GridDetectionLoss`（`LOSSES["GridDetectionLoss"]`/`["grid_detection"]`）与 FCOS
+  （`fcos_detection`）继续保留；裸 `DetectionTask(loss=None)` 默认损失仍为
+  `GridDetectionLoss`。
+- **测试锁定**：`tests/test_models/test_isolated_fixtures.py`、
+  `tests/test_models/test_isolated_fixture_ownership.py`、
+  `tests/test_config/test_production_configs.py`、
+  `tests/test_registry/test_registry.py::test_removed_toy_exports_and_registrations`
+  与 `tests/test_packaging.py::test_distributions_contain_no_retired_toy_module` 共同覆盖
+  隔离/清理、六配置、负向退出与不打包；无独立 AST 机器门禁，仍靠测试与评审。
 
 ### 2.7 构建入口与顶层导出
 
@@ -328,7 +342,7 @@ DINO 训练态去噪契约（`BUG-005` fixed@52a621b，`DR-MODEL-05`）：
 | 组件数值语义 | v2.1 批次对齐官方语义：可变形注意力联合 softmax、GRN identity、Swin mask/RPB、CircleLoss 余弦输入、ViT 非方形、PANet 同 stride、Mask2Former 全层/NaN 回退、AdaFace batch=1 → 见 `C-MOD-21`；MaskFormer/Mask2Former 语义概率图与 P2 损失已知缺口 → 见 `C-MOD-22` | `BUG-016`~`BUG-027`、`BUG-058`/`060`/`066`/`067`/`068` |
 | forward 纯净 | 只返回原始预测，不做后处理 | `DR-MODEL-07` |
 | 组合器构建 | 一律经 Registry，组合器每类一文件 | `DR-MODEL-08` |
-| toy 隔离 | 教学模型不进组件化子包，也不作为生产默认 | `DR-MODEL-09` |
+| 测试模型隔离 | 测试专用模型只在 `tests/fixtures/` 构建，独立注册/清理、不进生产注册/配置/发行物；正式共享损失/FCOS 保留 | `DR-MODEL-09` |
 | 注册命名 | 类名 + snake_case 双键、重复注册报错、选择器优先级 | `DR-MODEL-10` |
 | 能力声明 | `supported_tasks` 优先于 `task_type`，类属性不被实例覆盖 | `DR-MODEL-11` |
 | 惰性导入 | 组件注册由子包导入触发；新增文件必须挂到可导入链上 | `DR-MODEL-12` |

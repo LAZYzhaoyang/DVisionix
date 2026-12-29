@@ -56,7 +56,7 @@ def _make_config(**overrides) -> Config:
     config = {
         "task_type": "classification",
         "experiment_name": "bug030_metric_forms",
-        "model": {"type": "simple_cnn", "num_classes": 4, "in_channels": 3},
+        "model": {"type": "isolated_simple_cnn", "num_classes": 4, "in_channels": 3},
         "data": {
             "dataset": "synthetic",
             "image_size": 32,
@@ -133,7 +133,7 @@ class TestBuildTaskCfg:
         cfg = Config(
             {
                 "task_type": "detection",
-                "model": {"type": "grid_detection", "num_classes": 3, "in_channels": 3},
+                "model": {"type": "isolated_grid_detection", "num_classes": 3, "in_channels": 3},
                 "data": {"dataset": "synthetic", "image_size": 32},
                 "training": {"num_epochs": 1},
                 "loss": {"type": "grid_detection"},

@@ -47,7 +47,7 @@ _NUM_CLASSES = 3
 _CLASSIFICATION_CONFIG = """\
 task_type: classification
 model:
-  type: simple_cnn
+  type: isolated_simple_cnn
   num_classes: 3
 data:
   image_size: 32
@@ -90,7 +90,7 @@ def _write_image(path, color=(10, 20, 30), size=(_IMAGE_SIZE, _IMAGE_SIZE)):
 
 
 def _classification_setup(tmp_path):
-    """写出分类配置与同构 SimpleCNN 纯 state_dict checkpoint。"""
+    """写出分类配置与同构 IsolatedSimpleCNN 纯 state_dict checkpoint。"""
     config_path = tmp_path / "config.yaml"
     config_path.write_text(_CLASSIFICATION_CONFIG, encoding="utf-8")
     cfg = Config.from_yaml(str(config_path))
@@ -105,7 +105,7 @@ def _detection_config_text(score_threshold, iou_threshold, max_detections):
     return (
         "task_type: detection\n"
         "model:\n"
-        "  type: grid_detection\n"
+        "  type: isolated_grid_detection\n"
         "  num_classes: 3\n"
         "  in_channels: 3\n"
         "data:\n"

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 # 作者: Zhaoyang Li
-# 用途: 检测任务组件（单阶段网格检测器，配合 GridDetectionModel）。
-"""检测任务组件（单阶段网格检测器，配合 GridDetectionModel）。"""
+# 用途: 检测任务组件（单阶段检测器任务封装）。
+"""检测任务组件（默认损失 GridDetectionLoss，兼容 YOLO / FCOS 等检测器）。"""
 
 from typing import Any, Dict, Optional
 

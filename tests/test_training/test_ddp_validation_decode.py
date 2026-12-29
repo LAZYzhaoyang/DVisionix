@@ -27,8 +27,9 @@ import torch
 import torch.distributed as dist
 import torch.multiprocessing as mp
 
-from dvisionix.models import GridDetectionModel, build_model
+from dvisionix.models import build_model
 from dvisionix.training import DetectionTask, MaskFormerTask
+from tests.fixtures.isolated_models import IsolatedGridDetectionModel
 
 WORLD_SIZE = 2
 NUM_CLASSES = 3
@@ -111,7 +112,7 @@ class _DecodeTrackingMixin:
         return super().decode(*args, **kwargs)
 
 
-class _TrackingDetectionModel(_DecodeTrackingMixin, GridDetectionModel):
+class _TrackingDetectionModel(_DecodeTrackingMixin, IsolatedGridDetectionModel):
     """带 decode 计数的检测模型。"""
 
 
@@ -162,7 +163,7 @@ def test_detection_training_step_reads_needs_batch_from_unwrapped_model():
     否则 DINO 这类去噪检测器在 DDP 下会静默丢掉 batch 上下文（前向退化为无 GT）。
     """
 
-    class _NeedsBatchModel(GridDetectionModel):
+    class _NeedsBatchModel(IsolatedGridDetectionModel):
         needs_batch = True
 
         def __init__(self):
@@ -212,6 +213,12 @@ def _free_port() -> int:
 def _gloo_worker(rank: int, world_size: int, port: int, queue) -> None:
     """glue 子进程：用真实 DDP 包装模型，跑检测 / MaskFormer 的验证步。"""
     try:
+        from tests.fixtures.isolated_models import (
+            register_isolated_models,
+            unregister_isolated_models,
+        )
+
+        register_isolated_models()
         os.environ["MASTER_ADDR"] = "127.0.0.1"
         os.environ["MASTER_PORT"] = str(port)
         os.environ["RANK"] = str(rank)
@@ -221,7 +228,7 @@ def _gloo_worker(rank: int, world_size: int, port: int, queue) -> None:
         device = torch.device("cpu")
 
         det_model = torch.nn.parallel.DistributedDataParallel(
-            GridDetectionModel(num_classes=NUM_CLASSES)
+            IsolatedGridDetectionModel(num_classes=NUM_CLASSES)
         )
         det_out = DetectionTask(num_classes=NUM_CLASSES).validation_step(
             det_model, _detection_batch(), device
@@ -246,6 +253,7 @@ def _gloo_worker(rank: int, world_size: int, port: int, queue) -> None:
             {"ok": False, "error": f"{type(exc).__name__}: {exc}", "tb": traceback.format_exc()}
         )
     finally:
+        unregister_isolated_models()
         if dist.is_initialized():
             dist.destroy_process_group()
 

@@ -13,7 +13,7 @@ import torch
 
 
 class GridAssigner:
-    """中心点网格分配器（配合 GridDetectionModel / GridDetectionLoss 使用）。
+    """中心点网格分配器（配合 GridDetectionLoss 使用）。
 
     规则：GT 框中心落入的网格单元为正样本；一个单元允许多个 GT（后写覆盖）。
     """

@@ -377,7 +377,7 @@ def main(argv=None):
         raise ConfigError(
             "配置缺少 model 段",
             hint="在 YAML 中提供 model: {type: ..., num_classes: ...}，"
-            "例如 model: {type: simple_cnn, num_classes: 3}",
+            "例如 model: {type: linear_classifier, num_classes: 3, backbone: {...}, head: {...}}",
         )
     if not os.path.isfile(args.checkpoint):
         raise FileNotFoundError(f"checkpoint 不存在: {args.checkpoint}")

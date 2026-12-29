@@ -1,12 +1,10 @@
-# 检测端到端 demo 配置（继承检测默认配置）
+# 检测端到端 demo 配置（继承检测默认配置；模型/损失由默认配置与 model.num_classes 注入）
 _base_: "../../dvisionix/config/defaults/detection.yaml"
 
 experiment_name: "demo_synthetic_det"
 
 model:
-  type: "grid_detection"
   num_classes: 3
-  in_channels: 3
 
 data:
   dataset: "synthetic"

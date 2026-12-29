@@ -134,9 +134,9 @@ def test_single_stage_detector_scaffold():
     det = SingleStageDetector(
         backbone={"type": "sequential_backbone", "stages": STAGES, "features_only": True},
         neck={"type": "fpn", "out_channels": 32},
-        head={"type": "det_head", "num_classes": 3},
+        head={"type": "isolated_det_head", "num_classes": 3},
     )
-    out = det(torch.randn(1, 3, 64, 64))  # det_head 取最后一层 1/8
+    out = det(torch.randn(1, 3, 64, 64))  # isolated_det_head 取最后一层 1/8
     assert out.shape[1] == 5 + 3
     assert det.num_classes == 3
     with pytest.raises(NotImplementedError):

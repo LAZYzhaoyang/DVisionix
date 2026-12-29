@@ -41,7 +41,7 @@
 | `reset_metrics` / `to_device` | — | 重置指标 / 按 `self.non_blocking` 递归搬运 batch |
 | `state_dict` / `load_state_dict` | 可选 | 有可学习内部状态（如线性头）时实现，才进 checkpoint 的 `task_state_dict` |
 
-**默认值**：`loss`/`metrics` 为 `None` 时任务自己决定默认（内置任务在 `__init__` 里设默认，见下表）；`optimizer_cfg` 默认 `{"type":"adam","lr":1e-3}`，`scheduler_cfg` 默认 `{"type":"reduce_on_plateau","monitor":"val_loss"}`。内置任务的默认损失/指标：`ClassificationTask`→CrossEntropy / accuracy 等预设；`DetectionTask`→`GridDetectionLoss`（**注意：它只配 toy `GridDetectionModel`**，组件化检测器必须在配置里显式改 `loss`）/ 检测 mAP 预设；`SegmentationTask`→`CrossEntropy(ignore_index=255)` / mIoU+像素准确率；`MaskFormerTask`→`MaskFormerLoss` / mask AP（`panoptic=True` 另加 PQ/SQ/RQ）。
+**默认值**：`loss`/`metrics` 为 `None` 时任务自己决定默认（内置任务在 `__init__` 里设默认，见下表）；`optimizer_cfg` 默认 `{"type":"adam","lr":1e-3}`，`scheduler_cfg` 默认 `{"type":"reduce_on_plateau","monitor":"val_loss"}`。内置任务的默认损失/指标：`ClassificationTask`→CrossEntropy / accuracy 等预设；`DetectionTask`→`GridDetectionLoss`（**裸任务默认损失保留；YOLO/FCOS 等组件化检测器必须在配置里显式写 `loss`，默认/演示检测配置已显式使用 `yolo_detection`**）/ 检测 mAP 预设；`SegmentationTask`→`CrossEntropy(ignore_index=255)` / mIoU+像素准确率；`MaskFormerTask`→`MaskFormerLoss` / mask AP（`panoptic=True` 另加 PQ/SQ/RQ）。
 
 ## 4. 最小自定义任务（示例为最小形态）
 
@@ -97,7 +97,11 @@ task_type: classification
 task:
   type: "MyClassificationTask"
   num_classes: 4
-model: {type: "simple_cnn", num_classes: 4, in_channels: 3}
+model:
+  type: "linear_classifier"
+  num_classes: 4
+  backbone: {type: "mobilenetv3_backbone", features_only: false, width_mult: 0.5}
+  head: {type: "cls_head"}
 data: {dataset: "synthetic", image_size: 32, num_samples: 8, val_samples: 4}
 training: {num_epochs: 1, batch_size: 4, device: "cpu", num_workers: 0, early_stopping: {enabled: false}}
 checkpoint: {save_dir: "checkpoints", monitor: "val_loss", mode: "min"}
@@ -152,7 +156,7 @@ python tools/train.py --config my_task.yaml --work-dir /tmp/my_task --force
 - 常见错配与修复（错误消息都带“发生了什么 + 提示”）：
 
 ```text
-任务 SegmentationTask 与模型 SimpleCNN 不匹配：模型声明的任务能力为 ['classification']，
+任务 SegmentationTask 与模型 LinearClassifier 不匹配：模型声明的任务能力为 ['classification']，
 任务要求的能力为 ['segmentation']，两者没有交集。
 提示：请让模型支持 ['segmentation'] 之一（设置模型的 task_type 或 supported_tasks），
 或改用与模型能力 ['classification'] 匹配的任务；并检查配置中的 task.type 与 model.type 是否配对。

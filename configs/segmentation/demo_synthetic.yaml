@@ -1,12 +1,10 @@
-# 分割端到端 demo 配置（继承分割默认配置）
+# 分割端到端 demo 配置（继承分割默认配置；head 类别数由 model.num_classes 注入）
 _base_: "../../dvisionix/config/defaults/segmentation.yaml"
 
 experiment_name: "demo_synthetic_seg"
 
 model:
-  type: "simple_segmentation"
   num_classes: 3
-  in_channels: 3
 
 data:
   dataset: "synthetic"

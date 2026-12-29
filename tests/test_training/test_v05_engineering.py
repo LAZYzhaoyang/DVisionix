@@ -9,10 +9,11 @@ import pytest
 
 torch = pytest.importorskip("torch")
 
-from dvisionix.models import SimpleCNN, build_model
+from dvisionix.models import build_model
 from dvisionix.models.losses import DistillationLoss, MaskFormerLoss
 from dvisionix.registry import LOSSES
 from dvisionix.training import EMA, ClassificationTask, DistillCallback, ModelCheckpoint, Trainer
+from tests.fixtures.isolated_models import IsolatedSimpleCNN
 
 STAGES = [
     {"type": "conv_norm_act", "in_channels": 3, "out_channels": 16, "stride": 2},
@@ -41,7 +42,7 @@ def test_ema_callback_trains():
     trainer = Trainer(
         task, _loader(), _loader(), callbacks=[ema], max_epochs=1, device="cpu", log_interval=999
     )
-    trainer.fit(SimpleCNN(num_classes=3))
+    trainer.fit(IsolatedSimpleCNN(num_classes=3))
     assert len(ema.shadow) > 0
 
 
@@ -56,7 +57,7 @@ def test_history_csv_exported(tmp_path):
         device="cpu",
         log_interval=999,
     )
-    trainer.fit(SimpleCNN(num_classes=3))
+    trainer.fit(IsolatedSimpleCNN(num_classes=3))
     csv_path = os.path.join(tmp_path, "history.csv")
     assert os.path.exists(csv_path)
     assert "train_loss" in open(csv_path, encoding="utf-8").read()
@@ -74,7 +75,7 @@ def test_checkpoint_retention(tmp_path):
     trainer = Trainer(
         task, _loader(), _loader(), callbacks=[ckpt], max_epochs=4, device="cpu", log_interval=999
     )
-    trainer.fit(SimpleCNN(num_classes=3))
+    trainer.fit(IsolatedSimpleCNN(num_classes=3))
     epoch_files = [f for f in os.listdir(tmp_path) if f.startswith("epoch=")]
     assert 2 <= len(epoch_files) <= 2  # max_epoch_checkpoints 上限
 
@@ -87,7 +88,7 @@ def test_distill_loss_and_callback():
     out = loss(student, labels, teacher_logits=teacher)
     assert torch.isfinite(out)
     assert "DistillationLoss" in LOSSES
-    teacher_model = SimpleCNN(num_classes=3)
+    teacher_model = IsolatedSimpleCNN(num_classes=3)
     cb = DistillCallback(teacher=teacher_model, temperature=4.0)
     assert cb.temperature == 4.0
 

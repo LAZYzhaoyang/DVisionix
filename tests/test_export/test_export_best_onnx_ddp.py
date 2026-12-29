@@ -30,7 +30,7 @@ if ROOT not in sys.path:
 torch = pytest.importorskip("torch")
 
 from dvisionix.config import Config
-from dvisionix.models import SimpleCNN
+from tests.fixtures.isolated_models import IsolatedSimpleCNN
 
 IMAGE_SIZE = 32
 NUM_CLASSES = 3
@@ -41,7 +41,7 @@ def _make_cfg() -> Config:
         {
             "task_type": "classification",
             "model": {
-                "type": "simple_cnn",
+                "type": "isolated_simple_cnn",
                 "num_classes": NUM_CLASSES,
                 "in_channels": 3,
             },
@@ -54,7 +54,7 @@ def _write_best_checkpoint(work_dir: str) -> str:
     ckpt_dir = os.path.join(work_dir, "checkpoints")
     os.makedirs(ckpt_dir, exist_ok=True)
     best_pt = os.path.join(ckpt_dir, "best.pt")
-    model = SimpleCNN(num_classes=NUM_CLASSES, in_channels=3)
+    model = IsolatedSimpleCNN(num_classes=NUM_CLASSES, in_channels=3)
     torch.save({"model_state_dict": model.state_dict()}, best_pt)
     return best_pt
 
@@ -164,17 +164,19 @@ _WORKER_SCRIPT = textwrap.dedent("""
 
     sys.path.insert(0, os.environ["DVX_REPO_ROOT"])
     from dvisionix.config import Config
+    from tests.fixtures.isolated_models import isolated_model_registry
     from tools import train as train_tool
 
-    cfg = Config(
-        {
-            "task_type": "classification",
-            "model": {"type": "simple_cnn", "num_classes": 3, "in_channels": 3},
-            "data": {"image_size": 32},
-        }
-    )
     work_dir = os.environ["DVX_WORK_DIR"]
-    result = train_tool.export_best_onnx(cfg, work_dir)
+    with isolated_model_registry():
+        cfg = Config(
+            {
+                "task_type": "classification",
+                "model": {"type": "isolated_simple_cnn", "num_classes": 3, "in_channels": 3},
+                "data": {"image_size": 32},
+            }
+        )
+        result = train_tool.export_best_onnx(cfg, work_dir)
     with open(
         os.path.join(work_dir, f"rank{os.environ['RANK']}_result.json"), "w", encoding="utf-8"
     ) as handle:
@@ -264,7 +266,7 @@ def test_gloo_two_ranks_only_rank0_writes_onnx(tmp_path):
     feed = {input_name: torch.randn(1, 3, IMAGE_SIZE, IMAGE_SIZE).numpy()}
     ort_output = session.run(None, feed)[0]
 
-    model = SimpleCNN(num_classes=NUM_CLASSES, in_channels=3)
+    model = IsolatedSimpleCNN(num_classes=NUM_CLASSES, in_channels=3)
     state = torch.load(os.path.join(work_dir, "checkpoints", "best.pt"), map_location="cpu")
     model.load_state_dict(state["model_state_dict"])
     model.eval()

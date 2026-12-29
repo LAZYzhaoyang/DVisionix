@@ -34,7 +34,6 @@ import torch
 from torch.utils.data import DataLoader, Dataset
 
 from dvisionix.errors import ConfigError
-from dvisionix.models import SimpleCNN
 from dvisionix.training import (
     Callback,
     ClassificationTask,
@@ -43,6 +42,7 @@ from dvisionix.training import (
     build_scheduler,
 )
 from dvisionix.training.trainer import _unwrap_module
+from tests.fixtures.isolated_models import IsolatedSimpleCNN
 
 NUM_CLASSES = 3
 IMAGE_SIZE = 32
@@ -113,9 +113,9 @@ class _LRRecorder(Callback):
         self.epoch_end_lrs.append(float(trainer.optimizer.param_groups[0]["lr"]))
 
 
-def _new_model(seed: int = 1) -> SimpleCNN:
+def _new_model(seed: int = 1) -> IsolatedSimpleCNN:
     torch.manual_seed(seed)
-    return SimpleCNN(num_classes=NUM_CLASSES, in_channels=3)
+    return IsolatedSimpleCNN(num_classes=NUM_CLASSES, in_channels=3)
 
 
 def _one_cycle_task(max_lr: float = 0.05, **scheduler_extra):
@@ -667,7 +667,7 @@ def test_compile_first_forward_failure_falls_back_to_eager(tmp_path, monkeypatch
     warnings_text = "\n".join(logger.warnings())
     assert "torch.compile" in warnings_text and "回退 eager" in warnings_text
     # 2) 参数/优化器引用保持有效：权重确实被更新，优化器仍指向同一批参数
-    assert isinstance(_unwrap_module(trainer.model), SimpleCNN)
+    assert isinstance(_unwrap_module(trainer.model), IsolatedSimpleCNN)
     changed = any(
         not torch.equal(param, initial_params[name])
         for name, param in _unwrap_module(trainer.model).named_parameters()
@@ -753,7 +753,7 @@ def test_compile_normal_path_keeps_wrapper_and_checkpoint_contract(tmp_path, mon
     assert wrappers and wrappers[0].calls >= len(loader), "正常路径应走编译包装前向"
     assert trainer._compile_fallback_active() is True
     assert not any("回退 eager" in msg for msg in logger.warnings())
-    assert isinstance(_unwrap_module(trainer.model), SimpleCNN)
+    assert isinstance(_unwrap_module(trainer.model), IsolatedSimpleCNN)
     ckpt_path = os.path.join(str(tmp_path), "normal.pt")
     trainer.save_checkpoint(ckpt_path)
     state = torch.load(ckpt_path, map_location="cpu", weights_only=False)["model_state_dict"]
@@ -764,7 +764,7 @@ def test_compile_normal_path_keeps_wrapper_and_checkpoint_contract(tmp_path, mon
 def test_compile_forward_failure_and_eager_failure_raises_clear_error(tmp_path, monkeypatch):
     """回退 eager 后仍失败：给出同时含 compile/eager 原因的明确 RuntimeError，不静默。"""
 
-    class _BadModel(SimpleCNN):
+    class _BadModel(IsolatedSimpleCNN):
         def forward(self, x, labels=None):
             raise ValueError("model op broken in eager too")
 
@@ -841,6 +841,12 @@ def _ddp_loader() -> DataLoader:
 
 def _ddp_one_cycle_worker(rank: int, world_size: int, port: int, queue) -> None:
     try:
+        from tests.fixtures.isolated_models import (
+            register_isolated_models,
+            unregister_isolated_models,
+        )
+
+        register_isolated_models()
         os.environ["MASTER_ADDR"] = "127.0.0.1"
         os.environ["MASTER_PORT"] = str(port)
         os.environ["RANK"] = str(rank)
@@ -888,6 +894,7 @@ def _ddp_one_cycle_worker(rank: int, world_size: int, port: int, queue) -> None:
             }
         )
     finally:
+        unregister_isolated_models()
         import torch.distributed as dist
 
         if dist.is_initialized():
@@ -896,6 +903,12 @@ def _ddp_one_cycle_worker(rank: int, world_size: int, port: int, queue) -> None:
 
 def _ddp_compile_fallback_worker(rank: int, world_size: int, port: int, queue) -> None:
     try:
+        from tests.fixtures.isolated_models import (
+            register_isolated_models,
+            unregister_isolated_models,
+        )
+
+        register_isolated_models()
         os.environ["MASTER_ADDR"] = "127.0.0.1"
         os.environ["MASTER_PORT"] = str(port)
         os.environ["RANK"] = str(rank)
@@ -948,6 +961,7 @@ def _ddp_compile_fallback_worker(rank: int, world_size: int, port: int, queue) -
             }
         )
     finally:
+        unregister_isolated_models()
         import torch.distributed as dist
 
         if dist.is_initialized():

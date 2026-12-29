@@ -31,8 +31,8 @@ pytestmark = [
 def test_ddp_smoke_train_and_metrics():
     from torch.utils.data import DataLoader
 
-    from dvisionix.models import SimpleCNN
     from dvisionix.training import ClassificationTask, Trainer
+    from tests.fixtures.isolated_models import IsolatedSimpleCNN
 
     if not dist.is_initialized():
         dist.init_process_group(backend="nccl")
@@ -52,7 +52,7 @@ def test_ddp_smoke_train_and_metrics():
 
     task = ClassificationTask(num_classes=3)
     trainer = Trainer(task, loader, loader, max_epochs=1, strategy="ddp", seed=42, log_interval=999)
-    model = SimpleCNN(num_classes=3, in_channels=3)
+    model = IsolatedSimpleCNN(num_classes=3, in_channels=3)
     result = trainer.fit(model)
     if rank == 0:
         last = result["history"][-1]

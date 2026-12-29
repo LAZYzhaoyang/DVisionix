@@ -20,8 +20,8 @@ import pytest
 import torch
 from torch.utils.data import DataLoader
 
-from dvisionix.models import SimpleCNN
 from dvisionix.training import EMA, ClassificationTask, Trainer
+from tests.fixtures.isolated_models import IsolatedSimpleCNN
 
 _CUDA_AVAILABLE = torch.cuda.is_available()
 NUM_CLASSES = 3
@@ -64,7 +64,7 @@ def test_ema_gpu_resume_runs_batches_after_cpu_checkpoint(tmp_path):
         log_interval=999,
         callbacks=[first_ema],
     )
-    first.fit(SimpleCNN(num_classes=NUM_CLASSES, in_channels=3))
+    first.fit(IsolatedSimpleCNN(num_classes=NUM_CLASSES, in_channels=3))
     first.save_checkpoint(ckpt_path)
 
     # 模拟 resume 的真实加载路径：checkpoint 被 map_location="cpu" 读回，
@@ -89,7 +89,7 @@ def test_ema_gpu_resume_runs_batches_after_cpu_checkpoint(tmp_path):
         resume_from=ckpt_path,
         callbacks=[resumed_ema],
     )
-    result = resumed.fit(SimpleCNN(num_classes=NUM_CLASSES, in_channels=3))
+    result = resumed.fit(IsolatedSimpleCNN(num_classes=NUM_CLASSES, in_channels=3))
 
     # 从 epoch 0 的 checkpoint 续训 → 只跑 epoch 1（2 个 train/val batch）
     assert result["current_epoch"] == 1, "resume 后应只跑第二个 epoch"

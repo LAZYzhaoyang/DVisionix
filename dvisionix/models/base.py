@@ -3,8 +3,7 @@
 # 用途: 模型基类与任务类型契约。
 """模型基类与任务类型契约。
 
-教学模型（SimpleCNN / SimpleSegmentationModel / GridDetectionModel）已迁移到
-``dvisionix.models.toy``，本文件只保留 ``BaseModel`` 契约与组件装配共享工具
+本文件只保留 ``BaseModel`` 契约与组件装配共享工具
 （如多尺度头 ``in_channels_list`` 解析，`DR-MODEL-04`）。
 """
 

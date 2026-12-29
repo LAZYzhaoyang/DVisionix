@@ -28,9 +28,9 @@ import textwrap
 import pytest
 import torch
 
-from dvisionix.models import SimpleCNN
 from dvisionix.training.callbacks import EarlyStopping
 from dvisionix.training.trainer import CHECKPOINT_SCHEMA_VERSION, _unwrap_module
+from tests.fixtures.isolated_models import IsolatedSimpleCNN
 
 NUM_CLASSES = 3
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -103,9 +103,9 @@ class _StubTrainer:
 # ---------------------------------------------------------------------------
 # 工具
 # ---------------------------------------------------------------------------
-def _make_model(seed: int = 0) -> SimpleCNN:
+def _make_model(seed: int = 0) -> IsolatedSimpleCNN:
     torch.manual_seed(seed)
-    return SimpleCNN(num_classes=NUM_CLASSES, in_channels=3)
+    return IsolatedSimpleCNN(num_classes=NUM_CLASSES, in_channels=3)
 
 
 def _state_of(model: torch.nn.Module):
@@ -240,7 +240,11 @@ _WORKER_SCRIPT = textwrap.dedent("""
 
     sys.path.insert(0, os.environ["DVX_REPO_ROOT"])
 
-    from dvisionix.models import SimpleCNN
+    from tests.fixtures.isolated_models import (
+        IsolatedSimpleCNN,
+        register_isolated_models,
+        unregister_isolated_models,
+    )
     from dvisionix.training.callbacks import EarlyStopping
     from dvisionix.training.trainer import _unwrap_module
 
@@ -281,8 +285,9 @@ _WORKER_SCRIPT = textwrap.dedent("""
         world_size=int(os.environ["WORLD_SIZE"]),
     )
     try:
+        register_isolated_models()
         torch.manual_seed(0)
-        model = SimpleCNN(num_classes=3, in_channels=3)
+        model = IsolatedSimpleCNN(num_classes=3, in_channels=3)
         # 真实 DDP 包装：state_dict 键带 module. 前缀（BUG-029 的触发条件）
         ddp_model = torch.nn.parallel.DistributedDataParallel(model)
         unwrapped = _unwrap_module(ddp_model)
@@ -334,6 +339,7 @@ _WORKER_SCRIPT = textwrap.dedent("""
             )
         dist.barrier()
     finally:
+        unregister_isolated_models()
         dist.destroy_process_group()
     """)
 

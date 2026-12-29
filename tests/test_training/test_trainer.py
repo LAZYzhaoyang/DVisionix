@@ -12,7 +12,6 @@ import pytest
 import torch
 from torch.utils.data import DataLoader
 
-from dvisionix.models import SimpleCNN
 from dvisionix.training import (
     BaseTask,
     ClassificationTask,
@@ -20,6 +19,7 @@ from dvisionix.training import (
     ProgressBar,
     Trainer,
 )
+from tests.fixtures.isolated_models import IsolatedSimpleCNN
 
 
 class TestTaskSystem:
@@ -30,7 +30,7 @@ class TestTaskSystem:
         task = ClassificationTask(num_classes=10, learning_rate=1e-3)
 
         # 测试 configure_optimizers
-        model = SimpleCNN(num_classes=10)
+        model = IsolatedSimpleCNN(num_classes=10)
         opt_config = task.configure_optimizers(model)
         assert "optimizer" in opt_config
         assert "lr_scheduler" in opt_config
@@ -165,7 +165,7 @@ class TestTrainer:
         train_loader = DataLoader(train_dataset, batch_size=4, shuffle=True)
         val_loader = DataLoader(val_dataset, batch_size=4)
 
-        model = SimpleCNN(num_classes=10)
+        model = IsolatedSimpleCNN(num_classes=10)
         task = ClassificationTask(num_classes=10)
 
         trainer = Trainer(

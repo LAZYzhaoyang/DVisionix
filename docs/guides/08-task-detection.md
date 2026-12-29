@@ -148,7 +148,7 @@ boxes, scores, labels = model.decode(preds, (64, 64), score_threshold=0.05,
                                      iou_threshold=0.5, max_detections=100)
 ```
 
-`tools/train.py` 会在检测任务且 `loss.num_classes` 缺失时自动注入 `model.num_classes`；`DetectionTask` 的默认损失是 toy `GridDetectionLoss`，**组件化检测器必须在配置里显式写 `loss`**。
+`tools/train.py` 会在检测任务且 `loss.num_classes` 缺失时自动注入 `model.num_classes`；`DetectionTask` 的默认损失仍是 `GridDetectionLoss`（共享实现保留），**YOLO/FCOS 等组件化检测器必须在配置里显式写 `loss`（默认/演示检测配置显式使用 `yolo_detection`）**。
 
 ## 6. `decode()` 统一契约与实现位置（`DR-MODEL-03`）
 

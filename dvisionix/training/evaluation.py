@@ -31,7 +31,7 @@ def evaluate_detection(
     """
     在数据集上评估检测模型的 mAP。
 
-    要求 model 实现 decode(preds, image_hw, ...) 方法（如 GridDetectionModel），
+    要求 model 实现 decode(preds, image_hw, ...) 方法（如 YOLODetector / FCOSDetector），
     data_loader 使用 detection_collate（batch 含 image / boxes / labels 列表）。
 
     Returns:

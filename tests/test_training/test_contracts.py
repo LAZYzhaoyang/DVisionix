@@ -27,12 +27,7 @@ from torch.utils.data import DataLoader
 from dvisionix.data import CustomDataset, DVXDataset, DVXDatasetSpec
 from dvisionix.data.spec import ParseConfig, SplitConfig, TaskSpec
 from dvisionix.errors import TaskDataMismatchError, TaskModelMismatchError
-from dvisionix.models import (
-    GridDetectionModel,
-    MultiTaskClassifier,
-    SimpleCNN,
-    SimpleSegmentationModel,
-)
+from dvisionix.models import MultiTaskClassifier
 from dvisionix.models.base import BaseModel, model_task_types
 from dvisionix.training import (
     BaseTask,
@@ -47,6 +42,10 @@ from dvisionix.training import (
 )
 from dvisionix.training.contract import check_batch_fields, check_task_data, check_task_model
 from dvisionix.training.tasks import MultiTaskClassificationTask
+from tests.fixtures.isolated_models import (
+    IsolatedGridDetectionModel,
+    IsolatedSimpleCNN,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -199,9 +198,13 @@ class TestModelTaskTypes:
         assert model_task_types(Plain()) == ()
 
     def test_existing_models_keep_declaration(self):
-        assert model_task_types(SimpleCNN(num_classes=3)) == ("classification",)
-        assert model_task_types(SimpleSegmentationModel(num_classes=3)) == ("segmentation",)
-        assert model_task_types(GridDetectionModel(num_classes=3)) == ("detection",)
+        """生产默认模型保留各自任务能力声明（Toy 退出后改由正式默认模型锁定）。"""
+        from dvisionix.config import Config
+        from dvisionix.models import build_model
+
+        for task in ("classification", "detection", "segmentation"):
+            model = build_model(Config.from_default(task).model.to_dict())
+            assert model_task_types(model) == (task,)
 
     def test_class_level_task_type_declaration_is_respected(self):
         """子类用类属性声明 task_type 时，``super().__init__()`` 不应把它覆盖成 None。"""
@@ -329,14 +332,14 @@ class TestTaskModelContract:
     def test_classification_model_with_segmentation_task_raises(self):
         """分类模型 + 分割任务：必须在训练前报 TaskModelMismatchError。"""
         task = SegmentationTask(num_classes=3)
-        model = SimpleCNN(num_classes=3, in_channels=3)
+        model = IsolatedSimpleCNN(num_classes=3, in_channels=3)
 
         with pytest.raises(TaskModelMismatchError) as excinfo:
             check_task_model(task, model)
 
         message = str(excinfo.value)
         assert "SegmentationTask" in message
-        assert "SimpleCNN" in message
+        assert "IsolatedSimpleCNN" in message
         assert "classification" in message  # 模型声明的能力
         assert "segmentation" in message  # 任务要求的能力
         assert "提示" in message  # 包含修复建议
@@ -344,14 +347,14 @@ class TestTaskModelContract:
     def test_detection_model_with_classification_task_raises(self):
         """检测模型 + 分类任务：必须在训练前报 TaskModelMismatchError。"""
         task = ClassificationTask(num_classes=3)
-        model = GridDetectionModel(num_classes=3)
+        model = IsolatedGridDetectionModel(num_classes=3)
 
         with pytest.raises(TaskModelMismatchError) as excinfo:
             check_task_model(task, model)
 
         message = str(excinfo.value)
         assert "ClassificationTask" in message
-        assert "GridDetectionModel" in message
+        assert "IsolatedGridDetectionModel" in message
         assert "detection" in message
         assert "classification" in message
         assert "提示" in message
@@ -360,7 +363,7 @@ class TestTaskModelContract:
         """DVX 数据集 num_classes 与模型不一致：报 TaskDataMismatchError。"""
         dataset = _make_dvx_classification_dataset(tmp_path)  # 2 类
         task = ClassificationTask(num_classes=3)
-        model = SimpleCNN(num_classes=3, in_channels=3)
+        model = IsolatedSimpleCNN(num_classes=3, in_channels=3)
 
         with pytest.raises(TaskDataMismatchError) as excinfo:
             check_task_model(task, model, dataset)
@@ -373,7 +376,9 @@ class TestTaskModelContract:
     def test_matching_passes(self, tmp_path):
         """分类任务 + 分类模型 + 同类 DVX 数据集：放行。"""
         dataset = _make_dvx_classification_dataset(tmp_path)  # 2 类
-        check_task_model(ClassificationTask(num_classes=2), SimpleCNN(num_classes=2), dataset)
+        check_task_model(
+            ClassificationTask(num_classes=2), IsolatedSimpleCNN(num_classes=2), dataset
+        )
         check_task_data(ClassificationTask(num_classes=2), dataset)
 
     def test_undeclared_task_capabilities_skip_model_check(self):
@@ -384,7 +389,7 @@ class TestTaskModelContract:
 
         task = UndeclaredTask(num_classes=3)
         # 检测模型也不报错：任务没有声明任何能力，无从判断
-        check_task_model(task, GridDetectionModel(num_classes=3))
+        check_task_model(task, IsolatedGridDetectionModel(num_classes=3))
 
 
 class TestMultiTaskNumClassesContract:
@@ -555,7 +560,7 @@ class TestTrainerWiring:
             log_interval=999,
         )
         with pytest.raises(TaskModelMismatchError):
-            trainer.fit(SimpleCNN(num_classes=3, in_channels=3))
+            trainer.fit(IsolatedSimpleCNN(num_classes=3, in_channels=3))
         assert trainer.model is None, "校验必须发生在 _wrap_model 之前"
         assert trainer.global_step == 0, "校验失败时不得进入训练循环"
 
@@ -578,7 +583,7 @@ class TestTrainerWiring:
             log_interval=999,
         )
         with pytest.raises(TaskDataMismatchError, match="label"):
-            trainer.fit(SimpleCNN(num_classes=3, in_channels=3))
+            trainer.fit(IsolatedSimpleCNN(num_classes=3, in_channels=3))
         assert trainer.global_step == 0, "字段校验必须发生在第一次优化器步进之前"
 
     def test_fit_accepts_matching_non_dvx_dataset(self):
@@ -591,7 +596,7 @@ class TestTrainerWiring:
             device="cpu",
             log_interval=999,
         )
-        result = trainer.fit(SimpleCNN(num_classes=3, in_channels=3))
+        result = trainer.fit(IsolatedSimpleCNN(num_classes=3, in_channels=3))
         assert result["global_step"] > 0
 
 

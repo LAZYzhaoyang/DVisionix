@@ -9,7 +9,6 @@ import torch
 from torch.utils.data import DataLoader
 
 from dvisionix.config import Config
-from dvisionix.models import SimpleCNN
 from dvisionix.training import (
     ClassificationTask,
     ModelCheckpoint,
@@ -19,6 +18,7 @@ from dvisionix.training import (
     find_latest_run,
     resolve_work_dir,
 )
+from tests.fixtures.isolated_models import IsolatedSimpleCNN
 
 
 class _TinyDS(torch.utils.data.Dataset):
@@ -96,7 +96,7 @@ def test_auto_resume_roundtrip(tmp_path):
         log_interval=999,
         seed=42,
     )
-    model1 = SimpleCNN(num_classes=3, in_channels=3)
+    model1 = IsolatedSimpleCNN(num_classes=3, in_channels=3)
     t1.fit(model1)
     last_pt = os.path.join(ckpt_dir, "last.pt")
     assert os.path.exists(last_pt)
@@ -112,7 +112,7 @@ def test_auto_resume_roundtrip(tmp_path):
         resume_from=last_pt,
         seed=42,
     )
-    model2 = SimpleCNN(num_classes=3, in_channels=3)
+    model2 = IsolatedSimpleCNN(num_classes=3, in_channels=3)
     result = t2.fit(model2)
     assert t2.current_epoch == 2  # 续训完成后停在最后一个 epoch（epoch 1、2）
     # BUG-028：history 在 resume 后是「首 session + 续训 session」的合并结果

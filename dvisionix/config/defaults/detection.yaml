@@ -4,17 +4,34 @@ _base_: "base.yaml"
 task_type: "detection"
 
 model:
-  type: "grid_detection"
+  type: "yolo"
   num_classes: 3
-  in_channels: 3
-  width: 64
+  backbone:
+    type: "sequential_backbone"
+    features_only: true
+    stages:
+      - {type: conv_norm_act, in_channels: 3, out_channels: 16, stride: 4}
+      - {type: conv_norm_act, in_channels: 16, out_channels: 32, stride: 2}
+      - [
+          {type: conv_norm_act, in_channels: 32, out_channels: 64, stride: 2},
+          {type: csp_layer, in_channels: 64, out_channels: 64, num_blocks: 2},
+        ]
+      - [
+          {type: conv_norm_act, in_channels: 64, out_channels: 128, stride: 2},
+          {type: csp_layer, in_channels: 128, out_channels: 128, num_blocks: 2},
+        ]
+  neck:
+    type: "panet"
+    out_channels: 64
+  head:
+    type: "yolo_head"
+    strides: [4, 8, 16, 32]
 
 loss:
-  type: "grid_detection"
+  type: "yolo_detection"
   # num_classes 由入口按 model.num_classes 自动注入
-  obj_weight: 1.0
-  box_weight: 5.0
-  cls_weight: 1.0
+  strides: [4, 8, 16, 32]
+  topk: 13
 
 data:
   root: "./data"

@@ -55,7 +55,7 @@
 | [ADR-0014](0014-release-gates.md) | 发布门禁：测试 / tag-版本一致性 / sdist 内容契约 / 发行物版本 | 生效 | [.github/workflows/release.yml](../../.github/workflows/release.yml)、[MANIFEST.in](../../MANIFEST.in)、[tests/test_packaging.py](../../tests/test_packaging.py)、`docs/todo/tech-debt.md`（`TD-028`）、ADR-0010 |
 | [ADR-0015](0015-v2.1-p2-correctness-fixes.md) | v2.1 P2 正确性修复与语义变更 | 生效 | [CHANGELOG.md](../../CHANGELOG.md)、`docs/todo/bugs.md`（P2 18 条）、`contracts/`、`domain/`、`guides/`、`TD-043`…`TD-054`、`BUG-056`…`BUG-082`、[real-data-audit.md](../todo/real-data-audit.md) |
 
-> 待维护者确认：[ADR-0016](0016-next-stage-boundaries.md)（草稿）记录[下一阶段实施交接](../architecture/05-next-stage.md)的取舍，尚未替代现行契约。
+> 2026-12-28 负责人授权登记：[ADR-0016](0016-next-stage-boundaries.md) **生效**，记录[下一阶段实施交接](../architecture/05-next-stage.md)的目标边界；仅确认目标边界，S0 的测试模型退出/默认配置切换已按批准实施并通过独立验收（2026-12-28，证据包相对标识 `delivery-evidence/S0/review-BC/S0-BC-r3-final-review.md`），不扩大为 S1 API/DVX 规格审批，旧 DVX 当前支持、训练核心与发布计划不变；具体变更仍需另行评审/批准，不替代现行契约。
 >
 > 回填原则：只写「现在仍生效」的决策；历史缺陷过程（D1-D20、N-1..N-14）不入 ADR，
 > 原文在 `docs/archive/v1.1-plan.md`（P4 迁移前为 `docs/history/v1.1_plan.md`），

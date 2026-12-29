@@ -42,9 +42,9 @@ marker 注册在 `pyproject.toml` 的 `[tool.pytest.ini_options].markers`，并�
 | 测试目录/文件 | 覆盖对象 |
 |---|---|
 | `tests/test_architecture/` | 分层检查器 `tools/check_layering.py` 与 `layers.yaml`（真实仓库零违规 + 迷你仓自测 + CLI 退出码；含 `registry → errors` R2 例外收口用例，`BUG-053`） |
-| `tests/test_config/` | `dvisionix/config/`（加载/继承/CLI 覆盖/schema/`_delete_`；P2 新增 `test_config_key_wiring.py` 覆盖 `checkpoint.*` 接线、`training.pretrained_backbone` 兼容、`data.max_boxes`、`data.return_meta` 报错与官方配置零接线告警） |
+| `tests/test_config/` | `dvisionix/config/`（加载/继承/CLI 覆盖/schema/`_delete_`；P2 新增 `test_config_key_wiring.py` 覆盖 `checkpoint.*` 接线、`training.pretrained_backbone` 兼容、`data.max_boxes`、`data.return_meta` 报错与官方配置零接线告警；S0 新增 `test_production_configs.py` 覆盖六个生产默认/demo 配置的组件/类数注入/无 timm/CPU 离线） |
 | `tests/test_data/` | `dvisionix/data/`（Sample/transforms/DVX spec/切分/解析器/真实数据验收跳过；P2 新增 `test_split_fingerprint.py` 与 `test_image_size_check.py`，并同步 `test_dvx_dataset.py`/`test_dvx_split.py`/`test_dvx_parsers.py`） |
-| `tests/test_models/` | `dvisionix/models/`（层/骨干/头/检测器/损失/decoder 正确性/多任务/toy；P2 新增 `test_semantic_logits_contract.py`） |
+| `tests/test_models/` | `dvisionix/models/`（层/骨干/头/检测器/损失/decoder 正确性/多任务；P2 新增 `test_semantic_logits_contract.py`；S0 新增隔离夹具守卫 `test_isolated_fixtures.py`/`test_isolated_fixture_ownership.py`，夹具定义在 `tests/fixtures/isolated_models.py` 且不打包） |
 | `tests/test_training/` | `dvisionix/training/`（Trainer/tasks/callbacks/checkpoint/workdir/DDP/评估；P2 新增 `test_ddp_sampler.py`、`test_resume_rng.py`、`test_ema_accumulate.py`、`test_ema_last_rank0.py`、`test_scheduler_semantics.py`、`test_ddp_synthetic_data.py`） |
 | `tests/test_metrics/` | `dvisionix/metrics/`（原子指标/集合/全景观测等价性；P2 新增 `test_multilabel_metrics.py`、`test_panoptic_sq.py`、`test_mask_ap_memory.py`、`test_torchmetrics_sentinel.py`，并更新 `test_panoptic_equivalence.py`） |
 | `tests/test_inference/` | `dvisionix/inference/` + `tools/infer.py`（P2 新增 `test_infer_cli_contract.py`：相对目录输出/schema_version/阈值优先级） |
@@ -147,7 +147,7 @@ flowchart LR
 | 输出 | 人类可读违规列表；`--json` 输出 `violations`/`checked_files`/`exceptions_used`（stdout 只有 JSON，**不改退出码**） |
 | 例外 | 按 `from`/`from_glob` 与 `to`/`to_glob` 匹配，`fnmatch` 语义（`**` 先替换为 `*`，`*` 可跨 `/`）；命中计入 `exceptions_used[*].hits`；未命中的例外不报错但应清理。当前共 **5 条例外**：4 条 R3（骨干共享基类、NMS-free 头继承 YOLO 头、losses 子包/顶层共享 base）+ **1 条 R2**（`registry → errors`，`BUG-053` 收口 `8c2bad9`）；命中/违规统计见 `status.md` |
 | 运行方式 | `python tools/check_layering.py`；门禁由 `tests/test_architecture` 在 pytest 内兜底；**不是**独立的 CI job |
-| 覆盖范围 | 只扫 `dvisionix/**/*.py`；只判定能映射到清单的模块——`data/`、`training/`、`config/`、`metrics/`、`export/`、`inference/`、`models/__init__.py`、`toy/` 完全跳过（约四成文件不受约束） |
+| 覆盖范围 | 只扫 `dvisionix/**/*.py`；只判定能映射到清单的模块——`data/`、`training/`、`config/`、`metrics/`、`export/`、`inference/`、`models/__init__.py` 完全跳过（测试夹具在 `tests/`，不属扫描范围；精确文件/比例见 `status.md`） |
 | 静态限制 | 只做 AST 解析：`importlib`/`__import__` 等动态导入、条件导入不会被发现；语法错误只告警跳过；不检查 R4-R7 语义 |
 | 禁止 | 不得为过检查编造例外；`--no-fail` 仅用于报告，**不得**进 CI 门禁 |
 

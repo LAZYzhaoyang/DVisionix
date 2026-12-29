@@ -7,7 +7,7 @@ from dvisionix.config import Config
 
 
 def test_delete_marker_replaces_dict():
-    base = {"model": {"name": "grid_detection", "width": 64, "num_classes": 3}}
+    base = {"model": {"name": "yolo", "width": 64, "num_classes": 3}}
     override = {"model": {"_delete_": True, "type": "fcos", "num_classes": 5}}
     merged = Config._deep_merge(base, override)
     assert merged["model"] == {"type": "fcos", "num_classes": 5}

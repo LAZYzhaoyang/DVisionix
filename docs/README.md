@@ -79,7 +79,7 @@
 | `data-semantics.md` | agent | classes 顺序 = label id、`data_type` 语义、切分不变量与泄漏警告、`ignore_labels`、伪标签政策 | 数据语义变化时 | 生效 |
 | `training-semantics.md` | agent | rank0 职责、`val_`/`train_` 前缀、monitor 键、早停/EMA/累积语义、seed/rank、workdir、ckpt schema | 训练语义变化时 | 生效 |
 | `config-semantics.md` | agent | 加载优先级、未知键策略、别名、环境变量、配置哈希稳定性 | 配置语义变化时 | 生效 |
-| `model-dev-rules.md` | agent | R1-R7、`decode` R4、`input_style`、`needs_batch`、`out_channels`、注册命名、toy 隔离 | 模型开发规则变化时 | 生效 |
+| `model-dev-rules.md` | agent | R1-R7、`decode` R4、`input_style`、`needs_batch`、`out_channels`、注册命名、测试模型隔离 | 模型开发规则变化时 | 生效 |
 | `artifact-contract.md` | agent | `history.csv` / `best_metrics.csv` / JSONL / TensorBoard tags / `ema_last.pt` / `best.onnx.json` / rank0 归属 | 产物格式变化时 | 生效 |
 | `testing-rules.md` | agent | markers、fixtures、禁网络、GPU guard、E2E 门禁、seed、断言要求 | 测试规范变化时 | 生效 |
 
@@ -103,7 +103,7 @@
 | `0013-v2.1-p1-correctness-fixes.md` | maintainer | v2.1 P1 正确性修复（`BUG-011`…`BUG-054` 中的 27 条）的决策、允许的语义变更与回滚方式 | 决策记录 | 生效 |
 | `0014-release-gates.md` | maintainer | 发布门禁：release `verify` job（测试 + tag-版本一致性）、sdist 内容契约与发行物版本校验 | 决策记录 | 生效 |
 | `0015-v2.1-p2-correctness-fixes.md` | maintainer | v2.1 P2 正确性修复（`BUG-027`…`BUG-055` 中的 18 条）的决策、允许的语义变更（DDP/RNG/EMA/one_cycle、全景 SQ、MaskAP、多标签、归一化、infer、配置键、split 指纹、尺寸校验、异常族、`ema_last.pt`）与回滚方式 | 决策记录 | 生效 |
-| [0016-next-stage-boundaries.md](decisions/0016-next-stage-boundaries.md) | maintainer/实现团队/agent | 下一阶段架构取舍、新 DVX 与测试模型退出边界 | 决策状态、关联契约或回滚条件变化时 | 草稿 |
+| [0016-next-stage-boundaries.md](decisions/0016-next-stage-boundaries.md) | maintainer/实现团队/agent | 下一阶段架构取舍、新 DVX 与测试模型退出边界（2026-12-28 负责人授权生效；仅目标边界，S0 已实现并通过独立验收，证据包 `delivery-evidence/S0/review-BC/S0-BC-r3-final-review.md`） | 决策状态、关联契约或回滚条件变化时 | 生效 |
 
 ### 2.6 `docs/guides/` — 用户使用文档
 

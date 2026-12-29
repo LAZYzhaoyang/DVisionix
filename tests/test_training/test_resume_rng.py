@@ -35,8 +35,8 @@ import pytest
 import torch
 from torch.utils.data import DataLoader, Dataset
 
-from dvisionix.models import SimpleCNN
 from dvisionix.training import Callback, ClassificationTask, ModelCheckpoint, Trainer
+from tests.fixtures.isolated_models import IsolatedSimpleCNN
 
 NUM_CLASSES = 3
 IMAGE_SIZE = 32
@@ -100,9 +100,9 @@ def _task() -> ClassificationTask:
     return ClassificationTask(num_classes=NUM_CLASSES, scheduler_cfg=dict(_COSINE_CFG))
 
 
-def _new_model(seed: int = 1) -> SimpleCNN:
+def _new_model(seed: int = 1) -> IsolatedSimpleCNN:
     torch.manual_seed(seed)
-    return SimpleCNN(num_classes=NUM_CLASSES, in_channels=3)
+    return IsolatedSimpleCNN(num_classes=NUM_CLASSES, in_channels=3)
 
 
 def _make_loader(num_workers: int = 0, persistent_workers: bool = False) -> DataLoader:
@@ -497,6 +497,12 @@ def _make_ddp_loader() -> DataLoader:
 def _ddp_worker(rank: int, world_size: int, port: int, queue, work_root: str) -> None:
     """glue 子进程：比较连续 2 epoch 与「1 epoch 保存 + resume 第 2 epoch」的逐 rank 轨迹。"""
     try:
+        from tests.fixtures.isolated_models import (
+            register_isolated_models,
+            unregister_isolated_models,
+        )
+
+        register_isolated_models()
         os.environ["MASTER_ADDR"] = "127.0.0.1"
         os.environ["MASTER_PORT"] = str(port)
         os.environ["RANK"] = str(rank)
@@ -591,6 +597,7 @@ def _ddp_worker(rank: int, world_size: int, port: int, queue, work_root: str) ->
             }
         )
     finally:
+        unregister_isolated_models()
         import torch.distributed as dist
 
         if dist.is_initialized():

@@ -45,9 +45,9 @@ from dvisionix.metrics import (
     build_metric,
     get_preset_metrics,
 )
-from dvisionix.models import SimpleCNN
 from dvisionix.registry import METRICS
 from dvisionix.training import MultiLabelTask, Trainer, build_task
+from tests.fixtures.isolated_models import IsolatedSimpleCNN
 
 pytestmark = pytest.mark.unit
 
@@ -709,7 +709,7 @@ class _MultiLabelDS(torch.utils.data.Dataset):
 def test_trainer_one_epoch_produces_multilabel_metrics():
     """默认多标签指标可与 Trainer 训练 1 epoch 并产出合理 val 指标。"""
     loader = DataLoader(_MultiLabelDS(), batch_size=4)
-    model = SimpleCNN(num_classes=4)
+    model = IsolatedSimpleCNN(num_classes=4)
     task = MultiLabelTask(num_classes=4)
     trainer = Trainer(task, loader, loader, max_epochs=1, device="cpu", log_interval=999)
     result = trainer.fit(model)

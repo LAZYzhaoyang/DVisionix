@@ -237,7 +237,7 @@ def test_data_return_meta_is_not_accepted_as_config_key():
     cfg = Config(
         {
             "task_type": "classification",
-            "model": {"type": "simple_cnn", "num_classes": 4},
+            "model": {"type": "isolated_simple_cnn", "num_classes": 4},
             "data": {"image_size": 32, "dataset": "synthetic", "return_meta": True},
             "training": {"num_epochs": 1, "batch_size": 2},
         }
@@ -269,7 +269,7 @@ def _checkpoint_cfg(**checkpoint_overrides):
         {
             "task_type": "classification",
             "experiment_name": "exp_ckpt",
-            "model": {"type": "simple_cnn", "num_classes": 3, "in_channels": 3},
+            "model": {"type": "isolated_simple_cnn", "num_classes": 3, "in_channels": 3},
             "data": {"image_size": 32},
             "training": {"num_epochs": 1, "device": "cpu"},
             "checkpoint": checkpoint,
@@ -348,7 +348,7 @@ def test_checkpoint_key_type_errors_raise_value_error():
 
 
 def _backbone_cfg(*, model_pb=None, training_pb=None):
-    model = {"type": "simple_cnn", "num_classes": 3, "in_channels": 3}
+    model = {"type": "isolated_simple_cnn", "num_classes": 3, "in_channels": 3}
     training = {"num_epochs": 1, "batch_size": 2}
     if model_pb is not None:
         model["pretrained_backbone"] = model_pb
@@ -492,7 +492,7 @@ def test_build_data_forwards_data_max_boxes(monkeypatch, tmp_path):
     cfg = Config(
         {
             "task_type": "detection",
-            "model": {"type": "grid_detection", "num_classes": 3},
+            "model": {"type": "isolated_grid_detection", "num_classes": 3},
             "data": {
                 "dataset": "synthetic",
                 "image_size": 32,
@@ -513,7 +513,7 @@ def test_data_max_boxes_type_and_range_are_validated():
         cfg = Config(
             {
                 "task_type": "detection",
-                "model": {"type": "grid_detection", "num_classes": 3},
+                "model": {"type": "isolated_grid_detection", "num_classes": 3},
                 "data": {"image_size": 32, "max_boxes": bad},
                 "training": {"num_epochs": 1, "batch_size": 2},
             }

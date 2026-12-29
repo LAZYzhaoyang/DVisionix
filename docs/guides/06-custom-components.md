@@ -318,12 +318,12 @@ class MyCNN(BaseModel):
 4. **契约更新**：`docs/contracts/` 对应条目（若改公开 API）+ `docs/domain/model-dev-rules.md`（若改规则）；新增注册项后重生成 `docs/contracts/_inventory.md`（`python tools/gen_docs_inventory.py`）并跑 `python tools/check_docs.py`。
 5. **状态更新**：`docs/todo/`（BUG/TD/LIM 视情况）。
 
-文件组织（`DR-MODEL-08/09`）：每类一文件、组合器经 Registry 构建下层、toy 模型只放 `models/toy/`；分层改动先在 `docs/architecture/layers.yaml` 登记例外，再跑 `python tools/check_layering.py`。
+文件组织（`DR-MODEL-08/09`）：每类一文件、组合器经 Registry 构建下层；测试专用模型只在 `tests/fixtures/` 构建、隔离注册/清理且不打包，正式库不保留 toy 注册；分层改动先在 `docs/architecture/layers.yaml` 登记例外，再跑 `python tools/check_layering.py`。
 
 ## 6. 已知坑（写代码前先看）
 
 - **`init_weights` 不会被自动执行**：全库只有 `BaseModel.init_weights` 的定义与 docstring，Trainer、构建入口、导出链路都没有调用它；`from_config` 同样只在显式调用时生效。自研组件请在 `__init__` 内完成初始化，或构建后手动调用。
-- **toy 与生产混注册**：`SimpleCNN` / `SimpleSegmentationModel` / `GridDetectionModel` 以 `simple_cnn` 等键注册进 `MODELS`，`toy` 隔离只有人工评审、没有机器门禁（`DR-MODEL-09`）；新组件不要放进 `models/toy/`，也不要在生产配置里引用 toy 键。
+- **测试模型与生产混用**：替换旧 Toy 的测试夹具在 `tests/fixtures/isolated_models.py`，使用 `isolated_*` 独立键并在测试作用域注册/清理；不要把夹具放进生产注册/配置/发行物，也不要恢复旧 `simple_cnn` 等测试注册（`DR-MODEL-09`）。
 - **`input_style` 未声明 = 按单尺度注入**：装配器只认该属性（`DR-MODEL-04`）。官方多尺度检测头（`FCOSHead` / `RetinaNetHead` / `YOLOHead` / `DETR` 系头）自 v2.1 起已全部声明 `input_style="multi_scale"`（`BUG-023` fixed）；全部多尺度分割头（`UNetDecoder`、`SegFormerHead`/V2/V3、`UPerNetHead`、`SwinUNetDecoder`、`DeepLabV3PlusHead`、`MaskFormerHead`、`Mask2FormerHead`）也声明。自研多尺度头不声明就会按单尺度构建并报通道/形状错配；多尺度头的 `strides` 与特征层数不一致会在构建期抛 `ConfigError`（禁止静默丢层）。
 - **`_name_` / `name` 选择器**：`name` 只有在值恰好是本表注册键时才被消费并告警；`{"type": ..., "name": ...}` 里的 `name` 是构造参数。别把组件选择写成裸 `name`，也不要在新代码里新增第三种主键（`DR-MODEL-10`）。
 - **能力声明**：`task_type` 类属性**不会**被 `BaseModel.__init__` 的 `None` 覆盖（`DR-MODEL-11`）；网上/旧文档“只写类属性会被实例 None 覆盖”的说法与当前实现相反。多能力模型用 `supported_tasks`。

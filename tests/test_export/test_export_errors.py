@@ -28,7 +28,7 @@ import torch
 from dvisionix.errors import ConfigError, DVisionixError, ExportError
 from dvisionix.export import ONNXExporter, build_exporter
 from dvisionix.export import onnx_exporter as onnx_exporter_module
-from dvisionix.models import SimpleCNN
+from tests.fixtures.isolated_models import IsolatedSimpleCNN
 
 try:
     import onnx  # noqa: F401
@@ -62,7 +62,7 @@ def test_export_error_is_dvisionix_error_and_catchable():
 
 def test_export_runtime_failure_wrapped_in_export_error(tmp_path, monkeypatch):
     """``torch.onnx.export`` 执行失败 → ExportError（保留原因链与 RuntimeError 兼容）。"""
-    exporter = ONNXExporter(SimpleCNN(num_classes=3), input_shape=(3, 32, 32))
+    exporter = ONNXExporter(IsolatedSimpleCNN(num_classes=3), input_shape=(3, 32, 32))
 
     def _boom(*args, **kwargs):
         raise RuntimeError("torch-export-boom")
@@ -82,7 +82,7 @@ def test_export_runtime_failure_wrapped_in_export_error(tmp_path, monkeypatch):
 
 def test_export_runtime_failure_catchable_as_dvisionix_error(tmp_path, monkeypatch):
     """调用方 ``except DVisionixError`` 可统一兜底导出失败。"""
-    exporter = ONNXExporter(SimpleCNN(num_classes=4), input_shape=(3, 32, 32))
+    exporter = ONNXExporter(IsolatedSimpleCNN(num_classes=4), input_shape=(3, 32, 32))
 
     def _boom(*args, **kwargs):
         raise ValueError("内部导出错误")
@@ -100,7 +100,7 @@ def test_verify_corrupt_onnx_raises_export_error(tmp_path):
     """verify 无法加载损坏/非法 ONNX 文件 → ExportError（而不是裸 onnxruntime 异常）。"""
     bad = tmp_path / "bad.onnx"
     bad.write_bytes(b"this is not an onnx model")
-    exporter = ONNXExporter(SimpleCNN(num_classes=3), input_shape=(3, 32, 32))
+    exporter = ONNXExporter(IsolatedSimpleCNN(num_classes=3), input_shape=(3, 32, 32))
 
     with pytest.raises(ExportError) as excinfo:
         exporter.verify(str(bad))
@@ -116,7 +116,7 @@ def test_verify_corrupt_onnx_raises_export_error(tmp_path):
 @pytest.mark.skipif(not HAS_ORT, reason="onnxruntime 未安装")
 def test_verify_output_count_mismatch_raises_export_error(tmp_path, monkeypatch):
     """PyTorch 与 ONNX 输出数量不一致属于校验失败 → ExportError。"""
-    exporter = ONNXExporter(SimpleCNN(num_classes=3), input_shape=(3, 32, 32))
+    exporter = ONNXExporter(IsolatedSimpleCNN(num_classes=3), input_shape=(3, 32, 32))
     path = str(tmp_path / "ok.onnx")
     exporter.export(path)
 
@@ -197,20 +197,20 @@ def test_export_result_from_dict_keeps_documented_type_errors():
 def test_build_exporter_unknown_format_keeps_config_error():
     """未注册格式是配置选择错误：保留 ConfigError（现契约 + 测试锁定），仍可统一捕获。"""
     with pytest.raises(ConfigError) as excinfo:
-        build_exporter("not-a-format", SimpleCNN(num_classes=4))
+        build_exporter("not-a-format", IsolatedSimpleCNN(num_classes=4))
     assert isinstance(excinfo.value, DVisionixError)
     assert "onnx" in str(excinfo.value)
 
 
 def test_tensorrt_placeholder_keeps_not_implemented_error(tmp_path):
-    exporter = build_exporter("tensorrt", SimpleCNN(num_classes=4))
+    exporter = build_exporter("tensorrt", IsolatedSimpleCNN(num_classes=4))
     with pytest.raises(NotImplementedError, match="TensorRT"):
         exporter.export(os.path.join(str(tmp_path), "model.trt"))
 
 
 def test_parameter_validation_keeps_value_error(tmp_path):
     """参数校验类错误仍为 ValueError（不改成 ExportError，避免破坏既有测试契约）。"""
-    exporter = ONNXExporter(SimpleCNN(num_classes=3), input_shape=(3, 32, 32))
+    exporter = ONNXExporter(IsolatedSimpleCNN(num_classes=3), input_shape=(3, 32, 32))
     with pytest.raises(ValueError, match="backend"):
         exporter.export(str(tmp_path / "a.onnx"), backend="nope")
     with pytest.raises(ValueError, match="dynamic_axes"):
@@ -224,7 +224,7 @@ def test_verify_success_still_returns_report(tmp_path):
     """正常导出 + verify 仍返回 VerifyReport（ExportError 不误伤成功路径）。"""
     from dvisionix.export import VerifyReport
 
-    exporter = ONNXExporter(SimpleCNN(num_classes=3), input_shape=(3, 32, 32))
+    exporter = ONNXExporter(IsolatedSimpleCNN(num_classes=3), input_shape=(3, 32, 32))
     result = exporter.export(str(tmp_path / "ok.onnx"))
     report = exporter.verify(result, num_samples=1)
     assert isinstance(report, VerifyReport)

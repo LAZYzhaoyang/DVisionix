@@ -6,18 +6,13 @@
 
 组件化架构：backbones / necks / heads / detectors / losses / postprocess。
 
-- ``models.toy``：教学级模型（SimpleCNN / SimpleSegmentationModel / GridDetectionModel），
-  仅用于演示与快速验证，生产请用组件化模型。
 - ``models.detectors``：SingleStageDetector 脚手架（backbone + neck + head 装配）+
   FCOS / RetinaNet / YOLO / DETR / RT-DETR 检测器 + AnchorGenerator；各检测器自带
   专属 decode（与 head 同文件，便于定位与维护）。
 - ``models.losses``：Loss 组件（BaseLoss 继承 + LossComposer 组合 + 检测 assigner/损失）。
 """
 
-from . import (
-    losses,  # noqa: F401
-    toy,
-)
+from . import losses  # noqa: F401
 from .backbones import (
     ConvNeXtBackbone,
     ConvNeXtV2Backbone,
@@ -168,7 +163,6 @@ from .losses import (
 from .necks import FPN, PANet, PixelDecoder
 from .postprocess import batched_nms, box_iou, maskformer_decode, nms
 from .segmenters import SegmentationModel, SwinUNet
-from .toy import DetHead, GridDetectionModel, SimpleCNN, SimpleSegmentationModel
 
 __all__ = [
     "BaseModel",
@@ -231,7 +225,6 @@ __all__ = [
     "UNetDecoder",
     "SegFormerHead",
     "MaskFormerHead",
-    "DetHead",
     "ArcFaceHead",
     "MultiLabelHead",
     "CosFaceHead",
@@ -242,11 +235,6 @@ __all__ = [
     "YOLOHead",
     "DETRHead",
     "RTDETRHead",
-    "toy",
-    # 教学级模型（re-export，兼容旧导入）
-    "SimpleCNN",
-    "SimpleSegmentationModel",
-    "GridDetectionModel",
     # losses
     "BaseLoss",
     "LossComposer",

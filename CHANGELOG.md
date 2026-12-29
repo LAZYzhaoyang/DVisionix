@@ -7,6 +7,30 @@
 
 > 下一版本开发中；本段在下一个版本发布前累积变更。
 
+### S0 准备：测试模型退出与默认配置切换（2026-12-28，未发版）
+
+> 对应 2026-12-28 负责人批准的 S0 准备范围（S0-A 测试夹具隔离 + S0-B 生产 Toy 退出/默认配置切换）；
+> S0 实现已通过独立验收（2026-12-28，证据包相对标识 `delivery-evidence/S0/review-BC/S0-BC-r3-final-review.md`），不表示 S1 或完整 AC 已交付。旧 DVX 当前支持、训练核心/语义与发布计划不变。
+
+- **测试模型退出正式库**：删除 `dvisionix.models.toy` 包及 `MODELS` 6 个注册键
+  （`SimpleCNN`/`simple_cnn`、`SimpleSegmentationModel`/`simple_segmentation`、`GridDetectionModel`/`grid_detection`）
+  与 `HEADS` 2 个键（`DetHead`/`det_head`），并移除 `dvisionix.models` 对应公开导出/`__all__`；不提供旧注册、
+  别名或旧 Toy 权重兼容层。测试所需模型改由 `tests/fixtures/isolated_models.py` 定义，使用独立测试键并在测试
+  作用域注册/清理，不进入生产包。
+- **六个默认/演示配置路径保持不变**：分类默认改为内置 `linear_classifier` + `mobilenetv3_backbone` + `cls_head`；
+  检测默认改为内置 `yolo` + `sequential_backbone` + `panet` + `yolo_head` 并显式 `loss: yolo_detection`；
+  分割默认改为 `segmentation_model` + `mit_backbone` + `segformer_head`。三族默认 `head` 不写死类别数，
+  由 `model.num_classes` 注入；分类/检测/分割 demo 覆盖类别数为 4/3/3（分类 demo `width_mult=0.5`）。
+  默认入口不新增 `timm` 或其他依赖门槛。
+- **共享能力保留**：`GridAssigner`/`GridDetectionLoss`（`LOSSES["GridDetectionLoss"]`、`LOSSES["grid_detection"]`）、
+  FCOS/`fcos_detection` 与裸 `DetectionTask(loss=None)` 默认 `GridDetectionLoss` 保留；YOLO/FCOS 等检测配置
+  仍显式指定各自损失；非 Toy 模型、权重、训练、解码、标签与指标语义不变。
+- **工具**：`tools/benchmark.py` EMA 场景改用内置小模型（CLI 参数/指标键不变）；`tools/export.py`/`tools/infer.py`
+  的模型示例与注释同步；`tools/benchmark.py --scenario ema` 可运行（诊断值不与旧模型横向比较）。
+- **验证口径**：离线 CPU 验证覆盖六个默认/demo 配置（`timm` 不可用条件）与单步训练；真实数据集默认配置训练、
+  完整 GPU 性能矩阵不在本变更声明内；S0 独立验收结果见证据包 `delivery-evidence/S0/review-BC/S0-BC-r3-final-review.md`；
+  文档/清单由 S0-C 同步。
+
 ### 正确性修复（P2，v2.1 批次，未发版）
 
 > P2 18 条（`BUG-027`、`BUG-031`…`BUG-035`、`BUG-038`…`BUG-041`、`BUG-045`…`BUG-047`、
@@ -141,6 +165,9 @@
   报错、det 分层生效（`BUG-051`）；labelme 尺寸校验默认 `error`（`BUG-052`）；registry/export
   异常族（`BUG-053`）。
 - **产物守卫**：`ema_last.pt` 仅 rank0 写（`BUG-055`）。
+- **S0 测试模型退出（未发版，2026-12-28）**：`simple_cnn`/`simple_segmentation`/`grid_detection` 模型键、
+  `det_head` 头键与 `dvisionix.models.toy` 导入不再可用；使用这些测试模型的自定义配置/本地 checkpoint
+  需迁移到内置模型（或测试夹具），不提供兼容期；默认/demo 配置的模型结构与类别数注入方式随之改变。
 
 > **新排查问题与 v2.1 真实数据状态**：2026-12-15 新排查发现的问题已登记为 `BUG-056`…`BUG-082`
 > （共 27 条：P1 8 / P2 19，含 LinearEval DDP、EMA 跨模式、YOLOv10 空 GT 等，状态 open、暂缓

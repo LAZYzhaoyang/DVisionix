@@ -11,8 +11,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspa
 import torch
 
 from dvisionix.data import detection_collate
-from dvisionix.models import GridDetectionModel
 from dvisionix.training import DetectionTask
+from tests.fixtures.isolated_models import IsolatedGridDetectionModel
 
 
 def _make_batch(num_classes=3, image_size=64, bs=2):
@@ -28,8 +28,13 @@ def _make_batch(num_classes=3, image_size=64, bs=2):
     return detection_collate(samples)
 
 
-def test_grid_model_output_shape():
-    model = GridDetectionModel(num_classes=3)
+def test_fixture_grid_detection_output_shape():
+    """夹具自检：IsolatedGridDetectionModel 的 stride 8 输出形状。
+
+    生产检测器形状/解码回归见 test_model_contracts、test_decode_correctness、
+    test_detectors 与 FCOS 专项；本节点不再代表生产 GridDetectionModel。
+    """
+    model = IsolatedGridDetectionModel(num_classes=3)
     out = model(torch.randn(2, 3, 64, 64))
     # stride 8 -> 64/8 = 8, channels = 5 + 3
     assert out.shape == (2, 8, 8, 8)
@@ -43,7 +48,7 @@ def test_detection_collate():
 
 
 def test_detection_training_step():
-    model = GridDetectionModel(num_classes=3)
+    model = IsolatedGridDetectionModel(num_classes=3)
     task = DetectionTask(num_classes=3)
     batch = _make_batch()
     device = torch.device("cpu")
@@ -56,10 +61,19 @@ def test_detection_training_step():
     result["loss"].backward()
 
 
+def test_detection_task_default_loss_is_grid_detection_loss():
+    """裸 DetectionTask(loss=None) 的默认损失保持 GridDetectionLoss（S0-B 保留契约）。"""
+    from dvisionix.models.losses import GridDetectionLoss
+
+    task = DetectionTask(num_classes=3)
+    assert isinstance(task.loss, GridDetectionLoss)
+    assert task.loss.num_classes == 3
+
+
 def test_detection_loss_decreases():
     """在单个固定 batch 上过拟合，损失应下降。"""
     torch.manual_seed(0)
-    model = GridDetectionModel(num_classes=3)
+    model = IsolatedGridDetectionModel(num_classes=3)
     task = DetectionTask(num_classes=3)
     opt = torch.optim.Adam(model.parameters(), lr=1e-3)
     batch = _make_batch()
@@ -80,8 +94,8 @@ def test_detection_loss_decreases():
 
 if __name__ == "__main__":
     print("Running detection tests...")
-    test_grid_model_output_shape()
-    print("ok test_grid_model_output_shape")
+    test_fixture_grid_detection_output_shape()
+    print("ok test_fixture_grid_detection_output_shape")
     test_detection_collate()
     print("ok test_detection_collate")
     test_detection_training_step()

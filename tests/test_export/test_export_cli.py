@@ -3,7 +3,7 @@
 # 用途: tools/export.py 命令行入口测试（P5-B）。
 """``tools/export.py`` 命令行入口测试。
 
-用 toy ``SimpleCNN`` + 纯 state_dict checkpoint + 最小配置，在 tmp 目录中端到端跑
+用测试夹具 ``IsolatedSimpleCNN`` + 纯 state_dict checkpoint + 最小配置，在 tmp 目录中端到端跑
 ``main()``：校验 ``.onnx`` 与 ``.onnx.json`` sidecar、``--verify`` 一致性校验、
 ``--dynamic-batch`` 的动态维度，以及完整 Trainer checkpoint 未加 ``--trusted`` 时
 必须抛 ``CheckpointError``（加了则正常导出）。
@@ -17,7 +17,7 @@ import pytest
 import torch
 
 from dvisionix.errors import CheckpointError
-from dvisionix.models import SimpleCNN
+from tests.fixtures.isolated_models import IsolatedSimpleCNN
 from tools.export import main
 
 try:
@@ -36,7 +36,7 @@ except ImportError:
 
 #: 测试用类别数（与最小配置一致）
 _NUM_CLASSES = 3
-#: 测试用输入边长（SimpleCNN 三次下采样后期望 4x4 特征图）
+#: 测试用输入边长（IsolatedSimpleCNN 三次下采样后期望 4x4 特征图）
 _IMAGE_SIZE = 32
 #: 默认 opset（与 CLI 一致）
 _DEFAULT_OPSET = 17
@@ -45,7 +45,7 @@ _DEFAULT_OPSET = 17
 _CONFIG_TEXT = """\
 task_type: classification
 model:
-  type: simple_cnn
+  type: isolated_simple_cnn
   num_classes: 3
 data:
   image_size: 32
@@ -60,15 +60,15 @@ def _write_config(tmp_path):
 
 
 def _write_state_dict_checkpoint(tmp_path, model=None):
-    """保存纯 state_dict checkpoint（默认与配置同构的 SimpleCNN）。"""
+    """保存纯 state_dict checkpoint（默认与配置同构的 IsolatedSimpleCNN）。"""
     checkpoint = tmp_path / "model.pt"
-    torch.save((model or SimpleCNN(num_classes=_NUM_CLASSES)).state_dict(), checkpoint)
+    torch.save((model or IsolatedSimpleCNN(num_classes=_NUM_CLASSES)).state_dict(), checkpoint)
     return str(checkpoint)
 
 
 def _write_wrapped_state_dict_checkpoint(tmp_path):
     """保存带 DDP ``module.`` 前缀的纯 state_dict（验证前缀剥离）。"""
-    state = SimpleCNN(num_classes=_NUM_CLASSES).state_dict()
+    state = IsolatedSimpleCNN(num_classes=_NUM_CLASSES).state_dict()
     checkpoint = tmp_path / "wrapped.pt"
     torch.save({f"module.{key}": value for key, value in state.items()}, checkpoint)
     return str(checkpoint)
@@ -83,7 +83,7 @@ def _write_trainer_checkpoint(tmp_path):
     checkpoint = tmp_path / "trainer.pt"
     torch.save(
         {
-            "model_state_dict": SimpleCNN(num_classes=_NUM_CLASSES).state_dict(),
+            "model_state_dict": IsolatedSimpleCNN(num_classes=_NUM_CLASSES).state_dict(),
             "optimizer_state_dict": {},
             "epoch": 3,
             "global_step": 42,
@@ -254,7 +254,7 @@ def test_export_cli_state_dict_mismatch_raises_checkpoint_error(tmp_path):
     """checkpoint 与配置的模型结构不一致：同样包装为 CheckpointError。"""
     config = _write_config(tmp_path)
     checkpoint = _write_state_dict_checkpoint(
-        tmp_path, model=SimpleCNN(num_classes=_NUM_CLASSES + 2)
+        tmp_path, model=IsolatedSimpleCNN(num_classes=_NUM_CLASSES + 2)
     )
     output = str(tmp_path / "model.onnx")
 

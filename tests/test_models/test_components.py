@@ -27,28 +27,48 @@ def test_heads_shapes():
     )
     assert seg_head(torch.randn(2, 16, 4, 4)).shape == (2, 4, 8, 8)
 
-    det_head = build_head({"type": "det_head", "in_channels": 16, "num_classes": 3})
-    out = det_head(torch.randn(2, 16, 8, 8))
-    assert out.shape[1] == 5 + 3
+    det_head = build_head(
+        {"type": "yolo_head", "in_channels_list": [16], "num_classes": 3, "strides": [8]}
+    )
+    out = det_head([torch.randn(2, 16, 4, 4)])
+    assert out["cls"][0].shape == (2, 3, 4, 4)
+    assert out["reg"][0].shape == (2, 4, 4, 4)
 
 
 def test_registries_contain_components():
     assert "fpn" in NECKS
     assert "cls_head" in HEADS
     assert "seg_head" in HEADS
-    assert "det_head" in HEADS
-    # 教学模型注册
-    assert "SimpleCNN" in MODELS and "simple_cnn" in MODELS
-    assert "GridDetectionModel" in MODELS
+    assert "yolo_head" in HEADS
+    # 生产内置模型/头保留；已退出的 Toy 注册不再存在
+    assert "linear_classifier" in MODELS and "segmentation_model" in MODELS
+    assert "fcos" in MODELS and "yolo" in MODELS
+    assert "det_head" not in HEADS and "DetHead" not in HEADS
+    for key in (
+        "simple_cnn",
+        "SimpleCNN",
+        "simple_segmentation",
+        "SimpleSegmentationModel",
+        "grid_detection",
+        "GridDetectionModel",
+    ):
+        assert key not in MODELS
 
 
-def test_toy_models_build_and_forward():
-    cls_model = build_model({"type": "simple_cnn", "num_classes": 7})
-    assert cls_model(torch.randn(2, 3, 32, 32)).shape == (2, 7)
+def test_default_models_build_and_forward():
+    """生产默认配置中的模型可通过注册表构建并在 CPU 上前向。"""
+    from dvisionix.config import Config
 
-    det_model = build_model({"type": "grid_detection", "num_classes": 3})
+    cls_model = build_model(Config.from_default("classification").model.to_dict())
+    assert cls_model(torch.randn(2, 3, 32, 32)).shape == (2, 10)
+
+    det_model = build_model(Config.from_default("detection").model.to_dict())
     out = det_model(torch.randn(2, 3, 64, 64))
-    assert out.shape[1] == 5 + 3
+    assert isinstance(out, dict) and len(out["cls"]) == 4
+    assert out["cls"][0].shape[:2] == (2, 3)
+
+    seg_model = build_model(Config.from_default("segmentation").model.to_dict())
+    assert seg_model(torch.randn(2, 3, 64, 64)).shape == (2, 19, 64, 64)
 
 
 def test_base_model_contract():

@@ -134,12 +134,26 @@ class _FixedImageDataset(torch.utils.data.Dataset):
 def bench_ema() -> Dict[str, Any]:
     from torch.utils.data import DataLoader
 
-    from dvisionix.models import SimpleCNN
+    from dvisionix.models import build_model
     from dvisionix.training import ClassificationTask, Trainer
     from dvisionix.training.callbacks import EMA
 
     steps = 20
     dataset = _FixedImageDataset(torch.zeros(steps * 8, 3, 32, 32), torch.arange(steps * 8) % 3)
+    model_cfg = {
+        "type": "linear_classifier",
+        "num_classes": 3,
+        "backbone": {
+            "type": "sequential_backbone",
+            "features_only": False,
+            "stages": [
+                {"type": "conv_norm_act", "in_channels": 3, "out_channels": 16, "stride": 2},
+                {"type": "conv_norm_act", "in_channels": 16, "out_channels": 32, "stride": 2},
+                {"type": "conv_norm_act", "in_channels": 32, "out_channels": 64, "stride": 2},
+            ],
+        },
+        "head": {"type": "cls_head", "num_classes": 3},
+    }
 
     def run(with_ema: bool) -> float:
         torch.manual_seed(0)
@@ -154,7 +168,7 @@ def bench_ema() -> Dict[str, Any]:
             seed=0,
             log_interval=10**9,
         )
-        model = SimpleCNN(num_classes=3, in_channels=3)
+        model = build_model(model_cfg)
         start = time.perf_counter()
         trainer.fit(model)
         return (time.perf_counter() - start) * 1000.0

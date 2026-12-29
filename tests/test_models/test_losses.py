@@ -128,3 +128,6 @@ def test_grid_detection_loss():
 def test_losses_registered():
     for name in ("CrossEntropy", "FocalLoss", "DiceLoss", "GIoULoss", "GridDetectionLoss"):
         assert name in LOSSES
+    # 共享检测损失保留类名与别名两个注册键；FCOS 损失保留
+    assert "grid_detection" in LOSSES
+    assert "fcos_detection" in LOSSES

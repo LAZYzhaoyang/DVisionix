@@ -177,10 +177,25 @@ def test_installed_wheel_loads_default_config(built_wheel, tmp_path):
     probe = tmp_path / "probe_wheel.py"
     probe.write_text(
         "import sys\n"
+        "import importlib.util\n"
+        "sys.modules['timm'] = None\n"
         "sys.path.insert(0, sys.argv[1])\n"
         "from dvisionix.config import Config\n"
-        "cfg = Config.from_default('classification')\n"
-        "assert cfg.task_type == 'classification', cfg.task_type\n"
+        "from dvisionix.models import build_model\n"
+        "from dvisionix.registry import HEADS, MODELS\n"
+        "import dvisionix.models\n"
+        "assert importlib.util.find_spec('dvisionix.models.toy') is None\n"
+        "exited_models = ('SimpleCNN', 'simple_cnn', 'SimpleSegmentationModel',\n"
+        "                 'simple_segmentation', 'GridDetectionModel', 'grid_detection')\n"
+        "exited_heads = ('DetHead', 'det_head')\n"
+        "assert not [k for k in exited_models if k in MODELS]\n"
+        "assert not [k for k in exited_heads if k in HEADS]\n"
+        "for task, expected in (('classification', 10), ('detection', 3), ('segmentation', 19)):\n"
+        "    cfg = Config.from_default(task)\n"
+        "    assert cfg.task_type == task, cfg.task_type\n"
+        "    assert cfg.model.num_classes == expected, (task, cfg.model.num_classes)\n"
+        "    model = build_model(cfg.model.to_dict())\n"
+        "    assert model.num_classes == expected, (task, model.num_classes)\n"
         "print('FROM_DEFAULT_OK')\n",
         encoding="utf-8",
     )
@@ -231,6 +246,25 @@ def test_sdist_content_contract(built_sdist):
         f"sdist 不应包含 {FORBIDDEN_SDIST_PREFIXES}，但发现 {leaked[:10]}；"
         f"检查 MANIFEST.in 的 prune 规则"
     )
+
+
+@pytest.mark.integration
+@pytest.mark.slow
+def test_distributions_contain_no_retired_toy_module(built_wheel, built_sdist):
+    """S0-B 退出锁定：wheel/sdist 不含已退出的 ``dvisionix/models/toy``。"""
+    with zipfile.ZipFile(built_wheel) as archive:
+        wheel_names = archive.namelist()
+    assert not [
+        n for n in wheel_names if n.startswith("dvisionix/models/toy/")
+    ], "wheel 不应包含已退出的 dvisionix.models.toy"
+    from dvisionix import __version__
+
+    root = f"dvisionix-{__version__}"
+    with tarfile.open(built_sdist) as archive:
+        sdist_names = archive.getnames()
+    assert not [
+        n for n in sdist_names if n.startswith(f"{root}/dvisionix/models/toy/")
+    ], "sdist 不应包含已退出的 dvisionix.models.toy"
 
 
 @pytest.mark.integration

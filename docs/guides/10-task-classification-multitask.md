@@ -108,7 +108,7 @@ checkpoint:
 | 键 | 说明 |
 |---|---|
 | `task_type` | 必须是 `classification`；五类训练任务类型见 [contracts/01-config.md](../contracts/01-config.md) |
-| `model.type` | `linear_classifier`（`LinearClassifier`，C-MOD-16）；也可换 `simple_cnn`（教学）等。timm 分类模型 `TimmClassifier` 只注册在 `BACKBONES` 表、`MODELS` 取不到，只能编程式用（见 [11-model-zoo.md](11-model-zoo.md)） |
+| `model.type` | `linear_classifier`（`LinearClassifier`，C-MOD-16）；默认分类配置使用 `mobilenetv3_backbone` + `cls_head`，也可换其他内置骨干（如 `sequential_backbone`）。timm 分类模型 `TimmClassifier` 只注册在 `BACKBONES` 表、`MODELS` 取不到，只能编程式用（见 [11-model-zoo.md](11-model-zoo.md)） |
 | `model.num_classes` | 必须与 `task.num_classes`、spec 的 `classes` 长度一致，否则训练前三级契约报 `TaskDataMismatchError` |
 | `task.type` | `ClassificationTask`；缺省时由 `tools/train.py::_TASK_MAPPING` 按 `task_type` 注入 |
 | `data.dataset` / `data.spec` | 固定 `dvx` + `dvx_dataset.yaml` 路径（相对路径按执行目录解析，spec 内 `root` 相对 spec 文件） |

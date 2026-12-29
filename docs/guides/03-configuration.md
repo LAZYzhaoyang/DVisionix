@@ -21,7 +21,12 @@
 _base_: "../../dvisionix/config/defaults/classification.yaml"
 experiment_name: "my_cls"
 
-model: {type: simple_cnn, num_classes: 4, in_channels: 3}
+model:
+  _delete_: true
+  type: linear_classifier
+  num_classes: 4
+  backbone: {type: mobilenetv3_backbone, in_channels: 3, features_only: false, width_mult: 0.5}
+  head: {type: cls_head}
 data: {dataset: synthetic, image_size: 32, num_samples: 128, val_samples: 32}
 
 training:

@@ -12,7 +12,6 @@ torch = pytest.importorskip("torch")
 from torch.utils.data import DataLoader
 
 from dvisionix.config import Config
-from dvisionix.models import SimpleCNN
 from dvisionix.training import (
     ClassificationTask,
     ModelCheckpoint,
@@ -21,6 +20,7 @@ from dvisionix.training import (
     hash_config,
     resolve_work_dir,
 )
+from tests.fixtures.isolated_models import IsolatedSimpleCNN
 
 
 class _TinyDS(torch.utils.data.Dataset):
@@ -75,7 +75,7 @@ def test_resolve_work_dir_hash_suffix(tmp_path):
 # ---------------------------------------------------------------------------
 def test_trainer_channels_last():
     trainer = _make_trainer(channels_last=True)
-    model = SimpleCNN(num_classes=3, in_channels=3)
+    model = IsolatedSimpleCNN(num_classes=3, in_channels=3)
     trainer.fit(model)
     # 卷积参数应为 channels_last 内存格式
     conv = next(m for m in trainer.model.modules() if isinstance(m, torch.nn.Conv2d))
@@ -90,9 +90,9 @@ def test_trainer_compile_fallback(monkeypatch):
 
     monkeypatch.setattr(torch, "compile", boom)
     trainer = _make_trainer(compile=True)
-    model = SimpleCNN(num_classes=3, in_channels=3)
+    model = IsolatedSimpleCNN(num_classes=3, in_channels=3)
     trainer.fit(model)
-    assert isinstance(trainer.model, SimpleCNN)
+    assert isinstance(trainer.model, IsolatedSimpleCNN)
 
 
 def test_builder_wires_perf_switches(tmp_path):
@@ -102,7 +102,7 @@ def test_builder_wires_perf_switches(tmp_path):
         {
             "task_type": "classification",
             "experiment_name": "exp_d",
-            "model": {"name": "simple_cnn", "num_classes": 3, "in_channels": 3},
+            "model": {"name": "isolated_simple_cnn", "num_classes": 3, "in_channels": 3},
             "data": {"image_size": 32},
             "training": {
                 "num_epochs": 1,
@@ -136,7 +136,7 @@ def test_best_metrics_csv(tmp_path):
         ModelCheckpoint(save_dir=ckpt_dir, monitor="val_loss", mode="min", save_best_only=True)
     ]
     trainer = _make_trainer(callbacks=callbacks, max_epochs=2, work_dir=str(tmp_path), seed=0)
-    trainer.fit(SimpleCNN(num_classes=3, in_channels=3))
+    trainer.fit(IsolatedSimpleCNN(num_classes=3, in_channels=3))
     path = os.path.join(tmp_path, "best_metrics.csv")
     assert os.path.exists(path)
     with open(path, "r", encoding="utf-8", newline="") as f:
@@ -158,13 +158,13 @@ def test_export_best_onnx(tmp_path):
     cfg = Config(
         {
             "task_type": "classification",
-            "model": {"name": "simple_cnn", "num_classes": 3, "in_channels": 3},
+            "model": {"name": "isolated_simple_cnn", "num_classes": 3, "in_channels": 3},
             "data": {"image_size": 32},
         }
     )
     ckpt_dir = os.path.join(tmp_path, "checkpoints")
     os.makedirs(ckpt_dir)
-    model = SimpleCNN(num_classes=3, in_channels=3)
+    model = IsolatedSimpleCNN(num_classes=3, in_channels=3)
     torch.save({"model_state_dict": model.state_dict()}, os.path.join(ckpt_dir, "best.pt"))
 
     out = train_tool.export_best_onnx(cfg, str(tmp_path))
@@ -180,7 +180,7 @@ def test_export_best_onnx_missing_ckpt(tmp_path):
     cfg = Config(
         {
             "task_type": "classification",
-            "model": {"type": "simple_cnn", "num_classes": 3, "in_channels": 3},
+            "model": {"type": "isolated_simple_cnn", "num_classes": 3, "in_channels": 3},
             "data": {"image_size": 32},
         }
     )
@@ -201,7 +201,7 @@ def _ema_cfg(ema_cfg):
         {
             "task_type": "classification",
             "experiment_name": "exp_ema",
-            "model": {"type": "simple_cnn", "num_classes": 3, "in_channels": 3},
+            "model": {"type": "isolated_simple_cnn", "num_classes": 3, "in_channels": 3},
             "data": {"image_size": 32},
             "training": {"num_epochs": 1, "device": "cpu", "ema": ema_cfg},
             "checkpoint": {"save_dir": "checkpoints"},
@@ -255,7 +255,7 @@ def test_early_stopping_restore_best_weights_is_wired(tmp_path):
         {
             "task_type": "classification",
             "experiment_name": "exp_es",
-            "model": {"name": "simple_cnn", "num_classes": 3, "in_channels": 3},
+            "model": {"name": "isolated_simple_cnn", "num_classes": 3, "in_channels": 3},
             "data": {"image_size": 32},
             "training": {
                 "num_epochs": 1,

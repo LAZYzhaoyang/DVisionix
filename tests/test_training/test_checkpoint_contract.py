@@ -14,9 +14,9 @@ import pytest
 import torch
 from torch.utils.data import DataLoader
 
-from dvisionix.models import SimpleCNN
 from dvisionix.training import ClassificationTask, Trainer
 from dvisionix.training.trainer import CHECKPOINT_SCHEMA_VERSION, _unwrap_module
+from tests.fixtures.isolated_models import IsolatedSimpleCNN
 
 NUM_CLASSES = 3
 
@@ -49,7 +49,7 @@ def _trainer(config_hash=None):
 
 def _save(tmp_path, config_hash=None):
     trainer = _trainer(config_hash=config_hash)
-    trainer.model = SimpleCNN(num_classes=NUM_CLASSES, in_channels=3)
+    trainer.model = IsolatedSimpleCNN(num_classes=NUM_CLASSES, in_channels=3)
     path = os.path.join(str(tmp_path), "ckpt.pt")
     trainer.save_checkpoint(path)
     return path
@@ -71,14 +71,14 @@ def test_checkpoint_contains_contract_metadata(tmp_path):
     ckpt = _load_raw(path)
     assert ckpt["schema_version"] == CHECKPOINT_SCHEMA_VERSION
     assert ckpt["task_type"] == "ClassificationTask"
-    assert ckpt["model_type"] == "SimpleCNN"
+    assert ckpt["model_type"] == "IsolatedSimpleCNN"
     assert ckpt["config_hash"] == "abcd1234"
 
 
 @pytest.mark.unit
 def test_resume_rejects_config_hash_mismatch_unless_overridden(tmp_path):
     path = _save(tmp_path, config_hash="aaaa1111")
-    model = SimpleCNN(num_classes=NUM_CLASSES, in_channels=3)
+    model = IsolatedSimpleCNN(num_classes=NUM_CLASSES, in_channels=3)
 
     with pytest.raises(ValueError, match="配置哈希"):
         _trainer(config_hash="bbbb2222").load_checkpoint(path, model)
@@ -90,7 +90,7 @@ def test_resume_rejects_config_hash_mismatch_unless_overridden(tmp_path):
 @pytest.mark.unit
 def test_resume_accepts_matching_config_hash(tmp_path):
     path = _save(tmp_path, config_hash="samehash")
-    model = SimpleCNN(num_classes=NUM_CLASSES, in_channels=3)
+    model = IsolatedSimpleCNN(num_classes=NUM_CLASSES, in_channels=3)
     _trainer(config_hash="samehash").load_checkpoint(path, model)  # 不应抛错
 
 
@@ -99,7 +99,7 @@ def test_resume_rejects_task_type_mismatch(tmp_path):
     path = _save(tmp_path)
     _mutate(path, task_type="SomeOtherTask")
     with pytest.raises(ValueError, match="任务类型"):
-        _trainer().load_checkpoint(path, SimpleCNN(num_classes=NUM_CLASSES, in_channels=3))
+        _trainer().load_checkpoint(path, IsolatedSimpleCNN(num_classes=NUM_CLASSES, in_channels=3))
 
 
 @pytest.mark.unit
@@ -107,7 +107,7 @@ def test_resume_rejects_model_type_mismatch(tmp_path):
     path = _save(tmp_path)
     _mutate(path, model_type="SomeOtherModel")
     with pytest.raises(ValueError, match="模型类型"):
-        _trainer().load_checkpoint(path, SimpleCNN(num_classes=NUM_CLASSES, in_channels=3))
+        _trainer().load_checkpoint(path, IsolatedSimpleCNN(num_classes=NUM_CLASSES, in_channels=3))
 
 
 @pytest.mark.unit
@@ -115,7 +115,7 @@ def test_resume_rejects_newer_schema_version(tmp_path):
     path = _save(tmp_path)
     _mutate(path, schema_version=CHECKPOINT_SCHEMA_VERSION + 1)
     with pytest.raises(ValueError, match="schema_version"):
-        _trainer().load_checkpoint(path, SimpleCNN(num_classes=NUM_CLASSES, in_channels=3))
+        _trainer().load_checkpoint(path, IsolatedSimpleCNN(num_classes=NUM_CLASSES, in_channels=3))
 
 
 @pytest.mark.unit
@@ -127,7 +127,7 @@ def test_legacy_checkpoint_without_metadata_warns_but_loads(tmp_path):
         ckpt.pop(key, None)
     torch.save(ckpt, path)
 
-    model = SimpleCNN(num_classes=NUM_CLASSES, in_channels=3)
+    model = IsolatedSimpleCNN(num_classes=NUM_CLASSES, in_channels=3)
     with pytest.warns(DeprecationWarning, match="schema_version"):
         _trainer(config_hash="newhash").load_checkpoint(path, model)
 
@@ -136,14 +136,14 @@ def test_legacy_checkpoint_without_metadata_warns_but_loads(tmp_path):
 def test_plain_state_dict_is_rejected(tmp_path):
     """纯 state_dict 不是完整 checkpoint，必须明确拒绝而不是解出空状态。"""
     path = os.path.join(str(tmp_path), "plain.pt")
-    torch.save(SimpleCNN(num_classes=NUM_CLASSES, in_channels=3).state_dict(), path)
+    torch.save(IsolatedSimpleCNN(num_classes=NUM_CLASSES, in_channels=3).state_dict(), path)
     with pytest.raises(ValueError, match="不是完整 checkpoint"):
-        _trainer().load_checkpoint(path, SimpleCNN(num_classes=NUM_CLASSES, in_channels=3))
+        _trainer().load_checkpoint(path, IsolatedSimpleCNN(num_classes=NUM_CLASSES, in_channels=3))
 
 
 @pytest.mark.unit
 def test_unwrap_module_peels_ddp_and_compile_wrappers():
-    inner = SimpleCNN(num_classes=NUM_CLASSES, in_channels=3)
+    inner = IsolatedSimpleCNN(num_classes=NUM_CLASSES, in_channels=3)
 
     class _DDP(torch.nn.Module):
         def __init__(self, module):
@@ -199,13 +199,13 @@ class TestLoadTrustPolicy:
 
     def test_trainer_safe_mode_rejects_full_state(self, tmp_path):
         path = _save(tmp_path)
-        model = SimpleCNN(num_classes=NUM_CLASSES, in_channels=3)
+        model = IsolatedSimpleCNN(num_classes=NUM_CLASSES, in_channels=3)
         with pytest.raises(ValueError, match="trusted=True"):
             _trainer().load_checkpoint(path, model, trusted=False)
 
     def test_trainer_default_mode_can_resume_full_state(self, tmp_path):
         path = _save(tmp_path)
-        model = SimpleCNN(num_classes=NUM_CLASSES, in_channels=3)
+        model = IsolatedSimpleCNN(num_classes=NUM_CLASSES, in_channels=3)
         _trainer().load_checkpoint(path, model)  # 默认 trusted=True，不应抛错
 
 
@@ -218,4 +218,4 @@ def test_load_checkpoint_rejects_non_tensor_model_state(tmp_path):
     torch.save(ckpt, path)
 
     with pytest.raises(ValueError, match="非张量"):
-        _trainer().load_checkpoint(path, SimpleCNN(num_classes=NUM_CLASSES, in_channels=3))
+        _trainer().load_checkpoint(path, IsolatedSimpleCNN(num_classes=NUM_CLASSES, in_channels=3))
