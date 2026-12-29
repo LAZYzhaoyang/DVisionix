@@ -66,6 +66,8 @@ python tools/export.py --config configs/classification/demo_synthetic.yaml \
 |---|---|
 | [AGENTS.md](AGENTS.md) | agent 进入仓库的唯一入口：环境、常用命令、目录地图、硬约束、停手条件、PR 清单 |
 | [docs/README.md](docs/README.md) | 全项目文档地图：每篇文档的受众、内容与更新触发条件，以及文档维护规则 |
+| [下一阶段需求基线](docs/requirements.md) | 架构设计入口：已确认的模型组合、任务扩展、数据、推理与部署目标及验收场景；不是现有能力清单 |
+| [下一阶段架构与实施交接](docs/architecture/05-next-stage.md) | 实现团队入口：模块边界、检索优先的工作包、验收矩阵及暂缓范围；不代表当前版本已支持 |
 | [用户指南](docs/guides/) | [安装](docs/guides/01-installation.md) · [快速开始](docs/guides/02-quickstart.md) · [配置](docs/guides/03-configuration.md) · [数据](docs/guides/04-datasets.md) · [训练](docs/guides/05-training.md) · [推理](docs/guides/12-inference.md) · [导出](docs/guides/13-export-deployment.md) · [指标与日志](docs/guides/14-metrics-and-logging.md) · [排障](docs/guides/15-troubleshooting.md) |
 | [契约 docs/contracts/](docs/contracts/README.md) | 各模块公开 API 契约（`C-*`）：改代码前必须遵守的边界 |
 | [领域规则 docs/domain/](docs/domain/README.md) | 隐性契约与领域规则（`DR-*`）：坐标/数据/训练/产物语义 |

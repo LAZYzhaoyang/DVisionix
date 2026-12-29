@@ -54,6 +54,9 @@ pip install -e .[dev,full]     # 首次安装
 | `project/data/` | 真实数据（**只读、不入库**） | — |
 
 **必读顺序**（改代码前）：[docs/README.md](docs/README.md) → `docs/contracts/00-conventions.md` → `docs/domain/README.md` → `docs/todo/status.md`。
+
+**下一阶段实施交接**：先读[需求基线](docs/requirements.md)与[目标架构及工作包](docs/architecture/05-next-stage.md)，按 REQ/AC 追踪；只维护新 DVX、测试模型退出正式库是目标范围，C++ 仅规划。对照现行契约与路线图，勿将设计当作已实现能力或越过停手条件的授权。
+
 按改动类型查文档：
 
 | 你要改 | 先读 |

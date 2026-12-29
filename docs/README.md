@@ -21,6 +21,7 @@
 
 ## 1. 阅读路径
 
+- **下一阶段实现团队**：[需求基线](requirements.md) → [架构与实施交接](architecture/05-next-stage.md) → [决策取舍](decisions/0016-next-stage-boundaries.md) → [现有架构](architecture/00-overview.md) / [模型规则](domain/model-dev-rules.md) / [契约](contracts/README.md) → [能力边界](todo/unimplemented.md) / [路线图](todo/roadmap.md)。目标设计不覆盖现行实现与契约。
 - **Agent（改代码前）**：根 [AGENTS.md](../AGENTS.md) → 本索引 → `contracts/00-conventions.md` → `domain/README.md` → `todo/status.md` → 按第 3 节「改代码同步矩阵」读对应文档。
 - **新维护者**：`architecture/00-overview.md` → `01-module-map.md` → `02-data-flow.md` → `03-training-runtime.md` → `04-quality-gates.md` → 本索引。
 - **使用者**：`guides/01-installation.md` → `guides/02-quickstart.md` → 按任务读 `guides/04-datasets.md` / `05-training.md` / `08-10` / `12-inference.md` / `13-export-deployment.md`。
@@ -36,6 +37,7 @@
 |---|---|---|---|---|
 | `AGENTS.md` | agent | agent 入口：环境/命令/目录/硬约束/停手条件/PR 清单 | 命令、目录结构、硬约束变化时 | 生效 |
 | `README.md` | user | 人类门面：定位/能力/安装/三条命令/文档入口 | 能力清单、安装方式、版本变化时 | 生效 |
+| [docs/requirements.md](requirements.md) | 架构团队/maintainer/agent | 下一阶段需求基线、验收场景、分期建议与设计交付要求（非现行 API） | 负责人确认目标、范围、优先关系或验收口径变更时 | 生效 |
 | `CHANGELOG.md` | all | 按版本的时间线变更记录 | 每次发布；影响用户行为的 PR | 保留 |
 | `CodePlan.md` | — | 已解散：内容拆分到 docs/，原文归档 `docs/archive/legacy-codeplan.md` | —（已退役，不再更新） | 已删除(P5) |
 
@@ -48,6 +50,7 @@
 | `02-data-flow.md` | maintainer/agent | 端到端链路（mermaid）：config→构建→训练→评估→ckpt→推理→导出；4 任务路径与产物 | 链路或产物变化时 | 生效 |
 | `03-training-runtime.md` | maintainer/agent | Trainer 生命周期、回调顺序、DDP/AMP/累积/resume/workdir | 训练运行时行为变化时 | 生效 |
 | `04-quality-gates.md` | maintainer/agent | 测试分层与 markers、CI、分层检查器、打包发布、基线数字策略 | 门禁 / CI / 发布流程变化时 | 生效 |
+| [05-next-stage.md](architecture/05-next-stage.md) | 实现团队/测试团队/agent | 下一阶段目标架构、跨模块边界、C0–C5、实施工作包与 REQ→AC 追踪 | 确认范围、接口边界、分期或验收变化时 | 生效（目标设计） |
 | `layers.yaml` | 机器 | R1-R3 机器清单（`tools/check_layering.py` 消费） | 分层规则或例外变化时 | 保留 |
 
 ### 2.3 `docs/contracts/` — API 契约（每模块的公开 API 与模块级规则）
@@ -100,6 +103,7 @@
 | `0013-v2.1-p1-correctness-fixes.md` | maintainer | v2.1 P1 正确性修复（`BUG-011`…`BUG-054` 中的 27 条）的决策、允许的语义变更与回滚方式 | 决策记录 | 生效 |
 | `0014-release-gates.md` | maintainer | 发布门禁：release `verify` job（测试 + tag-版本一致性）、sdist 内容契约与发行物版本校验 | 决策记录 | 生效 |
 | `0015-v2.1-p2-correctness-fixes.md` | maintainer | v2.1 P2 正确性修复（`BUG-027`…`BUG-055` 中的 18 条）的决策、允许的语义变更（DDP/RNG/EMA/one_cycle、全景 SQ、MaskAP、多标签、归一化、infer、配置键、split 指纹、尺寸校验、异常族、`ema_last.pt`）与回滚方式 | 决策记录 | 生效 |
+| [0016-next-stage-boundaries.md](decisions/0016-next-stage-boundaries.md) | maintainer/实现团队/agent | 下一阶段架构取舍、新 DVX 与测试模型退出边界 | 决策状态、关联契约或回滚条件变化时 | 草稿 |
 
 ### 2.6 `docs/guides/` — 用户使用文档
 
