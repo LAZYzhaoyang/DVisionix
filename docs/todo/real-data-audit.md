@@ -8,13 +8,15 @@
 > **数字口径**：本报告中的数字全部为 2026-12-15 一次性只读审计**实测**（来源命令与产物见各节，非项目状态基线）；项目状态数字（版本/测试数/覆盖率等）唯一来源是 [status.md](status.md)。审计基于 **v2.0.2 代码快照**（`/tmp/dv_audit_v202`）+ 主树 P2 修复后的对照；真实数据只读，未修改任何数据/仓库文件。审计产物在 `/tmp/v21_audit/`（未入库、可能随环境清理丢失），本报告是持久化记录。
 
 > **S1-D 切换说明（2026-12-29，ADR-0018）**：本报告基于 2026-12-15 只读审计，保留原始数字与结论；切换后 DVX 唯一接受 `version: 2`，`project/data/` 下四套 `version: 1` spec 在 `load_spec`/`DVXDataset`/`check_dataset`/`train`/`convert_dataset` 直接拒读（未改写、未迁移、未重跑审计）。因此 `[CD]` 等 v1 命令不能直接复现，需先按 v2 重写 spec；本报告的历史 v1 spec 描述仍是审计时点事实。**真实数据 baseline 仍不可宣称可信**；S1-D 四类验收使用确定性 `tmp_path` 样例与最小公开子集，不等于工业数据 v2 适配/验收，也不关闭 `BUG-059`/`061`/`076`/`077`/`078`。
+>
+> **发布后状态注记（2026-12-29）**：本报告为 2026-12-15 审计快照。P2 18 条已修复并提前随 v2.0.3 本地发布（2026-12-29；annotated tag `v2.0.3`；未 push/PyPI），`CHANGELOG.md` 已归档 `[2.0.3]`；**v2.1 的真实数据治理与 `RM-v2.1-09` 评估方法学/baseline 仍按用户 2026-12-15 决定暂缓，未完成、v2.1 未发布**。以下关于 v2.0.2 当时状态与发布前变更记录的表述均为审计时点口径。
 
 ## 0. 结论摘要
 
 - **当前不能宣称真实数据 baseline 可信**：默认 spec 未启用治理（`splits.group_by`、`parse.labelme.pred_score_min`、`exclude_background` 均关闭），近重复与内容级重复跨 split、伪标签全量参与、分割 mIoU 含背景三项同时存在。
 - **已可信**：4 套数据完整性/类别/尺寸 sanity 通过；`v2.0.2` 修复在真实数据上可触发且行为符合契约；4 套训练链路 1 epoch 冒烟通过、无 NaN；cls 同命令重跑 bit-identical。
 - **仍不可信**：泄漏（近重复 + 内容精确重复）、伪标签未过滤、seg 背景口径未定、无 test split、无 `tools/eval.py`/per-class/baseline/容差、评测口径未定标；2026-12-15 新登记的 `BUG-056`…`BUG-082` 中相关项未修。
-- **用户决定（2026-12-15）**：v2.1 数据治理（治理 spec/阈值/背景排除）与 `RM-v2.1-09`（`eval.py` + 4 套 baseline）**暂缓**；新发现问题暂缓修复、仅登记（`BUG-056`…`BUG-082`）；版本暂不决定（当前 v2.0.2 已发布，P2 修复在 `[Unreleased]`）。
+- **用户决定（2026-12-15）**：v2.1 数据治理（治理 spec/阈值/背景排除）与 `RM-v2.1-09`（`eval.py` + 4 套 baseline）**暂缓**；新发现问题暂缓修复、仅登记（`BUG-056`…`BUG-082`）；版本暂不决定（审计时点 v2.0.2 已发布，P2 修复在 `[Unreleased]`；后续 P2 已随 v2.0.3 本地发布，见文首 2026-12-29 注记）。
 
 ## 1. 范围与方法
 
@@ -171,7 +173,7 @@
 - **默认 spec 下泄漏与伪标签未治理**（§3.1）；未改 spec 的结论不能当可信结论。
 - **内容级重复不在 group/check_dataset 视野**（§2.3，`BUG-076`）：multicls 38.1% logo 样本字节级重复；`group_by=filename` 后仍有 cls 7 对、multicls 97 对跨 split。
 - **无真实数据评估方法学/baseline**：`tools/eval.py` 不存在；无 per-class AP/IoU、混淆矩阵、错例导出；det 内建 mAP 无 per-class 输出；seg 默认无 per-class；无 recipes、无 baseline 数字、无 eval 报告入库（`RM-v2.1-09` 未做；`roadmap.md` §6 明确「只有冒烟级验证」）；无 test split；`configs/examples/dvx_*.yaml` 注释明确「不参与 CI E2E」。
-- **评测口径未定/未核**：seg 背景口径默认含背景（实测 0.1702 vs 0.1278）；det mAP 为内建实现（IoU 0.5:0.05:0.95、101 点插值、无 area/maxDets 口径、仅对有标注类平均、无参考对拍 `TD-027`）；det decode 的 `score_threshold=0.3`、`iou_threshold=0.5`、`max_detections=100` 会直接改变 mAP，却不在示例配置/历史/基线元数据中；v2.1 评估口径/基线选择尚无 ADR；`CHANGELOG.md` `[Unreleased]` 在审计时点为空（P2 文档批次现已补写）。
+- **评测口径未定/未核**：seg 背景口径默认含背景（实测 0.1702 vs 0.1278）；det mAP 为内建实现（IoU 0.5:0.05:0.95、101 点插值、无 area/maxDets 口径、仅对有标注类平均、无参考对拍 `TD-027`）；det decode 的 `score_threshold=0.3`、`iou_threshold=0.5`、`max_detections=100` 会直接改变 mAP，却不在示例配置/历史/基线元数据中；v2.1 评估口径/基线选择尚无 ADR；`CHANGELOG.md` 的 `[Unreleased]` 在审计时点为空（后续 P2 文档批次已补写，并已随 v2.0.3 发布归档于 `[2.0.3]`）。
 - **训练工程/复现风险**：DDP 验证 all-gather 全分辨率（`BUG-064`）、EMA 跨模式（`BUG-057`）、LinearEval DDP（`BUG-056`）、空 loader（`BUG-070`）、分割 `ignore_index` 注入（`BUG-059`）等新登记 P1/P2 未修；真实数据验收在 CI 仅 skip（`TD-029`）；GPU/AMP 无 CI（`TD-023`）；det group split 的 val 伪标签占比高、seg group val 小类仅 1 个 polygon（稳定性需多 seed/分层评估）。
 - **真实数据 vs 合成/示例配置差距**：真实图分辨率差异大（det 294–1059、multicls 464–1188、cls 712–1036、seg 1024）而示例配置固定 resize（512/224/256）；增广写死在任务预设（`data` 白名单无增广键）、无类不均衡加权/采样、无小目标/切片策略（`LIM-011`）；类别不均衡（短牌照 30、G 2182 vs 210、科技灰 193）未治理。
 - **历史/默认 spec 数字不可比**：v2.0.2 的 P1 修复（loss 归一化、seg 口径、预设映射、letterbox 等）与 P2 修复（MaskFormer 语义、PQ/SQ、DDP drop_last/RNG、EMA 累积、自定义归一化、infer 输出等，`TD-052`）使历史曲线/指标与 v2.1 不可直接比较；默认 spec 与治理 spec 的切分/过滤不同，数字也不可互比。
@@ -214,7 +216,7 @@
 1. **v2.1 数据治理（治理 spec / 阈值 / 背景排除）暂缓**；
 2. **`RM-v2.1-09`（`tools/eval.py` + 4 套 baseline）暂缓**；
 3. **新发现问题暂缓修复、仅登记**（`BUG-056`…`BUG-082`，状态 `open`）；
-4. **版本暂不决定**（当前 v2.0.2 已发布；P2 修复在 `CHANGELOG.md` `[Unreleased]`，未发版）。
+4. **版本暂不决定**（审计时点 v2.0.2 已发布；P2 修复当时在 `CHANGELOG.md` `[Unreleased]`、未发版；后续已随 v2.0.3 本地发布，见文首注记）。
 
 **当前状态含义**：`v2.1` 代码修复范围基本完成，但**不满足发布门禁**（治理配置未固化、评估方法学/baseline 未完成；见 [roadmap.md](roadmap.md) §3 与 [status.md](status.md) §4）。在治理与 baseline 完成前，任何真实数据效果数字只能作为冒烟/链路证据，不得作为 baseline 或对外效果声明。
 

@@ -162,8 +162,8 @@
 - v1.1.1：`resume: true` 统一归一为 `auto`（此前被当路径 → `AttributeError`）；`training.devices` 从「只赋值不读取」变为真正生效。
 - v2.0.1：`early_stopping.restore_best_weights` 真正传给 `EarlyStopping`；`export_best_onnx` 复用导出体系。
 - v2.0.2/v2.1 修复批次（已随 v2.0.2 发布）：`model`/`data`/`loss`/`metrics` 子键从「静默不校验」改为「未知子键 `ConfigError`」（`BUG-049` fixed@34dd785；`data` 段为封闭白名单）——外部配置若依赖未消费键透传，会从「静默忽略」变为报错；`metrics`/`loss` 的 YAML list / 单 dict / `{指标名: 参数}` 映射写法现在等价可用，非法类型抛 `ConfigError`（`BUG-030` fixed@94fd235）。
-- v2.1 P2 批次（`BUG-050` fixed@880426a，未发版）：`checkpoint.filename`/`save_every_n_epochs`/`max_epoch_checkpoints` 由「告警忽略」变为真正接线（默认行为不变）；`training.pretrained_backbone` 由「未知键告警」变为兼容读取 + 迁移提示（`model.pretrained_backbone` 优先）；`data.max_boxes` 新增并接入合成检测（默认 1 保持旧行为；显式 >1 改变合成检测数据）；`data.return_meta` 由静默忽略/未知键改为显式 `ConfigError`（历史配置若写了该键将直接失败，需删除并改用编程 API）；`training.ema` 未知子键与 `task` 段仍不校验（`BUG-062`/`BUG-069` open）。
-- S1-T（未发版）：`validate_schema` 新增仅关键字的内部 `allowed_task_types`；静态 `TASK_TYPES` 与默认配置不变，配置仍不能自授权插件。扩展任务的 `config_validator` 在 schema 校验后、构建数据/模型前执行；`ClassPolicy` 决定是否要求/注入 `num_classes`，不全局放宽内置必填键。
+- v2.1 P2 批次（`BUG-050` fixed@880426a，已随 v2.0.3 本地发布）：`checkpoint.filename`/`save_every_n_epochs`/`max_epoch_checkpoints` 由「告警忽略」变为真正接线（默认行为不变）；`training.pretrained_backbone` 由「未知键告警」变为兼容读取 + 迁移提示（`model.pretrained_backbone` 优先）；`data.max_boxes` 新增并接入合成检测（默认 1 保持旧行为；显式 >1 改变合成检测数据）；`data.return_meta` 由静默忽略/未知键改为显式 `ConfigError`（历史配置若写了该键将直接失败，需删除并改用编程 API）；`training.ema` 未知子键与 `task` 段仍不校验（`BUG-062`/`BUG-069` open）。
+- S1-T（已随 v2.0.3 本地发布）：`validate_schema` 新增仅关键字的内部 `allowed_task_types`；静态 `TASK_TYPES` 与默认配置不变，配置仍不能自授权插件。扩展任务的 `config_validator` 在 schema 校验后、构建数据/模型前执行；`ClassPolicy` 决定是否要求/注入 `num_classes`，不全局放宽内置必填键。
 - **破坏性变更定义**：修改默认值、删除 schema 键、改变深合并/`_delete_` 语义、改变哈希算法或格式 → 破坏配置格式，必须 ADR + 主版本。新增白名单键是向后兼容的（旧配置只是不写该键）；新增子键校验会拒绝历史「多写未消费键」的配置，属行为收紧，迁移见 `CHANGELOG`。
 - 已知文档冲突：`training.callbacks`（旧文档的 EMA 写法）与 `training.gradient_clip_value` 均**不是有效配置键**、写了不生效（`BUG-054`）；EMA 的配置键是 `training.ema`，梯度范数裁剪是 `training.gradient_clip_val`。`gradient_clip_value` 只是 `Trainer` 的**编程参数**（值裁剪，`Trainer(gradient_clip_value=...)` 可用），配置文件无法触达。
 

@@ -358,7 +358,7 @@ resume_from/strategy/devices/find_unused_parameters/compile/channels_last/non_bl
   logger 内部降级（见 `docs/domain/artifact-contract.md`）。
 - 已修复（v2.0.2 P0 批次 `ADR-0012`）：`BUG-001`…`BUG-004`（DDP 验证 decode / 验证标量全局 / scheduler rank0 step / EMA 设备续训）不再列为待修。
 - 已修复（v2.0.2/v2.1 P1 批次 `ADR-0013`）：`BUG-028`（checkpoint v2 持久化 history，resume 后 history 合并、`best_epoch` 绝对 epoch）、`BUG-029`（EarlyStopping 在 DDP/compile 下剥包装恢复 + rank0 广播）、`BUG-030`（`metrics`/`loss` 的 list/dict 配置形态，见 `C-CFG-06`）、`BUG-036`（`LinearEvalTask` 默认指标与 `val_accuracy` 对齐）、`BUG-054`（配置键口径：`training.callbacks` / `training.gradient_clip_value` 不是配置键；值裁剪只是 `Trainer` 编程参数）不再列为待修。
-- 已修复（v2.1 P2 批次，未发版）：`BUG-032`（DDP sampler `drop_last=True`：不复制样本、每 epoch 丢尾、val 覆盖子集加权）、`BUG-033`（RNG 按 rank 保存/恢复 + `(seed, epoch, rank)` 派生数据/worker 种子）、`BUG-034`（EMA 仅优化步更新）、`BUG-035`（`one_cycle` step 级 / plateau monitor 构建期校验 / 非 plateau 忽略继承 monitor / `linear_warmup` 校验 / compile 运行期回退）、`BUG-050`（`checkpoint.*` 接线 / `training.pretrained_backbone` 兼容迁移）、`BUG-055`（`ema_last.pt` 仅 rank0 原子写盘 + barrier）不再列为待修；`BUG-031`（DDP 合成数据仅 rank0 生成 PNG）属入口行为，见 `09-tools-cli.md`。
+- 已修复（v2.1 P2 批次，已随 v2.0.3 本地发布）：`BUG-032`（DDP sampler `drop_last=True`：不复制样本、每 epoch 丢尾、val 覆盖子集加权）、`BUG-033`（RNG 按 rank 保存/恢复 + `(seed, epoch, rank)` 派生数据/worker 种子）、`BUG-034`（EMA 仅优化步更新）、`BUG-035`（`one_cycle` step 级 / plateau monitor 构建期校验 / 非 plateau 忽略继承 monitor / `linear_warmup` 校验 / compile 运行期回退）、`BUG-050`（`checkpoint.*` 接线 / `training.pretrained_backbone` 兼容迁移）、`BUG-055`（`ema_last.pt` 仅 rank0 原子写盘 + barrier）不再列为待修；`BUG-031`（DDP 合成数据仅 rank0 生成 PNG）属入口行为，见 `09-tools-cli.md`。
 - 已知偏差（本文件相关，仍 open，P1/P2 暂缓）：`BUG-056`（`LinearEvalTask` 在 DDP/compile 包装模型下访问 `model.backbone` 崩）、`BUG-057`（EMA 跨模式 resume 后影子停更 / DDP `validate(raw_model)` 不换入 EMA）、`BUG-064`（DDP 验证 `all_gather` 整批全分辨率预测的内存峰值）、`BUG-070`（空 loader 静默）；配置侧 `BUG-062`/`BUG-069` 见 `01-config.md`。`DR-TRAIN-13` 的 `train_*` 分片遗留见 `TD-034`；`one_cycle` resume 限制见 `TD-044`；compile 回退覆盖范围见 `TD-048`。
 
 ## 5. 兼容性
@@ -379,7 +379,7 @@ resume_from/strategy/devices/find_unused_parameters/compile/channels_last/non_bl
   `metrics`/`loss` 的 list/单 dict/映射写法现在可用（此前 `BUG-030` 会崩溃），`metrics`
   空 list 显式关闭指标、`loss` 空 list 报错；`LinearEvalTask` 默认产出分类指标预设。
   行为变更已随 v2.0.2 发布并写入 `CHANGELOG`。
-- v2.1 P2 批次（`BUG-031`~`035`/`055`/`027` 等 fixed，未发版；**历史多卡/累积/调度曲线不可比**）：
+- v2.1 P2 批次（`BUG-031`~`035`/`055`/`027` 等 fixed，已随 v2.0.3 本地发布；**历史多卡/累积/调度曲线不可比**）：
   DDP 非整除数据集每 epoch 丢尾样本（`N % world_size`），val 指标基于保留子集并按实际覆盖样本数加权（`BUG-032`）；
   `seed` 非空时数据顺序/worker 增广由 `(seed, 绝对 epoch, rank)` 派生（旧 seeded 轨迹不再逐位复现），
   DDP shuffle seed 改用 `training.seed`，`persistent_workers` 被禁用并告警，`rng_state` 增
@@ -387,11 +387,11 @@ resume_from/strategy/devices/find_unused_parameters/compile/channels_last/non_bl
   （`accum>1` 窗口改变、`accum=1` 与旧数值一致）（`BUG-034`）；`one_cycle` 改 step 级、
   `total_steps`/`max_lr` 规则变化、plateau 缺 monitor 构建期 `ConfigError`、非 plateau 忽略继承
   monitor、compile 运行期前向/首步失败原地回退 eager（`BUG-035`）；`ema_last.pt` 仅 rank0
-  原子写盘、DDP barrier（`BUG-055`）。以上未发版，`CHANGELOG`/ADR 由 P2 文档批次补写。
+  原子写盘、DDP barrier（`BUG-055`）。以上已随 v2.0.3 本地发布；`CHANGELOG`/ADR 已补写。
 - `build_trainer` 新增配置键必须同时进 `config/schema.py` 白名单，否则触发「未知键」告警
   （`BUG-050` 即此类问题）；配置只能触达 `training.gradient_clip_val`（范数裁剪），值裁剪
   `gradient_clip_value` 仅是 `Trainer` 编程参数（`BUG-054`）。
-- S1-T（未发版）：新增 `Trainer.evaluate` 与 `dvisionix.assembly`/`dvisionix.extensions`；唯一 `Trainer`、`Trainer.validate` 签名/返回、内置任务路径、checkpoint schema v2/config_hash/内置 resume trusted 默认保持不变。扩展任务只支持单设备，当前不执行扩展 infer/export；`extensions.json` 仅来源记录、不是授权来源，扩展 checkpoint 不可脱离原运行目录便携恢复。task-23 修复后，扩展实际选中的 resume 来源（含 `training.resume_from` fallback）统一执行 `supports_resume` + 原运行目录 sidecar 检查；`--force`/内置 `build_trainer` fallback 的既有默认未改。详见 `C-TRAIN-17`、`ADR-0019`。
+- S1-T（已随 v2.0.3 本地发布）：新增 `Trainer.evaluate` 与 `dvisionix.assembly`/`dvisionix.extensions`；唯一 `Trainer`、`Trainer.validate` 签名/返回、内置任务路径、checkpoint schema v2/config_hash/内置 resume trusted 默认保持不变。扩展任务只支持单设备，当前不执行扩展 infer/export；`extensions.json` 仅来源记录、不是授权来源，扩展 checkpoint 不可脱离原运行目录便携恢复。task-23 修复后，扩展实际选中的 resume 来源（含 `training.resume_from` fallback）统一执行 `supports_resume` + 原运行目录 sidecar 检查；`--force`/内置 `build_trainer` fallback 的既有默认未改。详见 `C-TRAIN-17`、`ADR-0019`。
 
 ## 6. 与 inventory 的一致性
 

@@ -142,7 +142,7 @@ python tools/train.py --config configs/classification/demo_synthetic.yaml \
 
 ### 4.8 升级提示：v2.0.2 / v2.1（P1）与 P2 修复后的行为变化
 
-以下条目自对应批次起**已修复，不需要再按旧规避方式操作**（历史记录见 [bugs.md](../todo/bugs.md) 的 `fixed` 条目与 [CHANGELOG.md](../../CHANGELOG.md)）；**v2.1 批次（含 P2 18 条）已入库未发版**，升级前按此表逐项迁移。
+以下条目自对应批次起**已修复，不需要再按旧规避方式操作**（历史记录见 [bugs.md](../todo/bugs.md) 的 `fixed` 条目与 [CHANGELOG.md](../../CHANGELOG.md)）；**P2 18 条已随 v2.0.3 本地发布（原 v2.1 批次；2026-12-29）**，升级前按此表逐项迁移。
 
 **v2.0.2 / v2.1 P1 批次**：
 
@@ -160,7 +160,7 @@ python tools/train.py --config configs/classification/demo_synthetic.yaml \
 | full 模式分割可走 CLI；letterbox 反变换正确 | `SegmentationPredictor` 按输出类型分派（`BUG-044`）；`PreprocessMeta` 带 `pad_left`/`pad_top`（`BUG-043`） | 见 [12-inference.md](12-inference.md) §4.5/§4.6 |
 | 预设类别 id 连续；Swin/ViT/GRN/CircleLoss 语义变化 | `BUG-048`/`BUG-021`/`BUG-018`/`BUG-017`/`BUG-020` fixed | **历史权重/指标/标签映射不可比**：按新语义重训；Swin 旧本项目 checkpoint key 不兼容，CircleLoss 需显式 `scale` |
 
-**P2 批次（v2.1 未发版；ADR-0015）——影响迁移/兼容的 breaking 与行为变化**：
+**P2 批次（原 v2.1 批次，已随 v2.0.3 本地发布；ADR-0015）——影响迁移/兼容的 breaking 与行为变化**：
 
 | 变化 | 原因（已修复） | 现在怎么用 / 迁移 |
 |---|---|---|
@@ -202,7 +202,7 @@ python tools/train.py --config configs/classification/demo_synthetic.yaml \
 
 - **明确的能力边界**（未实现/只做一半，非算错）：[unimplemented.md](../todo/unimplemented.md)（`LIM-*`）。
 - **当前代码里仍然存在的缺陷**（会算错/会崩）：[bugs.md](../todo/bugs.md)（`BUG-*`）。
-  - **状态（2026-12-15）**：`BUG-001`…`BUG-055` 共 55 条全部 `fixed`（P0 10 + P1 27 随 v2.0.2 发布；P2 18 条 v2.1 批次已入库未发版，行为变更见 §4.8）。
+  - **状态（2026-12-15）**：`BUG-001`…`BUG-055` 共 55 条全部 `fixed`（P0 10 + P1 27 随 v2.0.2 发布；P2 18 条当时为 v2.1 批次已入库未发版（后续已随 v2.0.3 本地发布），行为变更见 §4.8）。
   - **新登记 open（27 条，暂缓修复）**：`BUG-056`…`BUG-063`（P1 8 条）+ `BUG-064`…`BUG-082`（P2 19 条），全部 `open`、待排期。与日常使用最相关的：`BUG-056`（LinearEval DDP）、`BUG-057`（EMA 跨模式/DDP validate）、`BUG-058`（YOLOv10 空 GT）、`BUG-059`（分割 `spec.ignore_index` 仅数据侧）、`BUG-060`（YOLOv9 默认 `aux_strides`）、`BUG-061`（`pred_score` 校验）、`BUG-062`/`BUG-069`（`ema`/`task` 未知键不校验）、`BUG-064`（DDP 验证整批 gather）、`BUG-065`（DetectionPredictor 包装）、`BUG-066`/`BUG-067`（DINO topk/ATSS）、`BUG-068`（FocalLoss alpha）、`BUG-070`（空 loader）、`BUG-071`（ADE20K 布局）、`BUG-072`（hparam 写仓库）、`BUG-075`（inventory 覆盖）、`BUG-076`…`BUG-078`（真实数据治理/审计）、`BUG-079`…`BUG-082`（文档/CI）。完整触发条件、证据与规避见 [bugs.md](../todo/bugs.md) §5。
   - **真实数据结论**：v2.1 baseline 与治理配置（`group_by`/`pred_score_min`/`exclude_background` 默认固化）已暂缓；当前**不能宣称 baseline 可信**，审计结论与数字见 [real-data-audit.md](../todo/real-data-audit.md)。
 - **结构性债务/门禁缺口**：[tech-debt.md](../todo/tech-debt.md)（`TD-*`）。

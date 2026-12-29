@@ -7,6 +7,8 @@
 
 ## 0. 使用说明
 
+> **v2.0.3 本地发布（2026-12-29）**：S0、S1-M/D/T/R 与原 v2.1 候选的 P2 18 条已提前随 v2.0.3 本地发布（2026-12-29；annotated tag `v2.0.3`；未 push、未上传 PyPI/GitHub）。**v2.1 的真实数据治理与 `RM-v2.1-09` 评估方法学/baseline 仍暂缓、未完成，v2.1 未发布**；S2–S5 后续工作包与暂缓决定不变，详见 [status.md](status.md) 与 [CHANGELOG.md](../../CHANGELOG.md)。
+
 > **交接入口（2026-12-28）**：[需求基线](../requirements.md) → [目标架构、工作包与退出证据](../architecture/05-next-stage.md)。从 S0 和 S1 检索闭环开始规划，S2 先验证独立 Python ORT，S3/S4 不受原生端阻塞，S5 C++ 暂缓实施。下文的条件项和排除项反映原排期；工作包不是发布版本，不改变既有里程碑、暂缓决定或完成状态。
 
 - **ID 规则**：`RM-<里程碑>-<序号>`（如 `RM-v2.0.2-01`）。**只追加不复用**；条目完成后保留并标 `done`，不删除（历史可追溯）。
@@ -21,7 +23,7 @@
 | 里程碑 | ID 前缀 | 周期 | 优先级 | 主题 | 状态 |
 |---|---|---|---|---|---|
 | v2.0.2 正确性收口 | `RM-v2.0.2-xx` | 2–3 周 | P0 | P0 全修 + 高优 P1；**不加新功能** | **done/released（2026-12-14）** — P0 10 + P1 17 全 fixed（另有 10 条 v2.1 P1 提前纳入）；版本号/CHANGELOG/发布门禁（release `verify` job）已完成 |
-| v2.1 真实数据可信度 | `RM-v2.1-xx` | 6–8 周 | P1 | 泄漏/伪标签/指标口径/模型正确性/评估方法学 | in_progress/**暂缓（用户 2026-12-15）**：**代码修复范围完成**（19 条 P1 已随 v2.0.2 发布 + 18 条 P2 已 fixed 未发版；`RM-v2.1-01`…`RM-v2.1-08` done）；**评估方法学 `RM-v2.1-09`、真实数据治理与 baseline 暂缓（用户 2026-12-15）→ v2.1 不满足发布门禁；见 [real-data-audit.md](real-data-audit.md)**；新问题批次 `RM-v2.1-10`（`BUG-056`…`BUG-082`）暂缓排期 |
+| v2.1 真实数据可信度 | `RM-v2.1-xx` | 6–8 周 | P1 | 泄漏/伪标签/指标口径/模型正确性/评估方法学 | in_progress/**暂缓（用户 2026-12-15）**：**代码修复范围完成**（19 条 P1 已随 v2.0.2 发布 + 18 条 P2 已 fixed 并提前随 v2.0.3 本地发布；`RM-v2.1-01`…`RM-v2.1-08` done）；**评估方法学 `RM-v2.1-09`、真实数据治理与 baseline 暂缓（用户 2026-12-15）→ v2.1 未发布、不满足发布门禁；见 [real-data-audit.md](real-data-audit.md)**；新问题批次 `RM-v2.1-10`（`BUG-056`…`BUG-082`）暂缓排期 |
 | v2.2 部署闭环 | `RM-v2.2-xx` | 6–8 周 | P1 | ORT 运行时、导出契约、批处理与基准 | planned |
 | v3 领域能力与工程门禁 | `RM-v3-xx` | 按需 | P2 | 领域联合任务、主动学习、模型库瘦身、CI/发布门禁 | planned |
 
@@ -61,7 +63,7 @@
 | RM-v2.1-09 | **暂缓（用户 2026-12-15；原 in_progress/未完成）** — 真实数据评估方法学（新增 E） | `tools/eval.py`（per-class AP/IoU/混淆矩阵/错例导出）、真实数据 recipes + baseline、增广可配置、类不均衡、分辨率/小目标策略；前置：真实数据治理 spec（`group_by`/`pred_score_min`/`exclude_background`/内容重复策略）与评估口径 ADR | 4 套数据跑出**可复现 baseline** + eval 报告 + 消融记录；评估命令一条可复现；**2026-12-15 审计：未完成，尚不能宣称 baseline 可信；用户决定暂缓**（见 [real-data-audit.md](real-data-audit.md) §6/§8） | —（支撑全部 v2.1 条目） | P1 | 10–14 人日 + 4 套 baseline 算力（暂缓） |
 | RM-v2.1-10 | **planned（暂缓排期，用户 2026-12-15）** — 2026-12-15 新问题批次（`BUG-056`…`BUG-082`） | P1 8 条：LinearEval DDP/compile、EMA 跨模式、YOLOv10 空 GT、seg `ignore_index`、YOLOv9 `aux_strides`、`pred_score` 默认校验、`training.ema` 未知键、release 发布条件；P2 19 条：DDP 验证 all-gather、DetectionPredictor 包装、DINO topk、ATSS 单候选 NaN、FocalLoss alpha、`task` 校验、空 loader、ADE20K 预设、hparam `work_root`、tools 覆盖率、`.gitignore project/data`、`check_docs` inventory、内容精确重复、`group_by: dir` 空 val、`pred_score` 阈值审计、指南版本/示例、status/CI 基线、ADR-0010 修订 | 按 [bugs.md](bugs.md) §5 各条「修复验收要点」逐条回归；修复前复核证据行号；先排期再修（P1 优先）；不改变「v2.1 治理/baseline 暂缓」的决定 | BUG-056、BUG-057、BUG-058、BUG-059、BUG-060、BUG-061、BUG-062、BUG-063、BUG-064、BUG-065、BUG-066、BUG-067、BUG-068、BUG-069、BUG-070、BUG-071、BUG-072、BUG-073、BUG-074、BUG-075、BUG-076、BUG-077、BUG-078、BUG-079、BUG-080、BUG-081、BUG-082 | P1 | 待排期（粗估见各 BUG；未排期） |
 
-> **v2.1 整体状态（2026-12-15）**：**代码修复范围完成；评估方法学 `RM-v2.1-09`、真实数据治理与 baseline 暂缓（用户 2026-12-15）→ v2.1 不满足发布门禁；见 [real-data-audit.md](real-data-audit.md)**。v2.1 依赖的 P1 19 条已随 v2.0.2 发布；P2 18 条已 `fixed`（提交 `4b9822a`…`8c2bad9`，**未发版**；其中 `BUG-045`/`BUG-046`/`BUG-047` 原属 v2.2、随 v2.1 批次提前修复）；`RM-v2.1-01`…`RM-v2.1-08` 代码范围完成；`RM-v2.1-09` **暂缓（原未完成）**；新增 `RM-v2.1-10`（2026-12-15 新问题批次 `BUG-056`…`BUG-082`，P1 8 / P2 19，**暂缓排期**）。P2 行为变更（MaskFormer 语义、全景 PQ/SQ、多标签指标、DDP drop_last/RNG、EMA 累积、one_cycle、合成检测 1→1..3 框、自定义归一化等）使历史基线不可直接比较（`TD-052`）。版本暂不决定（v2.0.2 已发布，P2 修复在 `[Unreleased]`）。
+> **v2.1 整体状态（2026-12-15；2026-12-29 发布状态校准）**：**代码修复范围完成；评估方法学 `RM-v2.1-09`、真实数据治理与 baseline 暂缓（用户 2026-12-15）→ v2.1 不满足发布门禁；见 [real-data-audit.md](real-data-audit.md)**。v2.1 依赖的 P1 19 条已随 v2.0.2 发布；P2 18 条已 `fixed`（提交 `4b9822a`…`8c2bad9`），并已提前随 v2.0.3 本地发布（2026-12-29；其中 `BUG-045`/`BUG-046`/`BUG-047` 原属 v2.2、随 v2.1 批次提前修复）；`RM-v2.1-01`…`RM-v2.1-08` 代码范围完成；`RM-v2.1-09` **暂缓（原未完成）**；新增 `RM-v2.1-10`（2026-12-15 新问题批次 `BUG-056`…`BUG-082`，P1 8 / P2 19，**暂缓排期**）。P2 行为变更（MaskFormer 语义、全景 PQ/SQ、多标签指标、DDP drop_last/RNG、EMA 累积、one_cycle、合成检测 1→1..3 框、自定义归一化等）使历史基线不可直接比较（`TD-052`）。版本状态：v2.0.3 已本地发布（2026-12-29）；v2.1 真实数据治理/评估方法学仍暂缓，未发布（详见 [status.md](status.md)）。
 >
 > **2026-12-15 真实数据审计结论（只读）**：4 套数据 `check_dataset` 仍 exit 0（尺寸不一致=0；split 指纹可构建：cls 2210 / det 1646 / multicls 2458 / seg 766 样本；det `group` 分层生效）；**但默认 spec 未启用治理配置**（`splits.group_by`、`parse.labelme.pred_score_min`、分割 `exclude_background` 默认均未开启）→ **真实数据结论仍不可信，尚不能宣称 baseline 可信**；另有内容级精确重复跨 split（`BUG-076`）、`group_by: dir` 空 val（`BUG-077`）、`pred_score` 阈值/审计不足（`BUG-078`）；治理配置（按数据固化 spec/recipes）、内容去重/阈值策略与 `RM-v2.1-09` 为 v2.1 发布门禁前置——**已随本次决定暂缓**（详见 [real-data-audit.md](real-data-audit.md) §3/§5/§8）。
 
@@ -80,7 +82,7 @@
 | RM-v2.2-05 | 多任务推理/导出 | 路由模型 predictor、导出 wrapper（每样本 task）、结果契约 | 多任务 checkpoint 可推理/导出并通过一致性校验 | LIM-002、LIM-014 | P2 | 6–8 人日 |
 | RM-v2.2-06 | 三路一致性验收报告 | PyTorch / ONNX(/TRT) 输出一致性 + 延迟/吞吐表 + 已知差异说明 | 报告入库：逐任务容差（如 atol/rtol）、失败样例解释、部署现状说明 | RM-v2.2-01 至 RM-v2.2-05 | P1 | 3–4 人日 |
 
-> **v2.2 提前完成项（P1 修复批次 + 2026-12-15 P2 修复批次）**：`BUG-043`（letterbox/padding 反变换）已 `fixed@b73e63f`（随 v2.0.2 发布）；`BUG-042`（dynamo eval）已 `fixed@6abb074`（待 v2.2 复验）；`BUG-045`/`BUG-046`/`BUG-047` 已随 v2.1 P2 批次提前 `fixed`（`61fc886`/`61e00df`/`bea8bc3`，未发版）→ `RM-v2.2-03` 代码范围完成，剩余 v2.2 复验项（dynamo eval、`RM-v2.2-06` 三路一致性报告）。
+> **v2.2 提前完成项（P1 修复批次 + 2026-12-15 P2 修复批次）**：`BUG-043`（letterbox/padding 反变换）已 `fixed@b73e63f`（随 v2.0.2 发布）；`BUG-042`（dynamo eval）已 `fixed@6abb074`（待 v2.2 复验）；`BUG-045`/`BUG-046`/`BUG-047` 已随 v2.1 P2 批次提前 `fixed`（`61fc886`/`61e00df`/`bea8bc3`，已随 v2.0.3 本地发布，2026-12-29）→ `RM-v2.2-03` 代码范围完成，剩余 v2.2 复验项（dynamo eval、`RM-v2.2-06` 三路一致性报告）。
 
 **发布门禁**：三路一致（无 TRT 则两路）容差报告 + 延迟/吞吐表 + `docs/guides/13-export-deployment.md` 与实现一致。
 

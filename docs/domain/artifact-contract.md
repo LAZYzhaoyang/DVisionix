@@ -5,7 +5,7 @@
 > 更新触发: 修改 workdir 布局、`history.csv`/`best_metrics.csv`/`events.jsonl` 字段、TB tag、`ema_last.pt`/`best.onnx`/sidecar、checkpoint 文件名或 `--trusted` 语义时必须同步本页
 > 相关: `DR-ART-01`–`DR-ART-08`、`ADR-0008`、`ADR-0012`、`ADR-0013`、`ADR-0015`、`BUG-028`/`045`/`050`/`055`（fixed）、`BUG-076`/`077`/`078`（open，数据治理）、`TD-051`、[docs/todo/status.md](../todo/status.md)
 
-训练产物是实验可复现与部署的唯一证据：格式变化会让下游脚本（`hparam_search`、看板、ORT 校验）静默读错。本页规定每个产物的路径、字段、写者与读取语义；`DR-ART-02/03` 在 P1 批次补齐 resume 历史合并与绝对 `best_epoch`（`BUG-028` fixed@b4a046f，`ADR-0013`）。**P2 批次（`ADR-0015`，未发版）后**：`DR-ART-06` 的 `ema_last.pt` 仅 rank0 原子写盘已生效（`BUG-055` fixed@bd419ec）；`DR-ART-07` 的 sidecar `preprocess` 与训练实际归一化同源（`BUG-045` fixed@61fc886）；`DR-ART-08` 的 `checkpoint.*` 三键已接线（`BUG-050` fixed@880426a）、`rng_state` 增 `per_rank` 嵌套（schema 仍 v2，`BUG-033` fixed@d70d008）；推理产物（`Results` JSON）追加 `schema_version=1` 且目录输入镜像相对目录（`BUG-047` fixed@bea8bc3，见 §1.3）。
+训练产物是实验可复现与部署的唯一证据：格式变化会让下游脚本（`hparam_search`、看板、ORT 校验）静默读错。本页规定每个产物的路径、字段、写者与读取语义；`DR-ART-02/03` 在 P1 批次补齐 resume 历史合并与绝对 `best_epoch`（`BUG-028` fixed@b4a046f，`ADR-0013`）。**P2 批次（`ADR-0015`，已随 v2.0.3 本地发布）后**：`DR-ART-06` 的 `ema_last.pt` 仅 rank0 原子写盘已生效（`BUG-055` fixed@bd419ec）；`DR-ART-07` 的 sidecar `preprocess` 与训练实际归一化同源（`BUG-045` fixed@61fc886）；`DR-ART-08` 的 `checkpoint.*` 三键已接线（`BUG-050` fixed@880426a）、`rng_state` 增 `per_rank` 嵌套（schema 仍 v2，`BUG-033` fixed@d70d008）；推理产物（`Results` JSON）追加 `schema_version=1` 且目录输入镜像相对目录（`BUG-047` fixed@bea8bc3，见 §1.3）。
 
 ## 1. 规则总表
 

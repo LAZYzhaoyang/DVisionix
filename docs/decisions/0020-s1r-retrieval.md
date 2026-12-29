@@ -1,6 +1,6 @@
 # ADR-0020: S1-R 图像检索（内置受信任务、共享向量模型与精确检索 Pipeline）
 
-> 状态: 生效（2026-12-29 负责人批准 S1-R-CONTRACT-REVIEW；R1、R2 已按获批范围独立 PASS（task-29 最终报告 `delivery-evidence/S1/R/review/S1-R-r2-final-review.md`）；仅 AC-04、AC-07 向量子集、AC-08 与 REQ-R01–03/T04/X01/X04 获批范围；不表示完整 AC-07、C++/DAG/向量数据库/S2、GPU/DDP、训练内自动导出、真实数据效果或发布通过）
+> 状态: 生效（2026-12-29 负责人批准 S1-R-CONTRACT-REVIEW；R1、R2 已按获批范围独立 PASS（task-29 最终报告 `delivery-evidence/S1/R/review/S1-R-r2-final-review.md`）；仅 AC-04、AC-07 向量子集、AC-08 与 REQ-R01–03/T04/X01/X04 获批范围；R1/R2 已随 v2.0.3 本地发布（2026-12-29；本地 tag；未 push/PyPI）；不表示完整 AC-07、C++/DAG/向量数据库/S2、GPU/DDP、训练内自动导出或真实数据效果）
 > 受众: maintainer / 实现团队 / agent
 > 更新触发: S1-R 范围、内置 retrieval 任务/向量模型、评价/校准口径、索引与向量导出兼容规则变化时
 > 相关: [需求基线](../requirements.md)、[下一阶段](../architecture/05-next-stage.md)、[契约](../contracts/10-retrieval.md)、[配置](../contracts/01-config.md)、[导出](../contracts/08-export.md)、[工具](../contracts/09-tools-cli.md)、[ADR-0016](0016-next-stage-boundaries.md)、[ADR-0017](0017-s1m-model-spec-composition.md)、[ADR-0018](0018-single-dvx-v2-switch.md)、[ADR-0019](0019-s1t-explicit-task-extensions.md)
@@ -42,8 +42,8 @@
 ## 4. 后果
 
 - 正面：R1 精确检索可用同一配置/装配/Trainer 训练与全量复评；R2 增加确定性身份批采样、batch-hard 度量与联合目标、显式训练 ignore 和统计/尾项诊断；向量/头隔离、候选排除与三套指标可审计；索引/导出与完整预处理、实际权重和特征空间绑定；旧任务/旧导出/外部插件路径保持。
-- 负面/限制：训练自动 `export_best_onnx` 仍不支持（必须显式 `tools/export.py`）；evaluator 的 TAR 仅 test 应用、校准独立材料需显式配置；全量权重指纹为保守绑定（head 改变也拒绝重用，不宣称签名/真实性）；R2 仅覆盖已批准采样/目标和训练 ignore，不提供任意挖矿/其它损失/向量数据库/C++/S2；不承诺训练效果或发布。
-- 获批范围与边界：仅覆盖 AC-04、AC-07 向量子集、AC-08 与 REQ-R01–03/T04/X01/X04；不覆盖完整 AC-07、C++/DAG/向量数据库/S2、GPU/DDP、训练内自动导出、真实数据效果或发布。
+- 负面/限制：训练自动 `export_best_onnx` 仍不支持（必须显式 `tools/export.py`）；evaluator 的 TAR 仅 test 应用、校准独立材料需显式配置；全量权重指纹为保守绑定（head 改变也拒绝重用，不宣称签名/真实性）；R2 仅覆盖已批准采样/目标和训练 ignore，不提供任意挖矿/其它损失/向量数据库/C++/S2；不承诺训练效果（本地发布事实见 status）。
+- 获批范围与边界：仅覆盖 AC-04、AC-07 向量子集、AC-08 与 REQ-R01–03/T04/X01/X04；不覆盖完整 AC-07、C++/DAG/向量数据库/S2、GPU/DDP、训练内自动导出或真实数据效果（本地发布事实见 status）。
 - 风险：真实 COIL 子集只证明功能与口径，非效果基线；新增索引/校准文件是本地 JSON，不提供密码学签名。
 
 ## 5. 验证与回滚

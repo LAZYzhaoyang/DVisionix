@@ -1,6 +1,6 @@
 # ADR-0018: S1-D 单一 DVX v2 读取、v1 退场与切分清单
 
-> 状态: 生效（2026-12-29 按负责人确认的 `S1-CONTRACT-REVIEW.md` S1-D（选择 A）与 lead 的切换授权实施；S1-D 获批 A 范围（AC-03 身份/划分/三路子集与 AC-08 例外）已独立通过（2026-12-29，证据包 `delivery-evidence/S1/D/review/S1-D-r7-task19-final-review.md`）；不表示完整 AC-03/AC-08、S1-T/R、真实数据 baseline 或发布已批准）
+> 状态: 生效（2026-12-29 按负责人确认的 `S1-CONTRACT-REVIEW.md` S1-D（选择 A）与 lead 的切换授权实施；S1-D 获批 A 范围（AC-03 身份/划分/三路子集与 AC-08 例外）已独立通过（2026-12-29，证据包 `delivery-evidence/S1/D/review/S1-D-r7-task19-final-review.md`）；S1-D 实现已随 v2.0.3 本地发布（2026-12-29；本地 tag；未 push/PyPI）；不表示完整 AC-03/AC-08、S1-T/R 或真实数据 baseline）
 > 受众: maintainer / 实现团队 / agent
 > 更新触发: DVX v2 规格/读取/切分/转换语义、v1 退出边界、回退方式或验收状态变化时同步
 > 相关: [需求基线](../requirements.md)、[实施交接](../architecture/05-next-stage.md)、[数据契约](../contracts/03-data.md)、[数据语义](../domain/data-semantics.md)、[CLI 契约](../contracts/09-tools-cli.md)、[ADR-0004](0004-dvx-dataset-standard.md)、[ADR-0016](0016-next-stage-boundaries.md)、[决策索引](README.md)
@@ -67,6 +67,6 @@ ADR-0016 确认下一阶段只维护新 DVX，S1-CONTRACT-REVIEW 进一步确认
 
 - 契约：[数据契约](../contracts/03-data.md)（`C-DATA-06`…`C-DATA-15`）、[CLI 契约](../contracts/09-tools-cli.md)（`C-TOOL-05`/`C-TOOL-06` 与 `convert_dataset`）、[配置契约](../contracts/01-config.md)。
 - 规则：[数据语义](../domain/data-semantics.md)（`DR-DATA-*`）。
-- 变更记录：`CHANGELOG.md` `[Unreleased]` 的 S1-D 条目（未发版）。
+- 变更记录：`CHANGELOG.md` `[2.0.3]` 的 S1-D 条目（已随 v2.0.3 本地发布，2026-12-29）。
 - 证据：阶段 B 报告与 `delivery-evidence/S1/D/cutover/phase_b/`；阶段 A 基线 `task-12-phase-A-report.md`；独立审查 `delivery-evidence/S1/D/review/S1-D-r7-task19-final-review.md`。
 - 后续：S1-T/R、完整 AC-03/AC-08、真实数据 v2 适配与 baseline 不在本决定范围。

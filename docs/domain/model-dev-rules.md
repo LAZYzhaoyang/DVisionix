@@ -7,9 +7,9 @@
 
 `models/` 是分层规则最集中、历史缺陷最多的地方。本页把旧 CodePlan 第四章的 R1-R7（历史快照见 `docs/archive/legacy-codeplan.md`）与 P1 收割出的 13 条规则对齐，并明确「哪些由机器检查、哪些只能靠人工/测试」；`DR-MODEL-03/05` 已在 v2.0.2 正确性批次转为生效（`ADR-0012`），`DR-MODEL-04` 也在 v2.1 P1 批次转为生效（`BUG-023` fixed@acdf076，`ADR-0013`）；P1 结束时 13 条规则全部生效，**P2 后 12 条生效、1 条待修**（`DR-MODEL-06`→`BUG-060` open），剩余风险还有 `DR-MODEL-09` 等无机器门禁项与 §1.3 的未决缺口。S1-M 增补 `DR-MODEL-14`（当前 14 条；前 13 条状态不变）。
 
-**P2 批次（`ADR-0015`，未发版）对本页的影响**：① 分层唯一变化是登记 `registry.py → errors.py` 的 R2 例外（基础设施层内依赖，`BUG-053` 收口 `8c2bad9`），规则语义不变；② MaskFormer/Mask2Former `semantic_logits` 统一为**语义概率图**（`BUG-027` fixed@4b9822a），属 head 输出契约/数值语义变更（见 `contracts/04-models.md` `C-MOD-22`），不改变 `DR-MODEL-03/07`；③ 13 条规则中 12 条「生效」、1 条「待修」（`DR-MODEL-06`→`BUG-060` open）；另有 4 条未决缺口不违反规则文本（`BUG-058`/`066`/`067`/`068` open，见 §1.3）——不得把「规则生效」误读为「无缺口」。
+**P2 批次（`ADR-0015`，已随 v2.0.3 本地发布）对本页的影响**：① 分层唯一变化是登记 `registry.py → errors.py` 的 R2 例外（基础设施层内依赖，`BUG-053` 收口 `8c2bad9`），规则语义不变；② MaskFormer/Mask2Former `semantic_logits` 统一为**语义概率图**（`BUG-027` fixed@4b9822a），属 head 输出契约/数值语义变更（见 `contracts/04-models.md` `C-MOD-22`），不改变 `DR-MODEL-03/07`；③ 13 条规则中 12 条「生效」、1 条「待修」（`DR-MODEL-06`→`BUG-060` open）；另有 4 条未决缺口不违反规则文本（`BUG-058`/`066`/`067`/`068` open，见 §1.3）——不得把「规则生效」误读为「无缺口」。
 
-**S1-M 批次（`ADR-0017`，未发版）对本页的影响**：新增试验性 `dvisionix.models.spec`、受控角色守卫、固定顺序链/共享双塔；仅新增 `DR-MODEL-14`，不改变 `DR-MODEL-01`～`13` 的既有语义/状态（`DR-MODEL-06` 仍因 `BUG-060` 待修）。新行为只在 `chain_model`/`shared_tower_model` 与新增组合的构建路径、`spec` API 生效；旧装配器/旧配置/旧 checkpoint/导出及旧 forward 不提高门槛。
+**S1-M 批次（`ADR-0017`，已随 v2.0.3 本地发布）对本页的影响**：新增试验性 `dvisionix.models.spec`、受控角色守卫、固定顺序链/共享双塔；仅新增 `DR-MODEL-14`，不改变 `DR-MODEL-01`～`13` 的既有语义/状态（`DR-MODEL-06` 仍因 `BUG-060` 待修）。新行为只在 `chain_model`/`shared_tower_model` 与新增组合的构建路径、`spec` API 生效；旧装配器/旧配置/旧 checkpoint/导出及旧 forward 不提高门槛。
 
 ## 1. 规则总表
 

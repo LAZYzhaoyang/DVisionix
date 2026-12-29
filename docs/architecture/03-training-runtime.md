@@ -169,7 +169,7 @@ sequenceDiagram
 
 - `BUG-001`（DDP 验证 decode 自动 unwrap）、`BUG-002`（验证标量全局加权）、`BUG-003`（scheduler 仅 rank0 step + 广播）、`BUG-004`（EMA resume 设备）、`BUG-010`（DDP 下 `best.onnx` 仅 rank0）。
 - `BUG-028`（checkpoint schema v2：history 持久化、resume 合并写入、`best_epoch` 绝对 epoch）、`BUG-029`（EarlyStopping unwrap 恢复 + rank0 广播）、`BUG-024`（Mask2Former 全层，DDP 可默认 `find_unused_parameters=false`）。
-- **P2 批次（v2.1 未发版）**：`BUG-031`（合成数据仅 rank0 生成 + 原子写 + ready/failed 标记）、`BUG-032`（DDP `drop_last=True`、尾样本丢弃/val 子集口径）、`BUG-033`（per-rank RNG + `(seed, epoch, rank)` 派生 + `persistent_workers` 降级）、`BUG-034`（EMA 按 optimizer step）、`BUG-035`（`one_cycle` step 级 + plateau monitor 构建期校验 + compile 运行期回退）、`BUG-050`（`checkpoint.*` 接线、`training.pretrained_backbone` 兼容、`data.max_boxes`、`data.return_meta` 报错）、`BUG-053`（`RegistryError`/`ExportError` 异常族 + R2 例外登记）、`BUG-055`（`ema_last.pt` 仅 rank0 原子写 + barrier）。
+- **P2 批次（原 v2.1 批次，已随 v2.0.3 本地发布）**：`BUG-031`（合成数据仅 rank0 生成 + 原子写 + ready/failed 标记）、`BUG-032`（DDP `drop_last=True`、尾样本丢弃/val 子集口径）、`BUG-033`（per-rank RNG + `(seed, epoch, rank)` 派生 + `persistent_workers` 降级）、`BUG-034`（EMA 按 optimizer step）、`BUG-035`（`one_cycle` step 级 + plateau monitor 构建期校验 + compile 运行期回退）、`BUG-050`（`checkpoint.*` 接线、`training.pretrained_backbone` 兼容、`data.max_boxes`、`data.return_meta` 报错）、`BUG-053`（`RegistryError`/`ExportError` 异常族 + R2 例外登记）、`BUG-055`（`ema_last.pt` 仅 rank0 原子写 + barrier）。
 
 **2026-12-15 新登记 open（27 条，暂缓修复；与训练运行时相关的子集，完整见 [bugs.md](../todo/bugs.md) §5）**：
 

@@ -1,6 +1,6 @@
 # ADR-0017: S1-M 试验性模型规格、受控组合与固定共享双塔
 
-> 状态: 生效（2026-12-28 负责人批准仓外 S1-CONTRACT-REVIEW.md 的 S1-M 公共方案；S1-M 获批范围的实现与证据已通过 task-8 独立审查（2026-12-28 最终 PASS，仅 S1-M 获批范围；证据包相对标识 `delivery-evidence/S1/M/review/S1-M-r5-final-review.md`）；不表示 S1-D/T/R、完整 AC、训练核心或发布已批准）
+> 状态: 生效（2026-12-28 负责人批准仓外 S1-CONTRACT-REVIEW.md 的 S1-M 公共方案；S1-M 获批范围的实现与证据已通过 task-8 独立审查（2026-12-28 最终 PASS，仅 S1-M 获批范围；证据包相对标识 `delivery-evidence/S1/M/review/S1-M-r5-final-review.md`）；S1-M 获批实现已随 v2.0.3 本地发布（2026-12-29；本地 tag；未 push/PyPI）；本决定不表示 S1-D/T/R、完整 AC 或训练核心）
 > 受众: maintainer / 实现团队 / agent
 > 更新触发: S1-M 规格/组合/受控构建接口、旧路径隔离边界、分层登记或验收状态变化时同步
 > 相关: [需求基线](../requirements.md)、[实施交接](../architecture/05-next-stage.md)、[模型契约](../contracts/04-models.md)、[注册契约](../contracts/02-registry.md)、[模型规则](../domain/model-dev-rules.md)、[ADR-0016](0016-next-stage-boundaries.md)、[决策索引](README.md)

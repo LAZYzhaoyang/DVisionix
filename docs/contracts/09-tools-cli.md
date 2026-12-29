@@ -230,14 +230,14 @@
   warning/ERROR 条目；使用方不得以退出码 0 判断「全部成功」。
 - 已修复（v2.0.2 P0 批次 `ADR-0012`）：`BUG-007`（预设 split/显式 `data.split` 被拒）、`BUG-009`（init_dataset 分割背景）、`BUG-010`（train 自动导出 ONNX 的 DDP 竞争）不再列为待修。
 - 已修复（v2.0.2/v2.1 P1 批次 `ADR-0013`）：`BUG-030`（train 的 `metrics`/`loss` list/dict 配置形态）、`BUG-042`（dynamo 导出切 eval，仅 Python API 路径）、`BUG-044`（infer 对 full 模式 dict 输出崩溃）、`BUG-048`（`check_dataset --preset*` 类别映射校验）、`BUG-011`（train 装配期 `validate_aux_strides`）不再列为待修。
-- 已修复（v2.1 P2 批次，未发版）：`BUG-031`（DDP 合成数据仅 rank0 生成 PNG + ready/failed 标记 + 失败传播 + 单进程原子覆盖）、`BUG-047`（infer 输出镜像相对目录 / 同 stem 冲突 `ConfigError` / 阈值优先级 / `schema_version=1`）、`BUG-050`（`checkpoint.*` 接线 / `training.pretrained_backbone` 兼容迁移 / `data.max_boxes` / `data.return_meta` 拒绝）、`BUG-052`（`check_dataset` 尺寸不一致计入 errors 并 exit 1）、`BUG-053`（`RegistryError`/`ExportError` 接入，`check_dataset` 可捕获）、`BUG-055`（`ema_last.pt` 仅 rank0 写盘）不再列为待修；`BUG-051`（split 指纹/检测分层）见 `03-data.md`。S1-D 切换后 `check_dataset`/`init_dataset` 只处理 v2 spec，新增 `convert_dataset`（`C-TOOL-10`）；旧 v1 输入在原入口直接拒读（`ADR-0018`）。
+- 已修复（v2.1 P2 批次，已随 v2.0.3 本地发布）：`BUG-031`（DDP 合成数据仅 rank0 生成 PNG + ready/failed 标记 + 失败传播 + 单进程原子覆盖）、`BUG-047`（infer 输出镜像相对目录 / 同 stem 冲突 `ConfigError` / 阈值优先级 / `schema_version=1`）、`BUG-050`（`checkpoint.*` 接线 / `training.pretrained_backbone` 兼容迁移 / `data.max_boxes` / `data.return_meta` 拒绝）、`BUG-052`（`check_dataset` 尺寸不一致计入 errors 并 exit 1）、`BUG-053`（`RegistryError`/`ExportError` 接入，`check_dataset` 可捕获）、`BUG-055`（`ema_last.pt` 仅 rank0 写盘）不再列为待修；`BUG-051`（split 指纹/检测分层）见 `03-data.md`。S1-D 切换后 `check_dataset`/`init_dataset` 只处理 v2 spec，新增 `convert_dataset`（`C-TOOL-10`）；旧 v1 输入在原入口直接拒读（`ADR-0018`）。
 - 已知缺口（仍 open，P1/P2 暂缓）：`BUG-063`（release 条件误发风险，发布流程）、`BUG-065`（`DetectionPredictor` 包装模型）、`BUG-069`（`task` 段校验）、`BUG-072`（hparam 默认 `work_root="runs"` 写仓库内）、`BUG-073`（`benchmark` 零测试 / `tools` 覆盖率）、`BUG-077`（空 val 仍 `ok=true`）、`BUG-078`（伪标签阈值语义/审计）、`BUG-061`（`pred_score` 默认路径校验）、`BUG-071`（ADE20K 布局）、`BUG-076`（内容重复审计）；hparam 旧结果复用 / `--repeat` 未用见 `docs/todo/tech-debt.md`；CLI 统一异常捕获见 `TD-049`。
 
 ## 5. 兼容性
 
-- **S1-D（ADR-0018，未发版；破坏性）**：`check_dataset`/`init_dataset` 只接受/产出 v2；v1 spec 与旧 `data_type`/`layout`/`seg_mode`/`parse` 参数不再静默兼容；报告移除 `seg_mode` 并新增 `source_format`、`classes` 结构、`quality` 诊断；`init_dataset` 始终输出 v2 与相对 root；新增 `convert_dataset`（`C-TOOL-10`）。`--preset*`、`--json`、`--split-preview`、`--pred-score-min`、`--group-audit` 保留。旧 v1 参数/报告字段消费方需迁移；回退只能整体回退（见 ADR-0018）。
-- **S1-R R1/R2（ADR-0020，未发版；新增可选能力）**：新增 `tools/retrieval.py`（extract/compare/index/query）与内置 retrieval 的 `tools/export.py` embed 计划；`tools/evaluate.py` 对 retrieval 输出三套指标/分母/校准，`--split test` 显式固定协议；R2 的 `objective`/`sampler` 配置走同一 train/evaluate/retrieval/export 入口（不新增 CLI 参数）；旧 infer 不支持 retrieval 且原任务矩阵不变；完整 checkpoint 仍须 `--trusted`。
-- **S1-T（ADR-0019，未发版；新增可选能力/授权前置）**：`train/evaluate/infer/export` 新增可重复 `--plugin`；新增 `evaluate` 子命令（`C-TOOL-11`），默认安全权重、完整 Trainer checkpoint 明示 `--trusted`；`--cfg-options`/`--trusted` 扩展到 evaluate；`--plugin` 是唯一插件授权入口，配置/数据/checkpoint/sidecar 不导入；infer/export 未知/未授权 `task_type` 在 checkpoint/模型前 `ConfigError`，显式授权缺动作仍 `ExtensionError`，内置/别名与无 `task_type` 默认不变；扩展已选 resume 来源（含 `training.resume_from` fallback，按实际优先级/`force` 既有默认）均需 `supports_resume` + 原运行目录 sidecar；扩展任务仅单设备、不执行扩展 predict/export；内置任务路径/退出码语义不变（train/infer/export 仍不捕获异常）。
+- **S1-D（ADR-0018，已随 v2.0.3 本地发布；破坏性）**：`check_dataset`/`init_dataset` 只接受/产出 v2；v1 spec 与旧 `data_type`/`layout`/`seg_mode`/`parse` 参数不再静默兼容；报告移除 `seg_mode` 并新增 `source_format`、`classes` 结构、`quality` 诊断；`init_dataset` 始终输出 v2 与相对 root；新增 `convert_dataset`（`C-TOOL-10`）。`--preset*`、`--json`、`--split-preview`、`--pred-score-min`、`--group-audit` 保留。旧 v1 参数/报告字段消费方需迁移；回退只能整体回退（见 ADR-0018）。
+- **S1-R R1/R2（ADR-0020，已随 v2.0.3 本地发布；新增可选能力）**：新增 `tools/retrieval.py`（extract/compare/index/query）与内置 retrieval 的 `tools/export.py` embed 计划；`tools/evaluate.py` 对 retrieval 输出三套指标/分母/校准，`--split test` 显式固定协议；R2 的 `objective`/`sampler` 配置走同一 train/evaluate/retrieval/export 入口（不新增 CLI 参数）；旧 infer 不支持 retrieval 且原任务矩阵不变；完整 checkpoint 仍须 `--trusted`。
+- **S1-T（ADR-0019，已随 v2.0.3 本地发布；新增可选能力/授权前置）**：`train/evaluate/infer/export` 新增可重复 `--plugin`；新增 `evaluate` 子命令（`C-TOOL-11`），默认安全权重、完整 Trainer checkpoint 明示 `--trusted`；`--cfg-options`/`--trusted` 扩展到 evaluate；`--plugin` 是唯一插件授权入口，配置/数据/checkpoint/sidecar 不导入；infer/export 未知/未授权 `task_type` 在 checkpoint/模型前 `ConfigError`，显式授权缺动作仍 `ExtensionError`，内置/别名与无 `task_type` 默认不变；扩展已选 resume 来源（含 `training.resume_from` fallback，按实际优先级/`force` 既有默认）均需 `supports_resume` + 原运行目录 sidecar；扩展任务仅单设备、不执行扩展 predict/export；内置任务路径/退出码语义不变（train/infer/export 仍不捕获异常）。
 - 参数名/默认值/退出码变更属**破坏性变更**：必须 ADR + CHANGELOG + `docs/guides/` +
   `docs/domain/artifact-contract.md`（若涉及产物）。新增可选参数不算破坏性变更。
 - v2.0.2 正确性批次（`ADR-0012`）：train 入口新增「预设数据键冲突」错误（`data.split`/
@@ -250,7 +250,7 @@
   新增能力、不破坏旧调用；新增审计字段见 `C-TOOL-06`）；infer 对 MaskFormer/Mask2Former
   full 模式不再崩溃（`BUG-044`）；export CLI 仍固定 trace 后端（dynamo 仅 Python API）。
   均为新增可选参数/能力修复，参数名与既有退出码语义不变。
-- v2.1 P2 批次（未发版；**部分为下游可见行为变更**）：
+- v2.1 P2 批次（已随 v2.0.3 本地发布；**部分为下游可见行为变更**）：
   ① **infer**：递归目录输出由平铺 `<stem>.json` 改为镜像相对目录 `output/<相对目录>/<stem>.json`
   （同相对 stem 不同扩展名写盘前 `ConfigError`；单文件/单层目录保持旧布局）→ 下游路径需迁移；
   新增 4 个可选阈值参数（优先级 CLI > `cfg.task.*` > 预测器默认）；Results JSON 追加
@@ -267,7 +267,7 @@
   sidecar 失败变 `ExportError`（`BUG-045`/`046`/`053`）；
   ⑤ **hparam_search** 默认 `--work-root` 仍为 `runs`（写仓库内，`BUG-072` open）；
   ⑥ **新增可选参数**（infer 阈值）不破坏旧调用，但输出布局/退出码判定口径变化属行为变更。
-  以上未发版，`CHANGELOG`/ADR 由 P2 文档批次补写。
+  以上已随 v2.0.3 本地发布；`CHANGELOG`/ADR 已补写。
 - 不引入统一退出码语义；若未来统一，必须作为 ADR 记录并保留旧脚本行为或提供迁移期开关。
 - CLI 产物路径（`<stem>.json`、`<output>.json`、`search_results.csv`、`best.onnx.json`）是
   下游脚本依赖的产物契约，改名前需评估外部使用。

@@ -148,7 +148,7 @@ history = trainer.fit(model)          # history["history"] 每 epoch 一行
 - **别把 `resume` 写进 YAML**：`resume` 会进入配置哈希，导致续训被判「配置不一致」；用 `--resume auto`（见 [03-configuration.md](03-configuration.md)）。
 - **多卡先读缺陷清单**：P2 已修 DDP 采样尾样本（`BUG-032`）、resume RNG 按 rank/epoch 派生（`BUG-033`）、EMA 按优化步更新（`BUG-034`）、`one_cycle` step 级与 compile 回退（`BUG-035`）、`ema_last.pt` 仅 rank0 写（`BUG-055`）；验证标量全局加权、scheduler 仅 rank0 step、检测/MaskFormer 验证可用（`BUG-001`/`BUG-002`/`BUG-003`）。**新登记待修**（open，暂缓）见 [../todo/bugs.md](../todo/bugs.md)：如 `BUG-056`（LinearEval DDP）、`BUG-057`（EMA 跨模式/DDP `validate(raw_model)`）、`BUG-064`（DDP 验证整批 gather）、`BUG-070`（空 loader）。
 - **真实数据不要「跑通即验收」**：伪标签过滤（v2 `source.labelme.pred_score_min`）、group 切分（`splits.group_by`）与分割排除背景（`exclude_background`）都是已有能力但**默认关闭**；不显式配置仍会在伪标签上训练、近重复/内容重复跨 split、mIoU 含背景（见 [04-datasets.md](04-datasets.md) §4.7 与 [../todo/real-data-audit.md](../todo/real-data-audit.md)）；当前**不能宣称真实数据 baseline 可信**，治理配置与 `RM-v2.1-09` 暂缓。
-- **P2 升级注意（v2.1 批次，未发版）**：infer 递归目录输出布局、`data.return_meta` 报错、`image_size_check` 默认 `error`、v2 `PartitionManifest` 指纹/v1 退出（ADR-0018）、MaskFormer `semantic_logits` 概率口径、`one_cycle` step 级、DDP `drop_last`、RNG 派生、`ema_last.pt` 仅 rank0 等均为行为变化，迁移清单见 [15-troubleshooting.md](15-troubleshooting.md) §4.8。
+- **P2 升级注意（原 v2.1 批次，已随 v2.0.3 本地发布）**：infer 递归目录输出布局、`data.return_meta` 报错、`image_size_check` 默认 `error`、v2 `PartitionManifest` 指纹/v1 退出（ADR-0018）、MaskFormer `semantic_logits` 概率口径、`one_cycle` step 级、DDP `drop_last`、RNG 派生、`ema_last.pt` 仅 rank0 等均为行为变化，迁移清单见 [15-troubleshooting.md](15-troubleshooting.md) §4.8。
 - 其他限制见 [../todo/unimplemented.md](../todo/unimplemented.md)。
 
 ## 7. 相关文档

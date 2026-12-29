@@ -202,7 +202,7 @@ preprocess=None, topk=5, **kwargs)`；`topk<1` → `ConfigError`。后处理：
 - 已修复（v2.1 P1 批次 `ADR-0013`）：`BUG-043`（letterbox/padding 反变换：`PreprocessMeta`
   新增 `pad_left`/`pad_top`，`BoxSyncPad` 写回 meta）、`BUG-044`（MaskFormer/Mask2Former
   full 模式 dict 输出走 decode，`Results` 语义明确）不再列为待修。
-- 已修复（v2.1 P2 批次，未发版）：`BUG-045`（`data.mean/std` 统一训练/导出/推理预处理，`PreprocessPipeline(spec)` 按 spec 归一化）、`BUG-047`（infer 输出镜像相对目录、同 stem 冲突写盘前 `ConfigError`、阈值优先级 CLI > `cfg.task` > 默认、Results JSON `schema_version=1` 与兼容读取）、`BUG-027`（full 模式 `semantic_logits` 概率图与 `return_probs` 口径）不再列为待修。
+- 已修复（v2.1 P2 批次，已随 v2.0.3 本地发布）：`BUG-045`（`data.mean/std` 统一训练/导出/推理预处理，`PreprocessPipeline(spec)` 按 spec 归一化）、`BUG-047`（infer 输出镜像相对目录、同 stem 冲突写盘前 `ConfigError`、阈值优先级 CLI > `cfg.task` > 默认、Results JSON `schema_version=1` 与兼容读取）、`BUG-027`（full 模式 `semantic_logits` 概率图与 `return_probs` 口径）不再列为待修。
 - 已知缺口（仍 open）：`BUG-065`（`DetectionPredictor` 未剥包装直接 `model.decode`，P2）。（`BUG-001` 的 DDP 包装模型 `decode` 已在 v2.0.2 修复，见 `ADR-0012`；推理侧 CLI 传入未包装模型不受 `BUG-065` 影响。）
 
 ## 5. 兼容性
@@ -220,16 +220,16 @@ preprocess=None, topk=5, **kwargs)`；`topk<1` → `ConfigError`。后处理：
   MaskFormer/Mask2Former full 模式下明确为**语义类别图**、`boxes`/`scores`/`labels` 为实例，
   可同时出现（`BUG-044` fixed@b5427bf）；full 模式推理不再崩溃。以上均为向后兼容的字段
   追加/语义澄清，但 full 模式产物语义需下游按新契约消费。
-- v2.1 P2 批次（`BUG-045`/`047` fixed，未发版）：`Results` JSON **追加** `schema_version=1`
+- v2.1 P2 批次（`BUG-045`/`047` fixed，已随 v2.0.3 本地发布）：`Results` JSON **追加** `schema_version=1`
   （`Results.to_dict()` 始终写入；旧版无版本 JSON 经 `Results.load` 兼容读取并 `DeprecationWarning`；
   未知/非法版本 `InferenceError`）；递归目录 infer 输出由平铺 `<stem>.json` 改为镜像相对目录
   `output/<相对目录>/<stem>.json`，单文件/单层保持旧布局，同相对 stem 冲突写盘前 `ConfigError`
   → **下游路径需迁移**；阈值优先级改为 CLI > `cfg.task.*` > 预测器默认（新增 4 个 CLI 参数）；
   自定义 `data.mean/std` 现在真正影响推理预处理（此前推理固定 ImageNet；旧 checkpoint/配置未
   记录归一化仍回退 ImageNet，历史自定义 mean/std 推理结论不可比）；full 模式 `return_probs`
-  数值按语义概率图口径变化。以上未发版，`CHANGELOG`/ADR 由 P2 文档批次补写。
-- S1-T/task-23（未发版）：infer CLI 在配置与显式 `--plugin` 加载后、checkpoint/模型前先做共享任务授权与内置/别名识别；未授权/未知扩展 `task_type` 由晚到的 `build_predictor`/checkpoint 错误改为前置 `ConfigError`；已授权缺 `predict` 仍 `ExtensionError`；内置/既有别名、无 `task_type` 默认与 `build_predictor` 支持矩阵不变。
-- S1-R R1（未发版）：`PreprocessSpec` 追加可选 `extra`（完整预处理描述/指纹，旧 5 字段与旧任务 sidecar 可读可验证）；仅 retrieval 新增公开预处理流水线/规格，旧 `infer.py` 支持矩阵与任务别名保持（retrieval 不接入旧通用 infer）。
+  数值按语义概率图口径变化。以上已随 v2.0.3 本地发布；`CHANGELOG`/ADR 已补写。
+- S1-T/task-23（已随 v2.0.3 本地发布）：infer CLI 在配置与显式 `--plugin` 加载后、checkpoint/模型前先做共享任务授权与内置/别名识别；未授权/未知扩展 `task_type` 由晚到的 `build_predictor`/checkpoint 错误改为前置 `ConfigError`；已授权缺 `predict` 仍 `ExtensionError`；内置/既有别名、无 `task_type` 默认与 `build_predictor` 支持矩阵不变。
+- S1-R R1（已随 v2.0.3 本地发布）：`PreprocessSpec` 追加可选 `extra`（完整预处理描述/指纹，旧 5 字段与旧任务 sidecar 可读可验证）；仅 retrieval 新增公开预处理流水线/规格，旧 `infer.py` 支持矩阵与任务别名保持（retrieval 不接入旧通用 infer）。
 
 ## 6. 与 inventory 的一致性
 

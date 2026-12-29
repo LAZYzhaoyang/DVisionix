@@ -390,7 +390,7 @@ DINO 训练态去噪契约（`BUG-005` fixed@52a621b，`DR-MODEL-05`）：
   （可变形注意力 / GRN / Swin）、`BUG-020`~`BUG-026`（CircleLoss / ViT / PANet / 多尺度头 /
   Mask2Former / AdaFace）、`BUG-044`（full 模式推理经 predictor 解码）不再列为待修，
   现行数值语义见 `C-MOD-21`。
-- 已修复（v2.1 P2 批次，未发版）：`BUG-027`（MaskFormer/Mask2Former `semantic_logits` 统一概率图；`C-MOD-22`）、`BUG-050`（`training.pretrained_backbone` 兼容迁移/`checkpoint.*` 接线，入口侧）、`BUG-053`（registry/导出异常族接入）不再列为待修。
+- 已修复（v2.1 P2 批次，已随 v2.0.3 本地发布）：`BUG-027`（MaskFormer/Mask2Former `semantic_logits` 统一概率图；`C-MOD-22`）、`BUG-050`（`training.pretrained_backbone` 兼容迁移/`checkpoint.*` 接线，入口侧）、`BUG-053`（registry/导出异常族接入）不再列为待修。
 - 已知缺口（本文件相关，仍 open，P1/P2 暂缓）：`BUG-058`（YOLOv10 空 GT）、`BUG-060`（YOLOv9 默认 `aux_strides`）、`BUG-066`（DINO `topk` 未限幅）、`BUG-067`（ATSS 单候选 `std()` NaN）、`BUG-068`（FocalLoss `alpha` 仅 Tensor）——详见 `C-MOD-22` 与 `docs/todo/bugs.md` §5。
 
 ## 5. 兼容性
@@ -404,10 +404,10 @@ DINO 训练态去噪契约（`BUG-005` fixed@52a621b，`DR-MODEL-05`）：
 - v2.0.2 正确性批次（`ADR-0012`）：DINO 训练态去噪目标/mask 与新增内部输出 `dn_ref_boxes`
   会改变训练轨迹（推理不变）；FCOS `scales` 改为边长语义会改变层级分配与指标——历史
   DINO/FCOS 结果不可比。
-- v2.1 P2 批次（未发版）：MaskFormer/Mask2Former `semantic_logits` 统一为概率图（`BUG-027` fixed@4b9822a）——MaskFormer 两种模式语义输出改变、Mask2Former 由未归一化分数改为归一化概率（mask argmax 不变）、full 模式 `return_probs` 数值改变；历史 MaskFormer 语义训练/结果不可比，下游若把 `semantic_logits` 当 logits 做 `softmax`/sigmoid 需改为直接使用（或 `normalize_semantic_probs` 幂等处理）。`CHANGELOG`/ADR 由 P2 文档批次补写。
+- v2.1 P2 批次（已随 v2.0.3 本地发布）：MaskFormer/Mask2Former `semantic_logits` 统一为概率图（`BUG-027` fixed@4b9822a）——MaskFormer 两种模式语义输出改变、Mask2Former 由未归一化分数改为归一化概率（mask argmax 不变）、full 模式 `return_probs` 数值改变；历史 MaskFormer 语义训练/结果不可比，下游若把 `semantic_logits` 当 logits 做 `softmax`/sigmoid 需改为直接使用（或 `normalize_semantic_probs` 幂等处理）。`CHANGELOG`/ADR 已补写。
 - 模块重构须保持 `from dvisionix.models import <name>` 可用；顶层 `__all__` 新增名字不算
   破坏性变更，删除/改名必须走 ADR + CHANGELOG（同步规则见 `AGENTS.md` §4.3）。
-- S1-M（实验性，未发版）：新增 `spec` API、受控组合、`chain_model`/`shared_tower_model` 与 `LAYERS`/`MODELS` 注册键；旧组件/旧配置/旧 checkpoint/导出语义不变，旧装配器不进入 role/递归守卫。新增模型不声明任务/预测/导出能力；`DR-MODEL-02` 的“可运行配置”由 `tests/fixtures/s1_m/` 专属测试承担，不进入官方训练配置自动发现。
+- S1-M（实验性，已随 v2.0.3 本地发布）：新增 `spec` API、受控组合、`chain_model`/`shared_tower_model` 与 `LAYERS`/`MODELS` 注册键；旧组件/旧配置/旧 checkpoint/导出语义不变，旧装配器不进入 role/递归守卫。新增模型不声明任务/预测/导出能力；`DR-MODEL-02` 的“可运行配置”由 `tests/fixtures/s1_m/` 专属测试承担，不进入官方训练配置自动发现。
 
 ## 6. 与 inventory 的一致性
 

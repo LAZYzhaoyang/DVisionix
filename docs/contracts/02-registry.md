@@ -147,7 +147,7 @@
 ## 5. 兼容性
 
 - v1.1：顶层惰性导入后注册表不再自动填充；官方配置从 `name` 迁移到 `type`，`name` 保留兼容路径并告警。
-- S1-T（未发版）：新增 `dvisionix.extensions` 显式任务目录，不改变既有 `Registry` 重名/`force` 语义与 `TASKS`；`TASK_TYPES` 仍为静态五值，扩展 task_type 只经显式插件装配的 `allowed_task_types` 进入当次校验。
+- S1-T（已随 v2.0.3 本地发布）：新增 `dvisionix.extensions` 显式任务目录，不改变既有 `Registry` 重名/`force` 语义与 `TASKS`；`TASK_TYPES` 仍为静态五值，扩展 task_type 只经显式插件装配的 `allowed_task_types` 进入当次校验。
 - `_name_` 是 `type` 的显式别名（无告警），用于「配置里同时要传构造参数 `name`」的场景；`{"type": ..., "name": ...}` 的 `name` 原样透传，此行为被 `tests/test_registry/test_registry.py` 锁定。
 - 破坏性变更：删除选择器兼容路径、改名全局注册表、改变重复注册语义、改变 `keys()` 顺序保证 → ADR + 主版本。
 - 已知偏差：`keys()` docstring 称「排序」，实际按插入顺序返回（不影响契约语义）。`BUG-053` 已关闭，无待修偏差。

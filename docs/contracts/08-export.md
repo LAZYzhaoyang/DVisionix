@@ -212,7 +212,7 @@ sidecar schema）。
   不再写入 ONNX）不再列为待修；`BUG-010`（`export_best_onnx` 多 rank 竞争写 ONNX 与
   sidecar）已修复（fixed@5c3b316）：训练结束自动导出改为 rank0-only，单进程行为不变，
   DDP 产物唯一且可加载。
-- 已修复（v2.1 P2 批次，未发版）：`BUG-045`（sidecar/metadata/推理 `preprocess` 与训练实际归一化同源；`resolve_export_spec`/`resolve_normalization`）、`BUG-046`（`verify(num_samples<1)` 由假通过变 `ValueError`；自定义 `output_names` 时 `output_path_map` 键改为最终输出名）、`BUG-053`（`ExportError` 接入导出/verify/sidecar）不再列为待修。
+- 已修复（v2.1 P2 批次，已随 v2.0.3 本地发布）：`BUG-045`（sidecar/metadata/推理 `preprocess` 与训练实际归一化同源；`resolve_export_spec`/`resolve_normalization`）、`BUG-046`（`verify(num_samples<1)` 由假通过变 `ValueError`；自定义 `output_names` 时 `output_path_map` 键改为最终输出名）、`BUG-053`（`ExportError` 接入导出/verify/sidecar）不再列为待修。
 - 已知缺口（仍 open）：本域无 P2 遗留；发布流程条件误发风险属 CI/发布（`BUG-063` open，见 `docs/todo/bugs.md` §5），导出模块行为不受影响。
 
 ## 5. 兼容性
@@ -227,19 +227,19 @@ sidecar schema）。
 - DDP 自动导出（`tools/train.py` 的 `export_best_onnx`，见 `09-tools-cli.md`）：v2.0.2 起
   仅 rank0 写 `best.onnx`/sidecar（`BUG-010` fixed@5c3b316）；修复前多 rank 并发写的产物
   可能已截断/损坏，升级后建议重新导出。单进程行为不变。
-- v2.1 P2 批次（`BUG-045`/`046`/`053` fixed，未发版）：自定义 `data.mean/std` 时 sidecar
+- v2.1 P2 批次（`BUG-045`/`046`/`053` fixed，已随 v2.0.3 本地发布）：自定义 `data.mean/std` 时 sidecar
   `preprocess`/metadata `normalize_*` 改为与训练实际归一化同源（此前 sidecar 记录配置里的
   mean/std 而训练实际用 ImageNet 等默认值 → 旧 sidecar 可能记录错误预处理，升级后应重新导出）；
   `verify(num_samples=0/负数/非整数)` 由假通过变 `ValueError`；显式自定义 `output_names` 时
   `output_path_map` 键由默认展平名改为最终输出名（下游按旧键读取需迁移；默认名输出不变）；
-  导出/verify/sidecar 失败改为 `ExportError`（兼 `RuntimeError`，旧捕获仍兼容）。以上未发版，
-  `CHANGELOG`/ADR 由 P2 文档批次补写。
+  导出/verify/sidecar 失败改为 `ExportError`（兼 `RuntimeError`，旧捕获仍兼容）。以上已随 v2.0.3 本地发布；
+  `CHANGELOG`/ADR 已补写。
 - v2.1 P1 批次（`ADR-0013`，已随 v2.0.2 发布）：`--backend dynamo` / `ONNXExporter.export(backend="dynamo")`
   在临时 eval 内执行（异常路径也恢复调用方模型状态），ONNX 中 BN/Dropout 为推理态
   （`BUG-042` fixed@6abb074）。修复前用 dynamo 导出的模型若含 BN/Dropout，其数值不可信，
   升级后应重新导出；trace 后端行为不变。
-- S1-T/task-23（未发版）：export CLI 在配置与显式 `--plugin` 加载后、`build_model`/checkpoint/导出前先做共享任务授权与内置/别名识别；未授权/未知 `task_type` 前置 `ConfigError` 且不写模型/sidecar（不再静默走库级 fallback）；已授权缺 `export` 仍 `ExtensionError`；`task_type` 缺失与既有内置/预处理别名行为不变，`resolve_export_spec` 库级 fallback 不变。
-- S1-R R1（未发版）：新增内置 retrieval 的受信 `export.entry: embed` 计划（输入 `image`/唯一输出 `embedding`，仅向量，不含 head/阈值/索引）；`ExportResult.extra` 保留旧键并追加 entry/特征空间/权重/完整预处理 provenance；`PreprocessSpec.extra` 与 sidecar 同源；`ONNXExporter.export(..., result_extra=None)` 向后兼容；旧任务导出与 `--trusted` 语义不变。
+- S1-T/task-23（已随 v2.0.3 本地发布）：export CLI 在配置与显式 `--plugin` 加载后、`build_model`/checkpoint/导出前先做共享任务授权与内置/别名识别；未授权/未知 `task_type` 前置 `ConfigError` 且不写模型/sidecar（不再静默走库级 fallback）；已授权缺 `export` 仍 `ExtensionError`；`task_type` 缺失与既有内置/预处理别名行为不变，`resolve_export_spec` 库级 fallback 不变。
+- S1-R R1（已随 v2.0.3 本地发布）：新增内置 retrieval 的受信 `export.entry: embed` 计划（输入 `image`/唯一输出 `embedding`，仅向量，不含 head/阈值/索引）；`ExportResult.extra` 保留旧键并追加 entry/特征空间/权重/完整预处理 provenance；`PreprocessSpec.extra` 与 sidecar 同源；`ONNXExporter.export(..., result_extra=None)` 向后兼容；旧任务导出与 `--trusted` 语义不变。
 
 ## 6. 与 inventory 的一致性
 

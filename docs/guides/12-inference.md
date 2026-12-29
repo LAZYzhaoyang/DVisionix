@@ -21,7 +21,7 @@
 
 **v2.1 起已支持**：MaskFormer/Mask2Former full/实例/全景分割经 CLI/`SegmentationPredictor` 推理（`BUG-044` fixed）；letterbox/padding 输入的反变换（`BUG-043` fixed，`PreprocessMeta` 记录 `pad_left`/`pad_top`）。
 
-**P2 起（v2.1 批次，未发版）**：归一化统一来自配置 `data.mean/std`（训练/导出/推理同源，`BUG-045` fixed）；`tools/infer.py` 递归目录输出**镜像相对目录**、同相对 stem 冲突写盘前 `ConfigError`、阈值优先级 CLI > `task.*` > 默认、Results JSON 带 `schema_version: 1`（`BUG-047` fixed）；`Results.load` 校验版本（旧 JSON 兼容读取并告警、未知版本 `InferenceError`）。**待修**：`DetectionPredictor` 未剥 DDP/compile 包装（`BUG-065` open）。
+**P2 起（原 v2.1 批次，已随 v2.0.3 本地发布）**：归一化统一来自配置 `data.mean/std`（训练/导出/推理同源，`BUG-045` fixed）；`tools/infer.py` 递归目录输出**镜像相对目录**、同相对 stem 冲突写盘前 `ConfigError`、阈值优先级 CLI > `task.*` > 默认、Results JSON 带 `schema_version: 1`（`BUG-047` fixed）；`Results.load` 校验版本（旧 JSON 兼容读取并告警、未知版本 `InferenceError`）。**待修**：`DetectionPredictor` 未剥 DDP/compile 包装（`BUG-065` open）。
 
 ## 2. 前置条件
 

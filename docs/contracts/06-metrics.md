@@ -212,7 +212,7 @@ epoch 汇总时展开为 `key_0 / key_1 / ...`（`DR-TRAIN-02`），指标自身
   `exclude_background`/`exclude_classes` 报告口径）、`BUG-037`（分类指标 `num_classes=None`
   动态扩容 / 固定越界 `ValueError`）、`BUG-036`（`LinearEvalTask` 默认指标，训练侧见
   `05-training.md`）不再列为待修。
-- 已修复（v2.1 P2 批次，未发版）：`BUG-038`（Panoptic 严格 `IoU > 0.5` + SQ COCO 宏平均）、`BUG-039`（MaskAP 内存/耗时优化，数值逐位不变）、`BUG-040`（torchmetrics 哨兵清洗）、`BUG-041`（多标签专用指标 + 拒绝内置单标签）不再列为待修；`MaskAP` 本地基准未纳入 CI 门禁（`TD-045`），性能数字见 [status.md](../todo/status.md)。
+- 已修复（v2.1 P2 批次，已随 v2.0.3 本地发布）：`BUG-038`（Panoptic 严格 `IoU > 0.5` + SQ COCO 宏平均）、`BUG-039`（MaskAP 内存/耗时优化，数值逐位不变）、`BUG-040`（torchmetrics 哨兵清洗）、`BUG-041`（多标签专用指标 + 拒绝内置单标签）不再列为待修；`MaskAP` 本地基准未纳入 CI 门禁（`TD-045`），性能数字见 [status.md](../todo/status.md)。
 - 已知偏差（仍 open）：本批 4 条已全部关闭；指标层暂无登记的 open 缺陷（真实数据伪标签阈值语义/审计属数据侧 `BUG-078`，见 `03-data.md`）。
 
 ## 5. 兼容性
@@ -223,13 +223,13 @@ epoch 汇总时展开为 `key_0 / key_1 / ...`（`DR-TRAIN-02`），指标自身
   「重名报错」是 v1.1 的行为变化（历史脚本若重复添加同名指标需改名）。
 - `PanopticQuality` 的内部实现（v1.1 起包围盒粗筛）数值不变，属性能优化。
 - 指标口径修复（如分割 ignore_index、背景类）必须同步 ADR 与 CHANGELOG，旧指标不可直接比较。
-- v2.1 P2 批次（`BUG-038`~`BUG-041` fixed，未发版；**历史指标不可比**）：Panoptic 匹配边界由
+- v2.1 P2 批次（`BUG-038`~`BUG-041` fixed，已随 v2.0.3 本地发布；**历史指标不可比**）：Panoptic 匹配边界由
   `>=0.5` 改为严格 `>0.5`、SQ 改 COCO 宏平均（零 TP 类入分母）→ 历史 PQ/SQ/RQ 不可比；
   torchmetrics 后端空预测/无 GT 由 `-1` 哨兵变 `0.0` + warning、非有限→`0.0`、`>1` 裁剪→1.0 →
   历史 torchmetrics 指标/日志/best 判据不可比（内置后端不变）；`MaskAP` 仅性能/内存优化、数值
   逐位不变（内部 `detections`/`annotations` 不再存 `"mask"`，消费私有属性需迁移）；多标签任务
   默认改用 `multi_label_metrics` 预设（`val_ml_*`）且拒绝内置单标签指标 → 历史多标签指标不可比，
-  `METRICS` 新增 5 个指标类 + 预设（数量见 [status.md](../todo/status.md)）。以上未发版，`CHANGELOG`/ADR 由 P2 文档批次补写。
+  `METRICS` 新增 5 个指标类 + 预设（数量见 [status.md](../todo/status.md)）。以上已随 v2.0.3 本地发布；`CHANGELOG`/ADR 已补写。
 - v2.0.2/v2.1 P1 批次（`ADR-0013`，已随 v2.0.2 发布）：分类指标 `num_classes=None` 的类空间改为动态
   扩容、固定 `num_classes` 越界改为 `ValueError`（历史「静默过滤」结果不可比）；分割指标
   新增 `exclude_classes`/`exclude_background` 报告口径（默认不排除，历史含背景口径不变，显式

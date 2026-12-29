@@ -1,6 +1,6 @@
 # ADR-0019: S1-T 显式任务扩展、共享装配与全量复评
 
-> 状态: 生效（2026-12-29 负责人批准仓外 `S1-CONTRACT-REVIEW.md` 的 S1-T 公共方案；实现与证据已交付；task-22 最终独立审查 **PASS（r2，2026-12-29）**，**S1-T / AC-01 已批准范围独立通过**，r1 两项 P2 已关闭；不表示完整 AC、S1-R、真实数据/工业效果或发布通过）
+> 状态: 生效（2026-12-29 负责人批准仓外 `S1-CONTRACT-REVIEW.md` 的 S1-T 公共方案；实现与证据已交付；task-22 最终独立审查 **PASS（r2，2026-12-29）**，**S1-T / AC-01 已批准范围独立通过**，r1 两项 P2 已关闭；S1-T 获批实现已随 v2.0.3 本地发布（2026-12-29；本地 tag；未 push/PyPI）；不表示完整 AC、S1-R 或真实数据/工业效果）
 > 受众: maintainer / 实现团队 / agent
 > 更新触发: S1-T 扩展契约/插件授权、共享装配、`extensions.json` 来源/恢复语义、扩展评估或 `tools/evaluate.py` 变化时同步；最终验收状态已于 2026-12-29 按 task-22（r2）回填
 > 相关: [需求基线](../requirements.md)、[实施交接](../architecture/05-next-stage.md)、[训练契约](../contracts/05-training.md)、[注册契约](../contracts/02-registry.md)、[配置契约](../contracts/01-config.md)、[CLI 契约](../contracts/09-tools-cli.md)、[训练语义](../domain/training-semantics.md)、[ADR-0016](0016-next-stage-boundaries.md)、[ADR-0018](0018-single-dvx-v2-switch.md)、[决策索引](README.md)
@@ -74,7 +74,7 @@ S1-CONTRACT-REVIEW 批准的 S1-T 目标（AC-01）要求：仓库外任务在**
 - task-23 r1 P2 回归：`tests/test_tools/test_s1t_infer_export_authorization.py`、`tests/test_training/test_s1t_resume_from_builtin.py`、`tests/test_training/test_s1t_pair_task.py`（legacy resume 门控/precedence）；仓外修复证据见 `delivery-evidence/S1/T/repair/task-23-report.md`。
 - 现有回归：`tests/test_training`、`tests/test_config`、`tests/test_inference`、`tests/test_export`、`tests/test_architecture`、`tests/test_e2e_configs.py`、`tests/test_packaging.py`，以及全量/含 slow/覆盖率门禁（实测数字与证据见 `docs/todo/status.md`）。
 - 仓外 AC-01：`delivery-evidence/S1/T/implementation/ac01/`（harness、输入哈希、CLI/Python 训练/中断恢复/复评、trace、拒绝矩阵）；实现说明与范围限制见该目录 README/报告。
-- 最终独立审查：task-22 最终 PASS（r2，2026-12-29），证据包 `delivery-evidence/S1/T/review/S1-T-r2-task23-final-review.md`；r1 两项 P2 均关闭（infer/export 未授权/未知任务前置拒绝；扩展 legacy `training.resume_from` 来源门控）。独立靶向验证：S1-T 聚焦 **61 passed**、task-23 新增/追加 **20 passed**、内置工具/配置 **435 passed**、AC-01 harness **50/50 PASS** 与静态门禁；执行者全量 **2147 passed / 1 skipped**、收集 **2148**、覆盖率 **91.02%**（审查员未重跑 full/coverage）；task-21 历史 **2134/1**、**90.96%**、non-slow **2107/1/27**。S1-R 未实现，不表示完整 AC、真实数据/工业效果、GPU 或发布通过。
+- 最终独立审查：task-22 最终 PASS（r2，2026-12-29），证据包 `delivery-evidence/S1/T/review/S1-T-r2-task23-final-review.md`；r1 两项 P2 均关闭（infer/export 未授权/未知任务前置拒绝；扩展 legacy `training.resume_from` 来源门控）。独立靶向验证：S1-T 聚焦 **61 passed**、task-23 新增/追加 **20 passed**、内置工具/配置 **435 passed**、AC-01 harness **50/50 PASS** 与静态门禁；执行者全量 **2147 passed / 1 skipped**、收集 **2148**、覆盖率 **91.02%**（审查员未重跑 full/coverage）；task-21 历史 **2134/1**、**90.96%**、non-slow **2107/1/27**。S1-R 当时未实现；后续 S1-R 已按获批范围独立通过并随 v2.0.3 本地发布（见 ADR-0020），不表示完整 AC、真实数据/工业效果或 GPU。
 - 分层/文档：`tools/check_layering.py`、`tools/check_docs.py`、`tools/gen_docs_inventory.py --check`、`ruff`、`black --check`、`git diff --check`。
 - 回滚：移除 `dvisionix/assembly.py`、`dvisionix/extensions.py`、`tools/evaluate.py`、S1-T 测试/证据与文档/清单增量；恢复 `tools/train.py`、`tools/infer.py`、`tools/export.py`、`dvisionix/training/trainer.py`、`dvisionix/training/contract.py`、`dvisionix/config/schema.py`、`dvisionix/config/config.py`、`dvisionix/errors.py`、`docs/architecture/layers.yaml` 到 S1-D 终态；不触碰 S1-D 数据代码、v2 语义或既有 checkpoint schema。
 

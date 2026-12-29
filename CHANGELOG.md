@@ -7,7 +7,13 @@
 
 > 下一版本开发中；本段在下一个版本发布前累积变更。
 
-### S1-R 图像检索 R2（identity_batch、batch-hard 度量/联合目标与训练 ignore，2026-12-29，未发版；R2 已独立 PASS）
+## [2.0.3] — 2026-12-29
+
+> **版本说明**：本版本整合 S0 测试模型清理与默认配置切换、S1-M 模型规格/组合、S1-D 单一 DVX v2、S1-T 显式任务扩展、S1-R 图像检索 R1/R2，以及原 v2.1 候选批次中的 P2 18 条正确性修复。
+> ⚠️ **含多项 breaking changes**：`dvisionix.models.toy` 及旧模型/头注册退出；DVX 只接受 `version: 2` 并拒读旧 v1（无兼容层）；DDP `drop_last`/RNG、EMA、`one_cycle`、MaskFormer/Mask2Former 语义、全景 PQ/SQ、多标签指标、自定义归一化、infer/导出与配置校验等口径变化使 v2.0.2 及更早历史结果不可直接比较。升级前请先读对应 ADR 与本节各条。
+> 范围：未包含 S2/C++/DAG/向量数据库/独立部署；真实数据 baseline、部分既有 open 缺陷与 v2.1 治理继续暂缓，详见 [status](docs/todo/status.md)。
+
+### S1-R 图像检索 R2（identity_batch、batch-hard 度量/联合目标与训练 ignore，2026-12-29，随 v2.0.3 发布；R2 已独立 PASS）
 
 > 对应 2026-12-29 负责人确认的仓外 `S1-R-CONTRACT-REVIEW.md` R2 范围；决策/回退见 [ADR-0020](docs/decisions/0020-s1r-retrieval.md)。R1 已通过 task-29 最终独立审查（PASS）；**R2 最终独立审查（task-29）PASS — S1-R（R1+R2 已批准范围）通过**（报告 `delivery-evidence/S1/R/review/S1-R-r2-final-review.md`）；仅 AC-04、AC-07 向量子集、AC-08 与 REQ-R01–03/T04/X01/X04 获批范围，不表示完整 AC-07、C++/DAG/向量数据库/S2、GPU/DDP、训练内自动导出、真实数据效果或发布通过。R1 默认 supervised、评价/校准/索引/导出、Trainer/checkpoint/config_hash、DDP/AMP/resume、S1-T 外部授权与 DVX v2 格式未改。
 
@@ -16,7 +22,7 @@
 - **联合单次前向与训练 ignore**：`joint` 一次 `embed` 得到向量后在同一 embedding 上调 head 一次（私有 `_head_logits`，不改公开模型 API），不二次编码；无有效锚点不静默降级 CE。训练仅当 `protocols.retrieval.pair_relations=true` 且两端均在 train 时从候选排除显式 `ignore_pair`；正负仍由身份定义，`positive_pair`/`negative_pair` 不改训练标签；R1 evaluation/校准/索引/导出与字段口径不变。
 - **验证与证据**：新增 R2/R1 配置正反例、采样器/批数/尾项/守恒/确定性、手算 active/zero/ignore/并列/无有效锚点、metric headless、joint 单次编码/head、ignore 开关、save-resume、同 checkpoint 的 R1 风格评价等价与 export/metric 配置等测试；`delivery-evidence/S1/R/r2/` 含 COIL-20 32/16/32 P4/K2 的 metric（headless）/joint 真实训练、有限非零梯度/真实更新、单次前向计数、采样/尾项/恢复、评价/索引/导出证据。**最终独立复核（task-29）**：独立全量 **2376 passed / 1 skipped / 0 failed**（收集 **2377**，覆盖率 **90.78%**，540.67s）、R2 聚焦 **136 passed**；1 skipped 为 torchrun-only `tests/test_training/test_ddp_smoke.py:31`；执行者 task-33 记录同为 2376/1、2377、90.78%（540.86s），两者分列见 [status](docs/todo/status.md) §3.6/§5。
 
-### S1-R 图像检索 R1（内置受信任务、精确检索、三套指标与向量 ONNX，2026-12-29，未发版；R1 已独立 PASS）
+### S1-R 图像检索 R1（内置受信任务、精确检索、三套指标与向量 ONNX，2026-12-29，随 v2.0.3 发布；R1 已独立 PASS）
 
 > 对应 2026-12-29 负责人确认的仓外 `S1-R-CONTRACT-REVIEW.md`（R1 范围）；决策/回退见 [ADR-0020](docs/decisions/0020-s1r-retrieval.md)。R1 已通过 task-29 最终独立审查（PASS；证据包 `delivery-evidence/S1/R/review/S1-R-r1-final-review.md`）；R2 另见上节（S1-R R1+R2 最终范围/边界见上节与 task-29 R2 最终报告）。C++/DAG/向量数据库/S2 部署未实现；本 R1 节为 R1 时点记录，不表示完整 S1-R、完整 AC-07、真实数据效果或发布通过。旧五项 `TASK_TYPES`/`_TASK_MAPPING`、Trainer/checkpoint/旧 resume/hash/DDP/AMP、外部插件授权与旧 infer/export 路径保持不变。
 
@@ -26,9 +32,9 @@
 - **公开精确检索 Pipeline**：新增 `dvisionix.retrieval.{extract_embeddings,compare_embeddings,build_index,query_index}` 与 `tools/retrieval.py extract|compare|index|query`；完整确定性 RGB/CHW 预处理（`PreprocessSpec.extra` 完整 descriptor+SHA-256 指纹）与实际完整 state_dict 权重（保守含头）/特征空间/维度/余弦-L2 规则绑定；索引保存有序 `sample_ids/vectors`、双指纹，加载自检且不导入插件/不加载权重；同维不同权重/预处理/特征空间/距离拒绝；阈值只是调用方未校准规则（`score>=threshold`）。
 - **向量 ONNX**：仅受信内置 retrieval 的 `export.entry: embed` 计划可由 `tools/export.py` 执行；输入 `image`、唯一输出 `embedding`，不含 head/类别分数/阈值/索引；sidecar 保留原结构并在 `preprocess.extra`/`extra` 记录同源完整预处理、特征空间、权重 provenance；外部插件导出拒绝与旧 infer 不变；`--trusted` 语义不变；`--verify` 对 retrieval 使用 `rtol=1e-4, atol=1e-5`。
 - **R1 范围限制**：训练内自动向量导出、向量数据库、C++/S2 与 GPU/DDP 检索不在 R1；权重/索引/校准标识是标准库哈希的可复现/兼容绑定，不提供签名或训练效果承诺；仓库未新增官方 retrieval 配置模板（保持旧 `TASK_TYPES` 官方配置对照），证据配置在 `delivery-evidence/S1/R/integration/config.yaml`。
-- **验证与证据**：`delivery-evidence/S1/R/seam/`（task-26 基线/私有接缝/全量回归）、`metrics/`（task-27 纯指标手算/异常）、`integration/`（COIL 32/16/32 只读子集、独立合成校准、三套指标/分母、受控中断与同配置真实恢复、批次不变、四函数/CLI、索引不兼容拒绝、静态 B=1/动态 B≥2 向量 ONNX、真实预处理 PT/ORT 与 sidecar 驱动 ORT、trusted 审计）；R1 已通过 task-29 最终独立审查（PASS）；最终全量/覆盖率与门禁计数见 `docs/todo/status.md`。**未发版；不表示完整 AC、S1-R、真实数据效果或发布通过（S1-R R1+R2 最终边界见上节）。**
+- **验证与证据**：`delivery-evidence/S1/R/seam/`（task-26 基线/私有接缝/全量回归）、`metrics/`（task-27 纯指标手算/异常）、`integration/`（COIL 32/16/32 只读子集、独立合成校准、三套指标/分母、受控中断与同配置真实恢复、批次不变、四函数/CLI、索引不兼容拒绝、静态 B=1/动态 B≥2 向量 ONNX、真实预处理 PT/ORT 与 sidecar 驱动 ORT、trusted 审计）；R1 已通过 task-29 最终独立审查（PASS）；最终全量/覆盖率与门禁计数见 `docs/todo/status.md`。**随 v2.0.3 发布；不表示完整 AC、S1-R、真实数据效果或发布通过（S1-R R1+R2 最终边界见上节）。**
 
-### S1-T 显式任务扩展、共享装配与全量复评（2026-12-29，未发版）
+### S1-T 显式任务扩展、共享装配与全量复评（2026-12-29，随 v2.0.3 发布）
 
 > 对应 2026-12-29 批准的仓外 `S1-CONTRACT-REVIEW.md` S1-T 公共方案；决策与回退见 [ADR-0019](docs/decisions/0019-s1t-explicit-task-extensions.md)。实现、测试与仓库外 AC-01 证据已交付；**S1-T / AC-01 已批准范围已通过 task-22 最终独立审查（r2，2026-12-29，证据包 `delivery-evidence/S1/T/review/S1-T-r2-task23-final-review.md`；r1 两项 P2 关闭）**；不表示完整 AC、S1-R、真实数据/工业效果或发布通过。内置训练路径、checkpoint schema v2/config_hash 与 `Trainer.validate` 保持不变。
 
@@ -38,11 +44,11 @@
 - **来源与恢复**：仅实际装入扩展任务的 train 写 `work_dir/extensions.json`（任务声明/插件入口来源/版本/文件指纹/范围说明）；内置运行不写、内置 resume 不要求。恢复先重新显式授权插件，再按所选 checkpoint 原运行目录比对 `extensions.json`；缺失/任务/来源/版本/指纹不匹配在读取训练状态前拒绝；不从目标 workdir 同名文件推断，不从 sidecar 导入插件；扩展 checkpoint 不可脱离配套记录便携恢复。来源只跟踪入口文件，不跟踪 helper/Python 副作用。
 - **边界**：扩展任务仅单设备；`infer/export` 对扩展任务在模型构建/checkpoint 读取前拒绝，已声明 predict/export 也尚未提供通用执行（留待 S1-R/后续批次）；不新增 config hash/checkpoint schema 字段；扩展样例/数据不加入 `configs/**` 官方自动发现。
 - **文档**：新增 [ADR-0019](docs/decisions/0019-s1t-explicit-task-extensions.md)；更新 `C-REG-08`、`C-TRAIN-17`、`C-TOOL-11`、配置契约、数据 D/T 交界、训练语义 `DR-TRAIN-15`、模块地图、指南（07-custom-tasks §10、05-training）、README/AGENTS、状态与生成清单；保留 S1-D 文书结论。
-- **验证与证据**：S1-T 专属测试（授权/事务/拒绝、pair_task、D/T 交界、分层、内置 evaluate）、既有全量回归/静态门禁与仓库外 AC-01 harness（CLI/Python 连续与受控中断恢复的样本序列/优化步/调度器/权重/覆盖，batch size 5/7 全量复评一致）；证据位于 `delivery-evidence/S1/T/implementation/ac01/` 与 `docs/todo/status.md` §3.4。执行者全量 **2147 passed / 1 skipped**、收集 **2148**、覆盖率 **91.02%**（审查员未重跑 full/coverage）；task-21 历史 **2134 passed / 1 skipped**、覆盖率 **90.96%**、non-slow **2107/1/27**。独立审查靶向验证：S1-T 聚焦 **61 passed**、task-23 新增/追加 **20 passed**、内置工具/配置 **435 passed**、AC-01 harness **50/50 PASS** 与静态门禁；r1 两项 P2 均关闭。**未发版；S1-T / AC-01 已批准范围独立通过，不表示完整 AC、S1-R、真实数据/工业效果或发布通过。**
+- **验证与证据**：S1-T 专属测试（授权/事务/拒绝、pair_task、D/T 交界、分层、内置 evaluate）、既有全量回归/静态门禁与仓库外 AC-01 harness（CLI/Python 连续与受控中断恢复的样本序列/优化步/调度器/权重/覆盖，batch size 5/7 全量复评一致）；证据位于 `delivery-evidence/S1/T/implementation/ac01/` 与 `docs/todo/status.md` §3.4。执行者全量 **2147 passed / 1 skipped**、收集 **2148**、覆盖率 **91.02%**（审查员未重跑 full/coverage）；task-21 历史 **2134 passed / 1 skipped**、覆盖率 **90.96%**、non-slow **2107/1/27**。独立审查靶向验证：S1-T 聚焦 **61 passed**、task-23 新增/追加 **20 passed**、内置工具/配置 **435 passed**、AC-01 harness **50/50 PASS** 与静态门禁；r1 两项 P2 均关闭。**随 v2.0.3 发布；S1-T / AC-01 已批准范围独立通过，不表示完整 AC、S1-R、真实数据/工业效果或发布通过。**
 
-### S1-D 单一 DVX v2 读取、v1 退场与转换（2026-12-29，未发版）
+### S1-D 单一 DVX v2 读取、v1 退场与转换（2026-12-29，随 v2.0.3 发布）
 
-> 对应 2026-12-28 确认的仓外 `S1-CONTRACT-REVIEW.md` S1-D（选择 A，不降级 LabelMe 检测/语义分割/多任务）与 lead 的阶段 B 切换授权；决策与回退见 [ADR-0018](docs/decisions/0018-single-dvx-v2-switch.md)。阶段 B 实现已完成；S1-D 获批 A 范围（AC-03 身份/划分/三路子集与 AC-08 例外）已独立通过（2026-12-29，证据包 `delivery-evidence/S1/D/review/S1-D-r7-task19-final-review.md`）；未发版，不表示完整 AC-03/AC-08、S1-T/R、真实数据 baseline 或发布已批准。
+> 对应 2026-12-28 确认的仓外 `S1-CONTRACT-REVIEW.md` S1-D（选择 A，不降级 LabelMe 检测/语义分割/多任务）与 lead 的阶段 B 切换授权；决策与回退见 [ADR-0018](docs/decisions/0018-single-dvx-v2-switch.md)。阶段 B 实现已完成；S1-D 获批 A 范围（AC-03 身份/划分/三路子集与 AC-08 例外）已独立通过（2026-12-29，证据包 `delivery-evidence/S1/D/review/S1-D-r7-task19-final-review.md`）；随 v2.0.3 发布，不表示完整 AC-03/AC-08、S1-T/R、真实数据 baseline 或发布已批准。
 
 - **唯一 `version: 2`（breaking）**：`load_spec`/`DVXDataset`/`train`（`data.dataset: dvx`）/`check_dataset`/`convert_dataset` 只接受 v2；v1 规格（`data_type`/`layout`/`parse`/`seg_mode`/`ignore_index`）、缺版本、混合旧键、未知键与严格重复键原地 `DatasetSpecError`（带 hint），**不双读、不降级、不迁移**。删除 v1 schema/reader 实现、`spec/scan.py`、`spec/split.py`、`scan_samples`/`build_splits`/`SplitResult`/`scan_labelme`/`scan_folder_per_class`；唯一实现在 `dvisionix/data/spec/v2/`。
 - **保留公开表面**：`DVXDataset`、`load_spec`、`data.dataset: dvx`/`data.spec`、`ClassTable`、`parse_labelme_file`、`polygons_to_mask` 与非 DVX 接口保持不变；`DVXDatasetSpec` 保留为 `V2DatasetSpec` 别名；`SampleRef` 迁至 `dvisionix.data.spec.refs`。`refs` 投影 `image_size` 总为 `(H,W)`、`meta` 仅源原生（folder `class_name`；LabelMe 诊断）、`ann_path` 仅直接 LabelMe；`split_result` 改为 `PartitionManifest`（`generate_partition_manifest` 生成/校验，传入时校验来源/分区指纹、ID 完整唯一与隔离，不重算；旧对象/裸映射/下标列表抛 `SplitError`）。
@@ -51,9 +57,9 @@
 - **CLI/模板/配置**：`init_dataset` 只输出 v2（root 相对 spec 目录，stdout 相对当前目录；旧参数 `--data-type/--layout/--task-dir` 仅用于扫描/派生）；`check_dataset` 只体检 v2（报告改 `source_format`/`classes`/`quality`，无 `seg_mode`；保留 `--json/--split-preview/--pred-score-min/--group-audit/--preset*`）；`configs/datasets/*.example.yaml` 四模板与 `configs/examples/dvx_*.yaml` 注释/规格示例就地更新为 v2；`configs/AGENTS.md`、`tools/AGENTS.md`、`dvisionix/data/AGENTS.md` 同步；`layers.yaml` 未改、无新增例外。
 - **测试**：旧 v1 测试按意图迁移为 v2 正反例或 v1 拒读负例，不删除适用覆盖、不新增无声 skip/xfail；新增 v2 spec 解析/来源/切分/manifest/refs/视图与四类确定性验收；`test_training/test_dvx_config_smoke.py` 增加分类/检测/语义分割/多任务四类真实 `tools.train.build_data` + Task transforms + DataLoader/collate + 首 batch + `check_task_data/model/batch_fields` + 前向/loss/反传（检测/分割使用仓库测试夹具模型）；`test_contracts.py` 的 DVX 夹具迁 v2；旧 559 节点意图映射与 v1 全入口拒读探针见阶段 B 证据。
 - **文档**：新增 [ADR-0018](docs/decisions/0018-single-dvx-v2-switch.md)，更新数据契约 `C-DATA-06`–`C-DATA-15`、CLI 契约 `C-TOOL-05/06/10`、数据语义、架构数据流、用户指南（04/02/08/09/10/15）、配置/训练契约、README/AGENTS/docs 索引、TODO 与 `_inventory.md`（生成器重生成）。`project/data` 四套 v1 spec 未改写、未迁移；真实数据 baseline 仍不可宣称可信；`BUG-059`/`061`/`076`/`077`/`078` 未关闭。
-- **验证与证据**：命令、完整计数、四类公开入口对照旧 v1 基线、COIL-20/COCO8 最小公开子集 direct/reference/copy、v1 全入口拒读、只读哈希（`project/data` 9496 文件与 3 归档）与旧测试节点映射见 `delivery-evidence/S1/D/cutover/phase_b/` 与阶段 B 报告（仓外）；阶段 A 基线在 `delivery-evidence/S1/D/cutover/task-12-phase-A-report.md`；独立审查证据见 `delivery-evidence/S1/D/review/S1-D-r7-task19-final-review.md`。**未发版；S1-D 获批 A 范围已独立通过（r7）；完整慢速/覆盖率/GPU 验证、S1-T/R、完整 AC-03/AC-08 与真实数据 baseline 不在本批声明内。**
+- **验证与证据**：命令、完整计数、四类公开入口对照旧 v1 基线、COIL-20/COCO8 最小公开子集 direct/reference/copy、v1 全入口拒读、只读哈希（`project/data` 9496 文件与 3 归档）与旧测试节点映射见 `delivery-evidence/S1/D/cutover/phase_b/` 与阶段 B 报告（仓外）；阶段 A 基线在 `delivery-evidence/S1/D/cutover/task-12-phase-A-report.md`；独立审查证据见 `delivery-evidence/S1/D/review/S1-D-r7-task19-final-review.md`。**随 v2.0.3 发布；S1-D 获批 A 范围已独立通过（r7）；完整慢速/覆盖率/GPU 验证、S1-T/R、完整 AC-03/AC-08 与真实数据 baseline 不在本批声明内。**
 
-### S1-M 模型规格、受控组合与固定共享双塔（2026-12-28，未发版）
+### S1-M 模型规格、受控组合与固定共享双塔（2026-12-28，随 v2.0.3 发布）
 
 > 对应 2026-12-28 负责人批准的仓外 `S1-CONTRACT-REVIEW.md` **S1-M 公共方案**；本批实现与证据已通过 task-8 独立审查（2026-12-28 最终 PASS，仅 S1-M 获批范围；证据包相对标识 `delivery-evidence/S1/M/review/S1-M-r5-final-review.md`），不表示 S1-D/T/R、完整 AC、真实数据、训练核心或发布已批准。旧模型/旧装配器、默认与官方配置、checkpoint/导出语义保持不变。
 
@@ -66,7 +72,7 @@
 - **可运行样例与隔离**：小型合成 YAML 样例放 `tests/fixtures/s1_m/`（`component_demo`/`chain_demo`/`shared_tower_demo`），由专属测试真实加载/校验/前向；因新模型无任务能力，不进入 `configs/**` 可训练自动发现范围，不改既有默认/官方配置。
 - **文档与验收**：新增 [ADR-0017](docs/decisions/0017-s1m-model-spec-composition.md)、`C-MOD-23`、`C-REG-07`、`DR-MODEL-14`；同步契约/模型规则/模块地图/指南/状态/清单（清单由生成器重生成）。验证命令、测试映射与实测日志见仓外 `delivery-evidence/S1/M/implementation/` 与 [status.md](docs/todo/status.md)；独立审查已由 task-8 完成（2026-12-28 最终 PASS，仅 S1-M 获批范围；证据包相对标识 `delivery-evidence/S1/M/review/S1-M-r5-final-review.md`）。
 
-### S0 准备：测试模型退出与默认配置切换（2026-12-28，未发版）
+### S0 准备：测试模型退出与默认配置切换（2026-12-28，随 v2.0.3 发布）
 
 > 对应 2026-12-28 负责人批准的 S0 准备范围（S0-A 测试夹具隔离 + S0-B 生产 Toy 退出/默认配置切换）；
 > S0 实现已通过独立验收（2026-12-28，证据包相对标识 `delivery-evidence/S0/review-BC/S0-BC-r3-final-review.md`），不表示 S1 或完整 AC 已交付。旧 DVX 当前支持、训练核心/语义与发布计划不变。
@@ -90,11 +96,11 @@
   完整 GPU 性能矩阵不在本变更声明内；S0 独立验收结果见证据包 `delivery-evidence/S0/review-BC/S0-BC-r3-final-review.md`；
   文档/清单由 S0-C 同步。
 
-### 正确性修复（P2，v2.1 批次，未发版）
+### 正确性修复（P2，原 v2.1 批次，随 v2.0.3 发布）
 
 > P2 18 条（`BUG-027`、`BUG-031`…`BUG-035`、`BUG-038`…`BUG-041`、`BUG-045`…`BUG-047`、
 > `BUG-050`…`BUG-053`、`BUG-055`）已全部修复，提交 `4b9822a`…`8c2bad9`（共 19 个：18 条修复 +
-> `8c2bad9` 收口 registry→errors 的 R2 例外）；**未发版**，随 v2.1 批次发布。决策、允许的语义
+> `8c2bad9` 收口 registry→errors 的 R2 例外）；**随 v2.0.3 发布**（原 v2.1 候选批次）。决策、允许的语义
 > 变更与回滚方式见 [ADR-0015](docs/decisions/0015-v2.1-p2-correctness-fixes.md)，逐条触发条件/
 > 证据/回归测试见 [docs/todo/bugs.md](docs/todo/bugs.md) §4。以下按领域分组说明用户可感知的修复
 > 与影响面；⚠️ 标注的行为变更/breaking 项在文末汇总，升级前请先读。
@@ -224,7 +230,7 @@
   报错、det 分层生效（`BUG-051`）；labelme 尺寸校验默认 `error`（`BUG-052`）；registry/export
   异常族（`BUG-053`）。
 - **产物守卫**：`ema_last.pt` 仅 rank0 写（`BUG-055`）。
-- **S0 测试模型退出（未发版，2026-12-28）**：`simple_cnn`/`simple_segmentation`/`grid_detection` 模型键、
+- **S0 测试模型退出（随 v2.0.3 发布，2026-12-28）**：`simple_cnn`/`simple_segmentation`/`grid_detection` 模型键、
   `det_head` 头键与 `dvisionix.models.toy` 导入不再可用；使用这些测试模型的自定义配置/本地 checkpoint
   需迁移到内置模型（或测试夹具），不提供兼容期；默认/demo 配置的模型结构与类别数注入方式随之改变。
 
@@ -234,7 +240,7 @@
 > 2026-12-15 真实数据只读审计确认默认 spec 未启用 `splits.group_by`/`parse.labelme.pred_score_min`/
 > 分割 `exclude_background` → **仍不能宣称 baseline 可信**，治理配置与 `RM-v2.1-09` 暂缓
 > （用户 2026-12-15 决定），详见 [docs/todo/real-data-audit.md](docs/todo/real-data-audit.md)。
-> 本批行为变更使 v2.0.2 及更早的历史结果不可直接与 v2.1 比较，统一重跑见 `TD-052` 与 `RM-v2.1-09`。
+> 本批行为变更使 v2.0.2 及更早的历史结果不可直接与 v2.0.3 比较，统一重跑见 `TD-052` 与 `RM-v2.1-09`。
 
 ## [2.0.2] — 2026-12-14
 
