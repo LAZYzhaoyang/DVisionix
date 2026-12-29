@@ -111,6 +111,13 @@ def check_task_model(task: Any, model: Any, dataset: Any = None) -> None:
 
     if dataset is None:
         return
+    # S1-T：扩展任务的 ClassPolicy=none 表示没有分类监督，不得仅因模型/数据
+    # 恰好暴露 num_classes 就做类别空间检查（也不能把无类别填成 0）。
+    extension_descriptor = getattr(task, "extension_descriptor", None)
+    if extension_descriptor is not None:
+        policy = getattr(extension_descriptor, "class_policy", None)
+        if policy is not None and not getattr(policy, "uses_class_supervision", True):
+            return
     dataset_num_classes = getattr(dataset, "num_classes", None)
     model_num_classes = getattr(model, "num_classes", None)
     dataset_by_task = getattr(dataset, "task_num_classes", None)
@@ -182,6 +189,38 @@ def check_task_data(task: Any, dataset: Any) -> None:
     Raises:
         TaskDataMismatchError: 数据集的 ``data_type`` 不在任务接受集合内。
     """
+    # S1-T D/T 交界：扩展任务使用 DVX 数据时，按 DataSemantics 只读接缝显式校验
+    # 声明；不因 `data_type is None`（如 identity-only）静默放行。非 DVX 数据
+    # 继续走下方旧 data_type 渐进契约。
+    descriptor = getattr(task, "extension_descriptor", None)
+    dataset_semantics = getattr(getattr(dataset, "canonical", None), "data_semantics", None)
+    if dataset_semantics is None:
+        dataset_semantics = getattr(dataset, "data_semantics", None)
+    if descriptor is not None and dataset_semantics is not None:
+        accepted_types = tuple(getattr(descriptor, "accepted_data_types", ()) or ())
+        required_annotations = tuple(getattr(descriptor, "required_annotations", ()) or ())
+        data_type = getattr(dataset_semantics, "data_type", None)
+        if accepted_types and data_type not in accepted_types:
+            raise TaskDataMismatchError(
+                f"扩展任务 {descriptor.name!r} 不接受 DVX 派生 data_type={data_type!r}："
+                f"已声明 accepted_data_types={list(accepted_types)}。",
+                hint="在 TaskDescriptor.accepted_data_types 中显式声明可接受的 DVX 数据类型，"
+                "或改用与数据语义匹配的任务；不得因缺 data_type 放行。",
+            )
+        if not accepted_types and not required_annotations:
+            raise TaskDataMismatchError(
+                f"扩展任务 {descriptor.name!r} 使用 DVX 数据时必须显式声明语义："
+                "accepted_data_types 或 required_annotations 至少一个非空。",
+                hint="读取 data_semantics 后声明所需类型/标注；不能沿用非 DVX 的渐进跳过。",
+            )
+        annotations = tuple(getattr(dataset_semantics, "annotations", ()) or ())
+        missing = [item for item in required_annotations if item not in annotations]
+        if missing:
+            raise TaskDataMismatchError(
+                f"扩展任务 {descriptor.name!r} 需要的 DVX 标注 {missing} 不在数据语义 "
+                f"{list(annotations)} 中。",
+                hint="检查 data.spec 的 semantics.annotations 与任务 required_annotations。",
+            )
     data_type = getattr(dataset, "data_type", None)
     if not data_type:
         return

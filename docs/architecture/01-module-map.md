@@ -19,18 +19,18 @@
 
 | level | name | 成员（`packages`/`modules`） | 职责 |
 |---|---|---|---|
-| 0 | `assembly` 组合层 | `models/detectors`、`models/classifiers`、`models/segmenters`、`models/composer`（S1-M 试验性链/双塔/组合） | 把骨干/颈部/头部组装成可训练模型，持有 `decode` 薄桥接；新受控组合只做固定顺序链与固定共享双塔，不建通用 DAG |
+| 0 | `assembly` 组合层 | `models/detectors`、`models/classifiers`、`models/segmenters`、`models/composer`（S1-M 试验性链/双塔/组合）、`dvisionix.assembly`（S1-T 训练/评估共享装配） | 把骨干/颈部/头部组装成可训练模型，持有 `decode` 薄桥接；新受控组合只做固定顺序链与固定共享双塔，不建通用 DAG；共享装配把 CLI/Python 的同路训练与评估收敛到 `train_from_config`/`evaluate_from_config` |
 | 1 | `component` 组件层 | `models/heads`、`models/losses`、`models/backbones`、`models/necks` | 单一职责组件；每类一文件；组件间共享实现必须下沉 |
 | 2 | `foundation` 基础层 | `models/layers`、`models/postprocess` | 通用算子、NMS/IoU、共享解码纯函数 |
-| 3 | `shared` 共享层 | `models/base`、`models/spec`（S1-M 试验性规格） | `BaseModel`、`model_task_types` 等共享契约；`spec` 提供端口规格、`describe_module`、`check_connection` 与四态结果 |
+| 3 | `shared` 共享层 | `models/base`、`models/spec`（S1-M 试验性规格）、`dvisionix.extensions`（S1-T 显式扩展契约/插件注册事务） | `BaseModel`、`model_task_types` 等共享契约；`spec` 提供端口规格、`describe_module`、`check_connection` 与四态结果；`extensions` 提供任务描述、策略、评价器类型与显式加载/事务目录（不依赖 training/assembly/models/data/torch） |
 | 4 | `infrastructure` | `registry`、`errors`、`utils` | 注册表、异常族、设备/日志工具 |
 
 ```mermaid
 flowchart TB
-  ASM["assembly level 0<br/>detectors / classifiers / segmenters"]
+  ASM["assembly level 0<br/>detectors / classifiers / segmenters / assembly"]
   CMP["component level 1<br/>heads / losses / backbones / necks"]
   FND["foundation level 2<br/>layers / postprocess"]
-  SHR["shared level 3<br/>models.base / models.spec"]
+  SHR["shared level 3<br/>models.base / models.spec / extensions"]
   INF["infrastructure level 4<br/>registry / errors / utils"]
   ASM --> CMP
   CMP --> FND
@@ -43,8 +43,8 @@ flowchart TB
 图后解释：
 
 - 实线是「典型调用方向」：组合器装配组件，组件使用算子，算子只依赖 torch 与注册表。虚线表示 R1 允许上层直接使用任意下层（层号单调不减）；指向 level 3/4 的依赖**始终放行**，因为它们是公共底座。
-- S1-M 新增 `dvisionix.models.spec`（level 3）与 `dvisionix.models.composer`（level 0），均已在 `layers.yaml` 显式登记，无新增 layering exception；新模块被分层检查实际计入（新文件数核对见 [status.md](../todo/status.md)）。`composer` 复用 `LAYERS`/`MODELS`，不新增注册表；`spec` 只做声明/推导/连接检查，不执行前向。
-- 图上只画 `dvisionix.models` 子树与三个基础设施模块——**这正是清单的全部覆盖范围**。`data/`、`training/`、`config/`、`metrics/`、`export/`、`inference/`、`models/__init__.py` 不在清单中，检查器完全跳过（结构性缺口见 `TD-024`，详见 [tech-debt.md](../todo/tech-debt.md)）。
+- S1-M 新增 `dvisionix.models.spec`（level 3）与 `dvisionix.models.composer`（level 0），均已在 `layers.yaml` 显式登记，无新增 layering exception；新模块被分层检查实际计入（新文件数核对见 [status.md](../todo/status.md)）。`composer` 复用 `LAYERS`/`MODELS`，不新增注册表；`spec` 只做声明/推导/连接检查，不执行前向。S1-T 追加 `dvisionix.assembly`（level 0）与 `dvisionix.extensions`（level 3），同样无新增例外；分层测试还断言 extensions 不依赖 training/assembly/models/data/torch、training 不反向依赖 assembly。
+- 图上只画 `dvisionix.models` 子树、S1-T 两个模块与三个基础设施模块——**清单仍未覆盖全部库**。`data/`、`training/`、`config/`、`metrics/`、`export/`、`inference/`、`models/__init__.py` 不在清单中，检查器完全跳过（结构性缺口见 `TD-024`，详见 [tech-debt.md](../todo/tech-debt.md)）；所以「R1-R3 通过」不等于全库依赖方向正确。
 - 按文件计，库内部分源码不在分层判定范围内（`models/__init__.py` 与上述目录；测试夹具在 `tests/` 不属于库内）；精确扫描与计数见 `docs/todo/status.md` 的分层检查记录。这表示「R1-R3 通过」不等于全库依赖方向正确。
 - **已登记例外（5 条例外，含 R2）**：`layers.yaml` 的 `exceptions` 段登记 4 条 R3（骨干共享基类、NMS-free 头继承 YOLO 头、losses 子包/顶层共享 base 等）与 **1 条 R2**：`registry → errors`（`BUG-053` 收口 `8c2bad9`）。`registry` 与 `errors` 同属 infrastructure 层（level 4），`errors` 是所有层的共同底座；登记例外后 `registry.py` 恢复直接 `from .errors import RegistryError`，不再用 `from dvisionix import errors as _errors` 绕过。例外命中数/违规数/扫描文件数统一见 [status.md](../todo/status.md)（本页不复制现状数字）。
 
@@ -69,7 +69,8 @@ R1-R3 的判定语义（详见 [`tools/check_layering.py`](../../tools/check_lay
 | `inference/` | 预处理规格与流水线（`resolve_normalization`/`resolve_preprocess_spec_from_config` 与训练/导出同源，`BUG-045` fixed）、统一 `Results`（`schema_version=1` 与 `load` 校验，`BUG-047` fixed）、三任务 Predictor、结果序列化/可视化 | `inference/preprocess.py`、`inference/results.py`、`inference/predictors.py` |
 | `export/` | `BaseExporter`/`EXPORTERS`、`ExportResult`、`VerifyReport`、ONNX 导出/校验（`verify` 参数校验、`output_path_map` 最终名、`verify` 失败抛 `ExportError`，`BUG-046`/`BUG-053` fixed）、TensorRT 占位 | `export/base.py`、`export/onnx_exporter.py`、`export/tensorrt.py` |
 | `utils/` | 设备选择、`move_to_device`、`set_seed`、console/file 日志、JSONL、TensorBoard | `utils/device.py`、`utils/logging/` |
-| `tools/`（库外） | 8 个业务 CLI：train/infer/export/init_dataset/check_dataset/benchmark/hparam_search/check_layering；另有 `check_docs.py`（文档体系与文档-实现口径检查）与 `gen_docs_inventory.py`（`_inventory.md` 生成/漂移检查） | `tools/*.py` |
+| `assembly.py` / `extensions.py`（S1-T） | 共享训练/评估装配（显式插件、配置/动作/来源校验、`extensions.json`、扩展 evaluate）；显式扩展契约、插件事务目录与策略/评价器类型；内置训练路径与唯一 `Trainer` 不变 | `dvisionix/assembly.py`、`dvisionix/extensions.py` |
+| `tools/`（库外） | 业务 CLI：train/infer/export/init_dataset/check_dataset/convert_dataset/evaluate/benchmark/hparam_search/check_layering；另有 `check_docs.py`（文档体系与文档-实现口径检查）与 `gen_docs_inventory.py`（`_inventory.md` 生成/漂移检查） | `tools/*.py`（新增 `tools/evaluate.py`） |
 
 ### 2.3 注册表全景
 
@@ -226,3 +227,10 @@ flowchart LR
 - `docs/contracts/_inventory.md`（自动生成：注册键/公开导出/CLI/异常/配置键全量清单；含多标签指标与 `infer.py` 新阈值参数）
 - [02-data-flow.md](02-data-flow.md)、[03-training-runtime.md](03-training-runtime.md)、[04-quality-gates.md](04-quality-gates.md)
 - `docs/todo/bugs.md`、`docs/todo/tech-debt.md`、`docs/todo/status.md`、`docs/todo/real-data-audit.md`
+
+
+## S1-R 模块（R1 追加）
+
+- `dvisionix.retrieval`（level 1，公开四函数 `extract_embeddings`/`compare_embeddings`/`build_index`/`query_index`）：精确检索 Pipeline、权重/预处理 provenance、索引指纹与 CLI 共享实现；只依赖 shared/training 只读视图与既有模型/检查点工具，不导入 `assembly`。
+- `dvisionix.metrics.retrieval`（shared level 3）：task-27 确定性纯指标内核；不注册 `METRICS`、不由 metrics 包导出。
+- `dvisionix.training.tasks.retrieval`：内置受信 retrieval 动作/数据视图/真实 evaluator/校准；`assembly._get_builtin_descriptor` 惰性解析，外部 `_TASKS` 不登记；`tools/retrieval.py` 与 `tools/export.py` 的 retrieval 窄分支为公开入口，旧 `infer.py` 不变。

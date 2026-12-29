@@ -107,7 +107,7 @@ source:
 | `identities` | 可选 | `{namespace}`；需 `annotations` 含 identity；仅 csv/jsonl 来源 |
 | `fields` | 可选 | 记录 `attributes` 的声明式标量字段（`str/int/float/bool` + required/min/max/enum） |
 | `splits` | 可选 | 不配置则 `DVXDataset` 无法自动切分（除非传 manifest）；类型见 §4.4 |
-| `protocols.retrieval` | 可选 | 只做声明/校验/报告（`positive_rule: same_identity`、`exclude_self: true`、`no_positive: report`）；检索任务/评估 CLI 未接入（S1-R） |
+| `protocols.retrieval` | 可选 | 声明/校验/报告（`positive_rule: same_identity`、`exclude_self: true`、`no_positive: report`）；S1-R 检索任务/评价使用（test 固定 Query/Gallery、保留 D 报告）；R2 训练 `pair_relations=true` 时使用 train 内 `ignore_pair`（正负仍由身份定义）；R2 已按获批范围独立通过（task-29 R2 最终报告 `delivery-evidence/S1/R/review/S1-R-r2-final-review.md`） |
 | `provenance` | 可选 | 来源/生成信息；不参与逻辑记录/指纹 |
 
 权威字段表、枚举与拒绝语义见 [数据契约](../contracts/03-data.md) `C-DATA-06`；v1 专用 `data_type`/`layout`/`parse`/`seg_mode`/`ignore_index` 顶层键一律拒绝。
@@ -205,7 +205,7 @@ python tools/convert_dataset.py --spec <v2 spec> --out <new dir> --mode referenc
 - **`pred_score` 值域（`BUG-061` open）**：先归一化/清理该字段。
 - **伪标签/group 切分默认关闭**：真实数据结论前显式配置并审计（§4.8）；`project/data` 为 v1，不能直接作为 v2 基线。
 - **`DVXDataset` 不在 `DATASETS` 注册表**（`LIM-001`）：`build_dataset({"type": "dvx"})` 不可用，只能显式构造或走 `data.dataset: dvx` + `data.spec`。
-- **`seg_mode: query` 已随 v1 退出**；v2 `protocols.retrieval` 只做声明/校验/报告，检索任务/评估 CLI 未接入（S1-R）。
+- **`seg_mode: query` 已随 v1 退出**；v2 `protocols.retrieval` 由 S1-R R1/R2 检索任务/评价使用（见 [16-retrieval.md](16-retrieval.md)）；R1/R2 已按获批范围独立通过（task-29 R2 最终报告 `delivery-evidence/S1/R/review/S1-R-r2-final-review.md`），部署/C++/向量数据库仍未实现。
 
 ## 7. 相关文档
 

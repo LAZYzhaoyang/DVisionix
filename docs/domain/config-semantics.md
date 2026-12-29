@@ -139,9 +139,9 @@ work_dir/config.resolved.yaml（最终生效配置，唯一可复现依据）
 
 | 字段 | 内容 |
 |---|---|
-| 规则 | `tools/train.py` 在构建任何组件前校验必填键：`task_type`、`model.num_classes`、`training.num_epochs`；`task_type == multi_task_classification` 时移除 `model.num_classes`（类别数在各 head 中）；校验失败抛 `ValueError` 并终止。解析后的最终配置必须 dump 到 `<work_dir>/config.resolved.yaml`，作为该次运行唯一可复现依据。 |
+| 规则 | `tools/train.py`（共享装配 `dvisionix/assembly.py`）在构建任何组件前校验必填键：内置任务 `task_type`、`model.num_classes`、`training.num_epochs`；`task_type == multi_task_classification` 时移除 `model.num_classes`（类别数在各 head 中）；校验失败抛 `ValueError` 并终止。**S1-T 扩展任务**：必填 `task_type`/`training.num_epochs`，仅 `ClassPolicy.required` 要求 `model.num_classes`；扩展类型只由显式插件授权的 descriptor.name 加入当次 `allowed_task_types`，静态 `TASK_TYPES` 与配置自授权边界不变。解析后的最终配置必须 dump 到 `<work_dir>/config.resolved.yaml`，作为该次运行唯一可复现依据。 |
 | 原因 | 缺键在构建期才暴露会浪费数据加载与显存；resolved dump 是「实际生效值」而非「写的值」，继承/CLI 覆盖后必须落盘才能复现。 |
-| 代码位置 | 实现：`tools/train.py:344-349`（required_keys + `cfg.validate` + `validate_schema`）、`:355-358`（`resolve_work_dir` → `dump_config`）；`config/config.py:170-177`（点号路径必填校验）、`:179-186`（`_has_nested_key`）；`training/workdir.py:152-157`（`dump_config`）。消费：E2E 门禁断言 `config.resolved.yaml` 存在（`tests/test_e2e_configs.py:185-191`）。 |
+| 代码位置 | 实现：`dvisionix/assembly.py`（`_required_config_keys`/`_validate_config_for_run`、`resolve_work_dir` → `dump_config`；`tools/train.py` 转发）；`config/config.py`（点号路径必填校验、`allowed_task_types` 透传）；`config/schema.py`（`validate_schema`）；`training/workdir.py`（`dump_config`）。消费：E2E 门禁断言 `config.resolved.yaml` 存在（`tests/test_e2e_configs.py`）。 |
 | 检查方式 | `tests/test_config/test_config.py:75`（`validate`）；`tests/test_e2e_configs.py` 每个官方配置都验证 resolved dump。 |
 | 违反后果 | 启动到一半才报缺键；复现时无法确定实际生效配置（尤其 CLI 覆盖与 `_base_` 链）。 |
 | 关联 | `DR-CFG-01/03`、`DR-TRAIN-14`。 |
@@ -151,6 +151,7 @@ work_dir/config.resolved.yaml（最终生效配置，唯一可复现依据）
 - **与训练**：`DR-CFG-05` 的哈希直接服务 `DR-TRAIN-11` 的 resume 校验；`DR-CFG-07` 的构造顺序与 `DR-TRAIN-14` 的契约校验时机是同一条链路的前后两段。
 - **与产物**：`DR-CFG-06/07` 决定 `DR-ART-01` 的 work_dir 布局与 `config.resolved.yaml` 的存在。
 - **与模型注册**：`DR-MODEL-10` 的 `type`/`_name_`/`name` 选择器是配置语义的一部分，但注册表行为归 `model-dev-rules.md`，不在此重复。
+- **S1-T 扩展配置（`ADR-0019`，未发版）**：`Config.validate_schema` 新增仅关键字的 `allowed_task_types`，由显式插件装配按 descriptor.name 传入；配置/数据/checkpoint/`extensions.json` 不能授权导入，静态 `TASK_TYPES` 不变。扩展 `config_validator` 在 schema 后、构建数据/模型前执行；必填键按 `ClassPolicy` 条件化。来源记录/恢复不改变 `config_hash`；扩展运行不新增配置键。
 - **数字口径**：本页不写测试数/覆盖率，基线见 [docs/todo/status.md](../todo/status.md)。
 - **已知文档冲突（旧文档路径仅历史）**：`docs/config_system.md:180-182`（旧版）正确记录了 resume 键入哈希的坑（保留该语义）；`docs/quick_start.md:64`（旧版，已迁移为 `docs/guides/02-quickstart.md`）的 EMA 配置键 `training.callbacks` 是错的（实为 `training.ema`，见 `DR-TRAIN-05`，`BUG-054`）。
 - **P2 批次（`ADR-0015`，未发版）**：`checkpoint.*` 三键接线、`data.max_boxes` 接入合成检测、`training.pretrained_backbone` 兼容迁移、`data.return_meta` 拒绝（`BUG-050` fixed@880426a）；`training.ema` 未知子键仍静默（`BUG-062` open）与契约/指南旧表述「未知 ema 子键会告警」矛盾——**以现状为准**：当前只有 `ema.decay` 取值校验，修复前不要宣称 EMA 子键会告警；`task` 段未校验（`BUG-069` open）；`training.scheduler` 的 `monitor` 由 `build_scheduler` 构建期校验（plateau 缺 monitor `ConfigError`、非 plateau 忽略继承 monitor，`BUG-035` fixed@d346e18），不属 schema 白名单；`hparam_search` 默认 `work_root="runs"` 会写库内（`BUG-072` open，属工具默认值，违反产物库外约束，建议显式 `--work-root`）。

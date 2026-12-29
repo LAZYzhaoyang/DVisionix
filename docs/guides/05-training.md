@@ -7,7 +7,7 @@
 
 ## 1. 你能做什么
 
-用 `tools/train.py` 跑配置驱动的单卡 / 单机多卡训练，并知道产物在哪、断点续训怎么用、多卡当前语义与已知限制。适用于分类、检测、分割、路由式多任务分类、SimCLR 五类配置驱动任务；自定义任务 / 回调 / 组件编程式接入见 [../contracts/05-training.md](../contracts/05-training.md)。
+用 `tools/train.py` 跑配置驱动的单卡 / 单机多卡训练，并知道产物在哪、断点续训怎么用、多卡当前语义与已知限制。适用于分类、检测、分割、路由式多任务分类、SimCLR 五类配置驱动任务；仓库外显式任务扩展（`--plugin`/`TaskDescriptor`）见 [07-custom-tasks.md](07-custom-tasks.md) §10；`tools/evaluate.py` 独立全量复评见 [CLI 契约](../contracts/09-tools-cli.md) `C-TOOL-11`。
 
 ## 2. 前置条件
 
@@ -49,6 +49,7 @@ python tools/train.py --config configs/classification/demo_synthetic.yaml --work
 | `--devices` | str | `None` | — | DDP 设备列表，如 `0,1`；映射 local_rank → GPU |
 | `--strategy` | str | `None` | — | `auto` / `ddp` / `none`；覆盖配置 `training.strategy` |
 | `--force` | flag | `False` | — | 忽略 resume，新起 run（不删除旧目录） |
+| `--plugin` | `MODULE_OR_FILE` | `[]` | — | S1-T 显式扩展授权，可重复；配置/数据/checkpoint 不会触发导入；内置任务无需传 |
 
 ### 4.2 任务类型（配置驱动 5 类）
 

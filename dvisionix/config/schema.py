@@ -43,6 +43,8 @@ KNOWN_TOP_LEVEL = {
     "task",
     "work_dir",
     "resume",
+    # S1-R：仅 retrieval 配置允许的结构性公开键（非 retrieval 仍按旧语义告警忽略）
+    "export",
 }
 
 TRAINING_KEYS = {
@@ -456,6 +458,8 @@ def _s1_node_kind(selector: str, target: Any) -> Optional[str]:
         return "chain_model"
     if selector in ("shared_tower_model", "SharedTowerModel") or name == "SharedTowerModel":
         return "shared_tower_model"
+    if selector in ("embedding_model", "EmbeddingModel") or name == "EmbeddingModel":
+        return "embedding_model"
     if selector in ("sequential_backbone", "SequentialBackbone") or name == "SequentialBackbone":
         return "existing_sequential_backbone"
     return _S1_COMPOSITION_KINDS.get(selector) or _S1_COMPOSITION_KINDS.get(name)
@@ -583,6 +587,7 @@ def _s1_validate_node(
     allow_injection: bool,
     seen: set,
     parent_role: Optional[str] = None,
+    expected_category: Optional[str] = None,
 ) -> None:
     """递归校验新受控节点：结构键、嵌套键、必需参数、角色与配置环。"""
     if id(cfg) in seen:
@@ -600,6 +605,11 @@ def _s1_validate_node(
         category, selector, target, node_role = _s1_resolve_node(
             cfg, path, registries, require_role=require_role
         )
+        if expected_category is not None and category != expected_category:
+            raise ConfigError(
+                f"{path}: 组件 {selector!r} 属于 {category!r}，此处需要 {expected_category!r}",
+                hint="embedding_model 的骨干/池化/投影/归一化字段必须使用对应注册表的组件",
+            )
         if parent_role is not None:
             from ..registry import ROLE_LEVELS
 
@@ -642,10 +652,10 @@ def _s1_validate_node(
             ):
                 _validate_stages(cfg.get("stages"), f"{path}.stages", layers_registry, warnings)
             return
-        if kind in ("chain_model", "shared_tower_model"):
+        if kind in ("chain_model", "shared_tower_model", "embedding_model"):
             raise ConfigError(
                 f"{path}: 不允许在受控阶段内嵌套模型 {selector!r}",
-                hint="新装配只支持一个顶层 chain_model/shared_tower_model，避免递归/配置环",
+                hint="新装配只支持一个顶层模型，避免递归/配置环",
             )
         if kind is None:
             return
@@ -816,11 +826,109 @@ def _validate_s1_model_children(
     warnings: List[str],
     registries: Dict[str, Any],
 ) -> None:
-    """新模型 ``chain_model`` / ``shared_tower_model`` 的递归结构校验。"""
+    """新模型 ``chain_model`` / ``shared_tower_model`` / ``embedding_model`` 的递归结构校验。"""
     kind = _s1_node_kind(selector, target)
-    if kind not in ("chain_model", "shared_tower_model"):
+    if kind not in ("chain_model", "shared_tower_model", "embedding_model"):
         return
     seen = {id(model)}
+    if kind == "embedding_model":
+        for key in ("backbone", "pooling", "projection", "normalize"):
+            if key not in model or model.get(key) is None:
+                raise ConfigError(
+                    f"model.{key} 缺失",
+                    hint="embedding_model 需要 backbone/pooling/projection/normalize；"
+                    "多个尺度必须显式 select_level",
+                )
+        _s1_validate_node(
+            _s1_require_mapping(model.get("backbone"), "model.backbone", "backbone"),
+            "model.backbone",
+            warnings,
+            registries,
+            require_role=False,
+            allow_injection=False,
+            seen=seen,
+            parent_role="model",
+            expected_category="backbones",
+        )
+
+        def _check_chain(key: str) -> None:
+            raw = model.get(key)
+            if isinstance(raw, dict):
+                nodes = [raw]
+            elif isinstance(raw, (list, tuple)) and raw:
+                nodes = list(raw)
+            else:
+                raise ConfigError(
+                    f"model.{key} 必须是组件配置字典或非空列表（当前 {type(raw).__name__}）",
+                    hint="单层写一个 dict；顺序多层写成 list（例如 select_level + global_avg_pool）",
+                )
+            for index, item in enumerate(nodes):
+                path = f"model.{key}" if len(nodes) == 1 else f"model.{key}[{index}]"
+                _s1_validate_node(
+                    _s1_require_mapping(item, path, key),
+                    path,
+                    warnings,
+                    registries,
+                    require_role=False,
+                    allow_injection=True,
+                    seen=seen,
+                    parent_role="model",
+                    expected_category="layers",
+                )
+
+        for _key in ("pooling", "projection", "normalize"):
+            _check_chain(_key)
+
+        top_classes = model.get("num_classes")
+        if top_classes is not None:
+            if not _is_int(top_classes) or top_classes < 1:
+                raise ConfigError(
+                    f"model.num_classes 必须是正整数（当前 {top_classes!r}）",
+                    hint="无 head 的纯向量模型不要写 num_classes；训练头维度不得为 0",
+                )
+        head = model.get("head")
+        if head is not None:
+            head_map = _s1_require_mapping(head, "model.head", "head")
+            if "type" not in head_map:
+                raise ConfigError(
+                    "model.head 必须显式写 type（受控装配不使用 _name_/name 选择器）",
+                    hint="例如 head: {type: cls_head, num_classes: 4}",
+                )
+            if _registry_ready(registries, "heads"):
+                _validate_component(
+                    head_map,
+                    "model.head",
+                    registries["heads"],
+                    _COMPONENT_LABELS["heads"],
+                    warnings,
+                )
+            head_classes = head_map.get("num_classes")
+            if head_classes is not None and (not _is_int(head_classes) or head_classes < 1):
+                raise ConfigError(
+                    f"model.head.num_classes 必须是正整数（当前 {head_classes!r}）",
+                    hint="类别数不得用 0 或负数表示无类别",
+                )
+            if top_classes is None and head_classes is None:
+                raise ConfigError(
+                    "model.head 缺少类别数：需要 model.num_classes 或 head.num_classes",
+                    hint="监督训练头必须显式给出实际类别维度",
+                )
+            if (
+                top_classes is not None
+                and head_classes is not None
+                and int(top_classes) != int(head_classes)
+            ):
+                raise ConfigError(
+                    f"model.num_classes={top_classes} 与 model.head.num_classes="
+                    f"{head_classes} 不一致",
+                    hint="只保留一个一致的类别数",
+                )
+        elif top_classes is not None:
+            raise ConfigError(
+                "model.num_classes 需要同时提供 model.head",
+                hint="纯向量模型不要写 num_classes；需要监督训练时配置 head 与类别数",
+            )
+        return
     if kind == "chain_model":
         if "stages" not in model:
             raise ConfigError(
@@ -1050,8 +1158,46 @@ def _validate_metrics_section(
         _check_spec(metrics, "metrics")
 
 
-def validate_schema(config: Dict[str, Any], task_type: Optional[str] = None) -> List[str]:
-    """校验配置字典，返回未知键/别名等告警列表；类型/取值错误抛 ValueError。"""
+def _validate_export_section(export: Any) -> None:
+    """Validate the approved retrieval ``export.entry: embed`` plan.
+
+    Only called for ``task_type == 'retrieval'``; other tasks keep their legacy
+    unknown-top-level warning/ignore behavior.
+    """
+    if not isinstance(export, dict):
+        raise ConfigError(
+            f"export 必须是字典（当前 {type(export).__name__}）",
+            hint="retrieval 导出计划写 export: {entry: embed}",
+        )
+    unknown = sorted(key for key in export if key != "entry")
+    if unknown:
+        raise ConfigError(
+            f"export 段不支持键: {unknown}",
+            hint="固定 embed 入口只接受 export.entry: embed",
+        )
+    if "entry" not in export:
+        raise ConfigError(
+            "export 缺少 entry",
+            hint="retrieval 导出计划必须写 export: {entry: embed}",
+        )
+    if export.get("entry") != "embed":
+        raise ConfigError(
+            f"retrieval 导出只支持 export.entry: embed（当前 {export.get('entry')!r}）",
+            hint="不接受分类/检测/其它导出入口；旧内置任务导出路径不变",
+        )
+
+
+def validate_schema(
+    config: Dict[str, Any],
+    task_type: Optional[str] = None,
+    *,
+    allowed_task_types: Optional[Sequence[str]] = None,
+) -> List[str]:
+    """校验配置字典，返回未知键/别名等告警列表；类型/取值错误抛 ValueError。
+
+    ``allowed_task_types`` 仅由显式插件装配入口传入：它把本次运行明确授权的
+    扩展 task_type 加入合法集合，不会修改静态 ``TASK_TYPES``（内置未知名仍拒绝）。
+    """
     warnings: List[str] = []
 
     if not isinstance(config, dict):
@@ -1060,9 +1206,16 @@ def validate_schema(config: Dict[str, Any], task_type: Optional[str] = None) -> 
     for key in config:
         if key not in KNOWN_TOP_LEVEL:
             warnings.append(f"未知顶层配置键: '{key}'（将被忽略）")
+        elif key == "export" and task_type != "retrieval":
+            # S1-R key is only registered for retrieval; old tasks keep their
+            # previous unknown-top-level warning/ignore behavior.
+            warnings.append("未知顶层配置键: 'export'（将被忽略）")
 
-    if task_type is not None and task_type not in TASK_TYPES:
-        raise ValueError(f"未知 task_type: {task_type!r}（可选: {TASK_TYPES}）")
+    permitted = tuple(TASK_TYPES) + tuple(allowed_task_types or ())
+    if task_type is not None and task_type not in permitted:
+        raise ValueError(f"未知 task_type: {task_type!r}（可选: {permitted}）")
+    if task_type == "retrieval" and "export" in config:
+        _validate_export_section(config.get("export"))
 
     # ---------------- training ----------------
     training = config.get("training", {})

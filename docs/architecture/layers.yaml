@@ -8,17 +8,32 @@ layers:
   - level: 0
     name: assembly            # 组合层
     packages: [dvisionix.models.detectors, dvisionix.models.classifiers, dvisionix.models.segmenters]
-    modules: [dvisionix.models.composer]  # S1-M：chain/shared_tower 装配 + 新算子/组合/适配器
+    modules:
+      - dvisionix.models.composer  # S1-M：chain/shared_tower 装配 + 新算子/组合/适配器
+      - dvisionix.models.embedding  # S1-R：embedding_model（复用 S1-M 受控规格）
+      - dvisionix.assembly  # S1-T：训练/评估共享装配（CLI 与 Python 同一后端）
   - level: 1
     name: component           # 组件层
-    packages: [dvisionix.models.heads, dvisionix.models.losses, dvisionix.models.backbones, dvisionix.models.necks]
+    packages:
+      - dvisionix.models.heads
+      - dvisionix.models.losses
+      - dvisionix.models.backbones
+      - dvisionix.models.necks
+      - dvisionix.retrieval  # S1-R：公开精确检索 Pipeline（引用训练视图/shared 契约）
   - level: 2
     name: foundation          # 最底层
     packages: [dvisionix.models.layers]
-    modules: [dvisionix.models.postprocess]
+    modules:
+      - dvisionix.models.postprocess
+      - dvisionix.training.tasks.retrieval  # S1-R：内置受信检索任务动作/只读身份视图
   - level: 3
     name: shared              # 共享基类/契约
-    modules: [dvisionix.models.base, dvisionix.models.spec, dvisionix.data.spec.v2]  # S1-M 模型规格；S1-D v2 候选核心
+    modules:
+      - dvisionix.models.base
+      - dvisionix.models.spec
+      - dvisionix.data.spec.v2  # S1-D v2 唯一实现
+      - dvisionix.extensions  # S1-T：显式扩展契约/插件注册事务（不 import training）
+      - dvisionix.metrics.retrieval  # S1-R：task-27 纯指标内核（仅标准库）
   - level: 4
     name: infrastructure
     modules: [dvisionix.registry, dvisionix.errors, dvisionix.utils]
@@ -58,3 +73,7 @@ exceptions:
     to: "dvisionix/errors.py"
     rule: R2
     reason: "基础设施层内 registry 依赖 errors 异常族（DR-MODEL-01 例外）"
+  - from: "dvisionix/models/embedding.py"
+    to: "dvisionix/models/composer.py"
+    rule: R2
+    reason: "S1-R embedding_model 复用 S1-M composer 的受控节点构建/严格规格（仅模型组合层内部依赖）"

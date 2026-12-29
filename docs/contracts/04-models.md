@@ -417,3 +417,8 @@ DINO 训练态去噪契约（`BUG-005` fixed@52a621b，`DR-MODEL-05`）：
   `detectors.bbox2delta/delta2bbox` 未顶层导出），已登记待修（TD）。
 - 未覆盖条目：layers（`LAYERS` 注册表）由 inventory 列名，本文件只规定其装配与
   `build_layer` 用法；timm 工厂名随 timm 版本变化，不做稳定性承诺。
+
+
+## S1-R 追加（`embedding_model`）
+
+- `EmbeddingModel` / `embedding_model` 的公开组合/向量头隔离/构造期头维度校验/无 head 向量模型与权重 provenance 见 `10-retrieval.md` `C-RET-01`；旧模型注册/构造/导出语义不变。

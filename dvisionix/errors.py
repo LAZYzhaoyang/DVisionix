@@ -25,6 +25,7 @@ __all__ = [
     "CheckpointError",
     "InferenceError",
     "ExportError",
+    "ExtensionError",
 ]
 
 
@@ -94,6 +95,10 @@ class InferenceError(DVisionixError):
     典型场景：传入不支持的图像类型、图像路径不存在、预处理流水线未产出张量、
     ``Results`` JSON 损坏。调用方捕获后可回退到自己的图像读取/结果容错逻辑。
     """
+
+
+class ExtensionError(DVisionixError):
+    """显式任务扩展/插件加载、注册、动作或扩展运行不满足契约。"""
 
 
 class ExportError(DVisionixError, RuntimeError):

@@ -3,7 +3,7 @@
 > 状态: 草稿
 > 受众: agent / 维护者
 > 更新触发: 修改 `tools/` 下任一 CLI 的参数 / 默认值 / 退出码 / 产物 / 必填校验，或新增入口脚本时**必须**同步
-> 相关: `docs/contracts/00-conventions.md`、`01-config.md`、`07-inference.md`、`08-export.md`、`ADR-0012`、`ADR-0013`、`ADR-0018`（S1-D v2 CLI/`convert_dataset`）、`BUG-012`、`BUG-013`、`BUG-030`、`BUG-031`、`BUG-042`、`BUG-044`、`BUG-047`、`BUG-048`、`BUG-050`、`BUG-052`、`BUG-053`（fixed）、`BUG-063`/`065`/`069`/`072`/`073`/`077`/`078`（open）、`TD-049`、`docs/todo/status.md`
+> 相关: `docs/contracts/00-conventions.md`、`01-config.md`、`07-inference.md`、`08-export.md`、`ADR-0012`、`ADR-0013`、`ADR-0018`（S1-D v2 CLI/`convert_dataset`）、`ADR-0019`（S1-T 显式扩展与 `evaluate` CLI）、`BUG-012`、`BUG-013`、`BUG-030`、`BUG-031`、`BUG-042`、`BUG-044`、`BUG-047`、`BUG-048`、`BUG-050`、`BUG-052`、`BUG-053`（fixed）、`BUG-063`/`065`/`069`/`072`/`073`/`077`/`078`（open）、`TD-049`、`docs/todo/status.md`
 
 本文件规定 `tools/` 下入口脚本的命令行契约（参数、必填组合、内容校验、产物、退出码）。
 `tools/check_docs.py` 是 P6 文档门禁工具，不属于本文件覆盖的运行入口；`tools/AGENTS.md`
@@ -12,7 +12,7 @@
 ## 1. 范围与稳定性
 
 - 覆盖：`train.py` / `infer.py` / `export.py` / `init_dataset.py` / `check_dataset.py` /
-  `convert_dataset.py` / `benchmark.py` / `hparam_search.py` / `check_layering.py` 的参数与退出码契约。
+  `convert_dataset.py` / `evaluate.py` / `retrieval.py` / `benchmark.py` / `hparam_search.py` / `check_layering.py` 的参数与退出码契约。
 - 不覆盖：被调用库代码的内部行为（见 `04`–`08` 对应契约）；输出日志格式（人类可读，非
   契约）；`configs/` 中的具体配置内容。
 - 稳定性：参数名 / 必填性 / 退出码 / 产物路径属 `stable`，破坏性变更须 ADR + CHANGELOG +
@@ -29,10 +29,11 @@
 | 项 | 契约 |
 |---|---|
 | 形态 | 全部为 `python tools/<name>.py ...`；脚本自行 `sys.path.insert` 仓库根，无需先 `pip install -e .`；运行须在项目 conda 环境（torch 依赖） |
-| `--cfg-options` | `nargs="*"`，元素形如 `a.b.c=value`；按点号路径写入配置；值按 bool（`true/false`）→ null（`null/none`）→ int → float → YAML 子集（`[...]`/`{...}`）→ 字符串顺序解析；缺 `=` 抛 `ValueError`。仅 train/infer/export 暴露 |
-| `--trusted` | 仅 infer/export（train 无）：控制 `torch.load(weights_only=not trusted)`。完整 Trainer checkpoint 含优化器/RNG 等非张量状态，**必须** `--trusted`；该开关等价于允许 pickle 反序列化，只对来源可信文件使用 |
+| `--cfg-options` | `nargs="*"`，元素形如 `a.b.c=value`；按点号路径写入配置；值按 bool（`true/false`）→ null（`null/none`）→ int → float → YAML 子集（`[...]`/`{...}`）→ 字符串顺序解析；缺 `=` 抛 `ValueError`。train/infer/export/**evaluate** 暴露 |
+| `--plugin` | S1-T 新增；`train`/`evaluate`/`infer`/`export` 均支持，`action="append"` 可重复，值为可导入 module 或 `.py` 文件。它是**唯一**显式插件授权入口；配置、数据、checkpoint、`extensions.json` 均不触发导入。重复条目按规范化来源去重；加载失败/重名/内置名冲突以领域异常拒绝。内置任务不受影响；`extensions.json` 只由实际装入扩展任务的 train 写 |
+| `--trusted` | infer/export/新增 evaluate/retrieval（train 无）：控制 `torch.load(weights_only=not trusted)`。完整 Trainer checkpoint 含优化器/RNG 等非张量状态，**必须** `--trusted`；该开关等价于允许 pickle 反序列化，只对来源可信文件使用。evaluate/retrieval extract/query/compare 默认安全读取；纯 model state_dict 可不带 `--trusted`；索引/embedding JSON 不触发模型或插件加载 |
 | 工作目录 | 训练产物默认在代码库外 `~/dvisionix_runs/<experiment>/<时间戳>-<配置哈希>/`（`DVISIONIX_WORK_DIR` / `--work-dir` 覆盖）；推理/导出/检查类脚本只写显式 `--output`/`--json`/`--out` 指定路径；数据与训练产物不得入库 |
-| 退出码总原则 | **无统一「成功 0 / 失败 1」契约**：train/infer/export 不捕获异常（traceback + 1）；export 仅 verify 不一致主动 `sys.exit(1)`；init_dataset/check_dataset/convert_dataset 捕获 `DVisionixError`/`OSError` 打印中文提示并返回 1；hparam_search 吞 trial 失败恒 0；benchmark 隔离模式场景失败仍 0；check_layering 清单/目录错误返回 2。argparse 参数错误恒为 2。`ExportError`/`RegistryError` 均为 `DVisionixError`（`ExportError` 兼 `RuntimeError`），可被统一捕获 |
+| 退出码总原则 | **无统一「成功 0 / 失败 1」契约**：train/infer/export 不捕获异常（traceback + 1）；export 仅 verify 不一致主动 `sys.exit(1)`；init_dataset/check_dataset/convert_dataset/**evaluate** 捕获 `DVisionixError`/`OSError` 打印提示并返回 1（evaluate 输出 JSON 到 stdout/`--output`，失败不写报告）；hparam_search 吞 trial 失败恒 0；benchmark 隔离模式场景失败仍 0；check_layering 清单/目录错误返回 2。argparse 参数错误恒为 2。`ExportError`/`RegistryError` 均为 `DVisionixError`（`ExportError` 兼 `RuntimeError`），可被统一捕获 |
 | 产物数字 | 版本/测试数/覆盖率等状态数字只在 `docs/todo/status.md`；CLI 输出中的运行数字（耗时、max_diff、样本数）属运行时输出，不是项目状态 |
 
 逐脚本退出码矩阵（触发条件）：
@@ -42,6 +43,7 @@
 | train | 训练完成 | 任意未捕获异常（配置/数据/模型/OOM/合成数据等待失败…） | argparse 参数错误 |
 | infer | 全部图片成功 | 任意未捕获异常（`ConfigError`/`FileNotFoundError`/`CheckpointError`/`InferenceError`…） | argparse |
 | export | 导出成功（含 `--verify` 通过） | `--verify` 不一致；`ExportError`/`CheckpointError`/`ConfigError` 等未捕获异常 | argparse |
+| evaluate | 报告写出成功 | `DVisionixError`/`OSError`（`ConfigError`/`CheckpointError`/`ExtensionError` 等；含未授权插件、完整 checkpoint 未 `--trusted`、来源/动作拒绝） | argparse |
 | init_dataset | 草稿生成/打印成功 | 领域异常或 `OSError` | argparse |
 | check_dataset | `ok=True` | `ok=False`（含 JSON 声明尺寸与图片实际尺寸不一致、source/group 审计发现违规等）或领域异常 | argparse |
 | convert_dataset | 转换成功（`reference`/`copy`） | 领域异常/`OSError`（spec 非法、输出冲突/位于源 root/非空、报告已存在、转换失败等） | argparse |
@@ -56,14 +58,15 @@
 | 项 | 契约 |
 |---|---|
 | 必填 | `--config <yaml>` |
-| 可选 / 默认 | `--cfg-options`（空）；`--resume`（默认 None：`auto`/`latest`/显式 ckpt 路径）；`--work-dir`（默认 None→`~/dvisionix_runs/...`）；`--devices`（默认 None，如 `"0,1"`，映射 `cuda:<id>`）；`--strategy`（默认 None→配置/auto，可选 `auto`/`ddp`/`none`）；`--force`（store_true，忽略 resume 新起 run） |
-| 内容校验 | 必填键 `task_type` / `model.num_classes` / `training.num_epochs`（`multi_task_classification` 免 `model.num_classes`）；`validate_schema` 对顶层/训练段未知键只告警、对 `model`/`data`/`loss`/`metrics` 未知子键抛 `ConfigError`（`BUG-049` fixed@34dd785）；`data.return_meta` 抛 `ConfigError`（`BUG-050` fixed@880426a）；`training.pretrained_backbone` 兼容旧位置并给迁移提示（`model.pretrained_backbone` 优先）；`checkpoint.filename`/`save_every_n_epochs`/`max_epoch_checkpoints` 接线到 `ModelCheckpoint`；`data.max_boxes`（≥1 整数）透传合成检测；`metrics`/`loss` 形态在装配期校验（list / 单 dict / `{指标名: 参数}` 映射 / 字符串；非法抛 `ConfigError`，`BUG-030` fixed@94fd235）；`--resume` 与 `--force` 同时给出时 `--force` 优先；plateau 缺 monitor / `one_cycle` 总步数非法 / `linear_warmup` 非法主调度器在构建期 `ConfigError`（`BUG-035`） |
-| 装配顺序 | config → task → transforms(task，接收 `data.mean/std` 解析后的归一化) → data → model → trainer（`--cfg-options` 在 `from_yaml` 后立即生效）；`resolve_pretrained_backbone(cfg)`（`model.pretrained_backbone` 优先 → 旧位置 `training.pretrained_backbone`）存在时 `load_backbone`；构建模型/任务后执行 `validate_aux_strides` 校验 YOLOv9 辅助头真实 stride 与损失端一致（`BUG-011` fixed@f1b3675） |
+| 可选 / 默认 | `--cfg-options`（空）；`--resume`（默认 None：`auto`/`latest`/显式 ckpt 路径）；`--work-dir`（默认 None→`~/dvisionix_runs/...`）；`--devices`（默认 None，如 `"0,1"`，映射 `cuda:<id>`）；`--strategy`（默认 None→配置/auto，可选 `auto`/`ddp`/`none`）；`--force`（store_true，忽略 `--resume`/顶层 `resume` 新起 run；既有 `training.resume_from` fallback 由 `build_trainer` 保留，扩展按 `C-TRAIN-17` 纳入门控）；`--plugin`（可重复，S1-T 显式扩展授权；唯一授权入口） |
+| 内容校验 | 内置必填键 `task_type` / `model.num_classes` / `training.num_epochs`（`multi_task_classification` 免 `model.num_classes`）；`validate_schema` 对顶层/训练段未知键只告警、对 `model`/`data`/`loss`/`metrics` 未知子键抛 `ConfigError`（`BUG-049` fixed@34dd785）；`data.return_meta` 抛 `ConfigError`（`BUG-050` fixed@880426a）；`training.pretrained_backbone` 兼容旧位置并给迁移提示（`model.pretrained_backbone` 优先）；`checkpoint.filename`/`save_every_n_epochs`/`max_epoch_checkpoints` 接线到 `ModelCheckpoint`；`data.max_boxes`（≥1 整数）透传合成检测；`metrics`/`loss` 形态在装配期校验（list / 单 dict / `{指标名: 参数}` 映射 / 字符串；非法抛 `ConfigError`，`BUG-030` fixed@94fd235）；`--resume` 与 `--force` 同时给出时 `--force` 优先；plateau 缺 monitor / `one_cycle` 总步数非法 / `linear_warmup` 非法主调度器在构建期 `ConfigError`（`BUG-035`）。**S1-T 扩展**：`--plugin` 显式加载并识别扩展 task；配置/数据/checkpoint 不触发导入；扩展必填键按 `ClassPolicy`（`none/optional` 不要求 `model.num_classes`），扩展 `config_validator` 在 schema 后执行；动作/位置/运行前置条件/来源校验顺序见 `C-TRAIN-17`；扩展缺动作/不支持 DDP/来源不匹配在数据或模型构建、状态读取前拒绝 |
+| 装配顺序 | 内置路径保持：config → task → transforms(task，接收 `data.mean/std` 解析后的归一化) → data → model → trainer（`--cfg-options` 在 `from_yaml` 后立即生效）；`resolve_pretrained_backbone(cfg)`（`model.pretrained_backbone` 优先 → 旧位置 `training.pretrained_backbone`）存在时 `load_backbone`；构建模型/任务后执行 `validate_aux_strides` 校验 YOLOv9 辅助头真实 stride 与损失端一致（`BUG-011` fixed@f1b3675）。**S1-T**：CLI 只转发 `dvisionix.assembly.train_from_config`；扩展任务在显式插件与配置/动作/前置条件/来源检查后按 descriptor 构建 dataset/loader/model 并进入同一 `Trainer` |
 | 合成数据（`BUG-031` fixed@4a46ec3） | 缓存 `work_dir/.cache/synthetic/`（或 `--work-dir`）；**仅 rank0 原子生成 PNG + mask + hidden `.synthetic_ready_<split>_<digest>`/`.synthetic_failed_<split>_<digest>` 标记**（标记指纹含 task/split/样本数/类别数/尺寸/`max_boxes`）；非 rank0 轮询等待 ready（默认超时 `_SYNTHETIC_WAIT_TIMEOUT=600s`，每 0.05s），收到 failed 标记立即 `RuntimeError`；rank0 写失败写 failed 标记并抛清晰错误，失败传播到等待 rank；`_is_rank0_process` 用进程组 + torchrun `RANK`/`WORLD_SIZE` 回退；单进程改为**原子覆盖**（不再「跳过已有文件」）；非 rank0 等待后校验文件齐全 |
-| 产物 | `work_dir/`：`config.resolved.yaml`、`logs/`、`tb/`、`history.csv`、`best_metrics.csv`、`checkpoints/best.pt` / `last.pt`（及 `checkpoint.filename`/`save_every_n_epochs`/`max_epoch_checkpoints` 触发的存档）；EMA `save_final` 时 `ema_last.pt`（**仅 rank0 原子写盘**，`BUG-055` fixed@bd419ec）；`training.export_best_onnx=true` 时 `best.onnx` + `best.onnx.json`（**仅 rank0 写**，`BUG-010` fixed@5c3b316）；合成数据缓存 `work_dir/.cache/synthetic/` |
-| 退出码 | 成功 0；任何异常未捕获 → traceback + 1；argparse 2。脚本内**没有** try/except 或 `sys.exit` |
+| 产物 | `work_dir/`：`config.resolved.yaml`、`logs/`、`tb/`、`history.csv`、`best_metrics.csv`、`checkpoints/best.pt` / `last.pt`（及 `checkpoint.filename`/`save_every_n_epochs`/`max_epoch_checkpoints` 触发的存档）；EMA `save_final` 时 `ema_last.pt`（**仅 rank0 原子写盘**，`BUG-055` fixed@bd419ec）；`training.export_best_onnx=true` 时 `best.onnx` + `best.onnx.json`（**仅 rank0 写**，`BUG-010` fixed@5c3b316）；合成数据缓存 `work_dir/.cache/synthetic/`。**S1-T 扩展运行**另写 `work_dir/extensions.json`（来源/版本/入口指纹；仅扩展任务，纯内置运行不写；不是授权来源）；恢复扩展 checkpoint 必须匹配所选 checkpoint 原运行目录的该文件，缺失/不匹配在加载训练状态前拒绝（详见 `C-TRAIN-17`） |
+| S1-T 扩展恢复（task-23） | 扩展实际选中的 resume 来源优先级：显式 `resume`/`--resume` 参数 > 顶层配置 `resume`；二者都未解析出 checkpoint 时，扩展路径按既有 `build_trainer` fallback 取 `training.resume_from`（`--force` 忽略前两者但既有 fallback 仍保留；内置 fallback 原样不变）。所有扩展已选来源（显式/顶层/`training.resume_from`）均在 optimizer/状态读取与数据模型构建前执行 `supports_resume` 与所选 checkpoint 原运行目录 `extensions.json` 检查；`training.resume_from` 仅接受非空路径字符串/`os.PathLike`，空/空白/布尔/非字符串前置 `ConfigError`；实际选中路径显式传给 `build_trainer`，不允许隐式 fallback 绕过（详见 `C-TRAIN-17`） |
+| 退出码 | 成功 0；任何异常未捕获 → traceback + 1；argparse 2。脚本内**没有** try/except 或 `sys.exit`（与内置路径相同；扩展拒绝也按异常传播） |
 | 数据入口 | 公开数据集预设的 train/val 由入口分别以 `train=True/False` 构造；配置里写 `data.split`/`data.image_set` 抛 `ConfigError`（`BUG-007` fixed@6b45ae8）；`data.dataset: dvx` 需 `data.spec`，缺失抛 `ConfigError`；`data.mean/std` 经 `resolve_normalization` 透传任务 transforms（`BUG-045`） |
-| 已知偏差 | `task` 段未做 schema 校验且 `LinearEvalTask` 的 `**kwargs` 会吞拼写（`BUG-069` open）；`LinearEvalTask`+DDP/compile 包装访问 `model.backbone` 崩（`BUG-056` open）；空 train loader 静默跑空 epoch（`BUG-070` open）；`ema_last.pt` 仅 rank0 写盘已生效，但 DDP 产物键仍带 `module.` 前缀（既有行为，`BUG-055` 说明）。`training.ema` 未知子键静默（`BUG-062` open）。 |
+| 已知偏差 | `task` 段未做 schema 校验且 `LinearEvalTask` 的 `**kwargs` 会吞拼写（`BUG-069` open）；`LinearEvalTask`+DDP/compile 包装访问 `model.backbone` 崩（`BUG-056` open）；空 train loader 静默跑空 epoch（`BUG-070` open）；`ema_last.pt` 仅 rank0 写盘已生效，但 DDP 产物键仍带 `module.` 前缀（既有行为，`BUG-055` 说明）。`training.ema` 未知子键静默（`BUG-062` open）。**S1-T**：扩展任务只支持单设备（DDP 请求提前拒绝）；不提供扩展 predict/export/infer/export 执行；来源只跟踪入口文件，不跟踪 helper/副作用；详见 `C-TRAIN-17`/`ADR-0019`。 |
 
 ### 2.3 `tools/infer.py`
 
@@ -72,8 +75,9 @@
 | 项 | 契约 |
 |---|---|
 | 必填 | `--config` / `--checkpoint` / `--input` / `--output` |
-| 可选 / 默认 | `--task-type`（默认 None → 取配置 `task_type`）；`--device`（默认 `auto`）；`--trusted`（store_true）；`--save-json`（`BooleanOptionalAction`，默认 True，可 `--no-save-json`）；`--save-vis`（store_true）；`--cfg-options`（空）；**P2 新增** `--score-threshold`（float）、`--iou-threshold`（float）、`--mask-threshold`（float）、`--max-detections`（int），默认 None（不下发） |
-| 内容校验 | `--task-type` 与配置都缺 `task_type` → `ConfigError`；配置缺 `model` → `ConfigError`；checkpoint 不是文件 → `FileNotFoundError`；`--input` 路径不存在或目录无支持图片 → `FileNotFoundError`；图片扩展名 `.jpg/.jpeg/.png/.bmp`（递归、排序）；阈值优先级 CLI > `cfg.task.{score_threshold,iou_threshold,mask_threshold,max_detections}` > 预测器默认值；阈值须在 `[0,1]`、`max_detections` 为正整数；显式 CLI 传了当前任务不支持参数 → `ConfigError`（`resolve_predictor_thresholds`） |
+| 可选 / 默认 | `--task-type`（默认 None → 取配置 `task_type`）；`--device`（默认 `auto`）；`--trusted`（store_true）；`--save-json`（`BooleanOptionalAction`，默认 True，可 `--no-save-json`）；`--save-vis`（store_true）；`--cfg-options`（空）；`--plugin`（可重复，S1-T 显式扩展授权）；**P2 新增** `--score-threshold`（float）、`--iou-threshold`（float）、`--mask-threshold`（float）、`--max-detections`（int），默认 None（不下发） |
+| 任务授权（S1-T/task-23） | 配置与显式 `--plugin` 加载后、checkpoint 存在性/读取与 `build_model` 之前：未授权/未知 `task_type`（既非既有内置/别名任务，也未显式注册扩展任务）→ `ConfigError`（不依赖 checkpoint 是否存在；不创建输出）；已显式授权扩展 descriptor 按原动作能力拒绝（缺 `predict` → `ExtensionError`；已声明 `predict` 仍报“S1-T CLI 尚未提供通用扩展推理执行”）。内置/既有别名与无 `task_type` 默认保持原路径（如 `simclr`/`multi_task_classification` 仍由 `build_predictor` 窄矩阵拒绝；`task_type` 缺失仍先报原配置错误）；共享识别基于预处理/任务别名矩阵，不以训练 `TASK_TYPES` 替代工具支持矩阵 |
+| 内容校验 | `--task-type` 与配置都缺 `task_type` → `ConfigError`；配置缺 `model` → `ConfigError`；任务授权/动作拒绝见上一行；其后 checkpoint 不是文件 → `FileNotFoundError`；`--input` 路径不存在或目录无支持图片 → `FileNotFoundError`；图片扩展名 `.jpg/.jpeg/.png/.bmp`（递归、排序）；阈值优先级 CLI > `cfg.task.{score_threshold,iou_threshold,mask_threshold,max_detections}` > 预测器默认值；阈值须在 `[0,1]`、`max_detections` 为正整数；显式 CLI 传了当前任务不支持参数 → `ConfigError`（`resolve_predictor_thresholds`） |
 | 输出路径 | 目录输入镜像相对目录 `output/<相对目录>/<stem>.json`（`--save-vis` → `<stem>_vis.jpg`，自动建父目录）；单文件/单层目录保持 `output/<stem>.json`（兼容）；同相对目录同 stem 不同扩展名在写盘前 `ConfigError`（`plan_output_paths`）；`Results` JSON 带 `schema_version=1`（`BUG-047` fixed@bea8bc3） |
 | 产物 | 每图 `<输出路径>.json`（默认 `--save-json`）；`--save-vis` 时 `<输出路径>_vis.jpg`；stdout `[i/N] path` 与结尾汇总；输出目录自动创建 |
 | 退出码 | 成功 0；异常未捕获 → 1；argparse 2 |
@@ -86,8 +90,10 @@
 | 项 | 契约 |
 |---|---|
 | 必填 | `--config` / `--checkpoint` / `--output` |
-| 可选 / 默认 | `--format`（默认 `onnx`，无 choices）；`--dynamic-batch`（store_true，默认静态）；`--opset`（默认 17）；`--verify`（store_true）；`--trusted`（store_true）；`--device`（默认 `cpu`）；`--cfg-options`（空） |
-| 内容校验 | 配置缺 `model` → `ConfigError`；`--format` 未注册 → `ConfigError`（列出已注册格式）；checkpoint 加载/结构不匹配 → `CheckpointError`；`tensorrt` 可构建但 `export` 抛 `NotImplementedError`；导出执行/verify 加载或推理/输出数量不一致/sidecar 失败 → `ExportError`（`BUG-053` fixed@b3264c2） |
+| 可选 / 默认 | `--format`（默认 `onnx`，无 choices）；`--dynamic-batch`（store_true，默认静态）；`--opset`（默认 17）；`--verify`（store_true）；`--trusted`（store_true）；`--device`（默认 `cpu`）；`--cfg-options`（空）；`--plugin`（可重复，S1-T 显式扩展授权） |
+| 任务授权（S1-T/task-23） | 配置与显式 `--plugin` 加载后、`build_model`/checkpoint 读取/导出产物写入之前：未授权/未知 `task_type`（既非既有内置/别名任务，也未显式注册扩展任务）→ `ConfigError`（不依赖 checkpoint 是否存在；不写模型或 `.onnx.json`）；已显式授权扩展 descriptor 按原动作能力拒绝（缺 `export` → `ExtensionError`；已声明 `export` 仍报“S1-T CLI 尚未提供通用扩展导出执行”）。`task_type` 缺失合法并保持无预处理导出语义；既有内置/预处理别名（classification/detection/segmentation/multi_task_classification/simclr/multi_label/linear_eval/maskformer 等）保留原路径；共享识别基于预处理/任务别名矩阵，不以训练 `TASK_TYPES` 替代工具支持矩阵；`resolve_export_spec` 库级 unknown fallback 契约不变，但 CLI 不再把未知名称静默走 fallback 导出 |
+| S1-R retrieval embed（R1） | 仅内置受信 retrieval 的 `export.entry: embed` 计划执行（`export` 顶层键仅 retrieval 登记且零告警）；缺/非法/非 embed 在 `build_model`/checkpoint 前 `ConfigError`；输入 `image`/唯一输出 `embedding`，无 head/类分数/阈值/索引；`--verify` 使用 `rtol=1e-4, atol=1e-5`；sidecar `preprocess.extra`+`extra` 与 Pipeline 同源特征空间/权重/完整预处理指纹；完整 Trainer checkpoint 仍须 `--trusted`；外部插件导出拒绝路径不放宽，旧 infer 不支持 retrieval |
+| 内容校验 | 配置缺 `model` → `ConfigError`；任务授权/动作拒绝见上一行；`--format` 未注册 → `ConfigError`（列出已注册格式）；checkpoint 加载/结构不匹配 → `CheckpointError`；`tensorrt` 可构建但 `export` 抛 `NotImplementedError`；导出执行/verify 加载或推理/输出数量不一致/sidecar 失败 → `ExportError`（`BUG-053` fixed@b3264c2） |
 | 产物 | `--output` 模型文件 + 固定 sidecar `<output>.json`（先 verify 后落盘，`parity_max_abs_diff` 已回填或 null）；sidecar `preprocess`/metadata `normalize_*` 与训练实际归一化同源（`resolve_export_spec`，`BUG-045` fixed@61fc886）；sidecar 无 `schema_version` 字段 |
 | 退出码 | 成功 0；`--verify` 不一致 → 1（模型与 sidecar 已写出）；其它异常未捕获 → 1；argparse 2 |
 | 导出后端 | CLI **不暴露** `--backend`：固定 `trace`；`dynamo` 后端只能经 Python API `ONNXExporter.export(backend="dynamo")`，其语义（dynamo 需 onnxscript、不支持 `dynamic_axes`、导出在临时 eval 内执行、BN/Dropout 为推理态）见 `08-export.md` 的 `C-EXP-06`（`BUG-042` fixed@6abb074） |
@@ -171,6 +177,31 @@
 | 退出码 | 成功 0；`DVisionixError`/`OSError` → 1（stderr 中文提示）；argparse 2 |
 | 已知偏差 | 无；不提供 v1 spec 迁移；对既有 `project/data` 只读输入不自动写回（默认 v1 spec 会在加载期拒绝，需先有 v2 spec） |
 
+### 2.11 `tools/evaluate.py`（S1-T 新增）
+
+#### C-TOOL-11 evaluate
+
+| 项 | 契约 |
+|---|---|
+| 必填 | `--config <yaml>`；`--checkpoint <path>` |
+| 可选 / 默认 | `--plugin`（可重复，显式扩展授权）；`--split`（默认 `val`）；`--trusted`（store_true，默认安全读取）；`--output <json>`（可选，写同一份 JSON 报告）；`--work-dir`（默认 None，仅用于运行日志/临时目录，不改变 checkpoint 路径）；`--cfg-options`（空） |
+| 内容校验 | 与 `dvisionix.assembly.evaluate_from_config` 同后端：显式插件/配置/动作/来源检查 → 只构建请求的评价 `split` → 模型 → 加载权重 → 协议 → 评价。扩展任务缺 `make_evaluator`/`validation_step`/`build_dataset` 在数据/模型/checkpoint 前 `ExtensionError`；扩展 DDP 请求提前拒绝；未授权插件/未知 task_type `ConfigError`。默认 `torch.load(weights_only=True)`，纯 model state_dict 可直接读；完整 Trainer checkpoint 未 `--trusted` → `CheckpointError`；checkpoint 缺失/损坏/结构不匹配 → `CheckpointError`。内置任务按原指标路径走同一新 evaluate（`split=val` 或 DVX 显式 split） |
+| 输出 | stdout 输出报告 JSON（`metrics`/`sample_count`/`sample_ids`/`coverage`/`protocol`/`metadata`；扩展由 `EvaluationReport.to_dict()`，内置由同一评价路径构造）；`--output` 写同一份 JSON（父目录自动创建，成功才写）；报告含评价协议（split、模型/预处理/数据/插件指纹、任务名） |
+| 退出码 | 成功 0；`DVisionixError`/`OSError` → 1（stderr 打印 `[evaluate] 失败：...`，不写报告）；argparse 2 |
+| 约束 | 只评价请求 split，不复制训练数据补验证；扩展评价必须使用 Evaluator 全量生命周期与 `BatchPolicy.count`，末批覆盖纳入分母；batch size 变化不改变全量指标/覆盖/协议报告；`--plugin` 是唯一插件授权入口，`extensions.json` 不是授权来源；扩展 predict/export 执行与 DDP 组合不在 S1-T 范围。**S1-R retrieval**：`split=val` 用 `all-val-leave-self-out/v1`，`split=test` 仅按 v2 固定 Query/Gallery；`split=train` 早拒，缺 val 不回落 test；报告三套指标/分母/校准（TAR 仅 test 应用）、D 摘要原样保留、`sample_count/sample_ids` 遍历声明全集 |
+| 已知偏差/范围 | 扩展 DDP 不支持；扩展 checkpoint 恢复仍走 `train.py` 的原运行目录 sidecar 校验；evaluate 不读取训练状态，因此不要求 `supports_resume`；内置任务 `split` 非 `val` 仅支持 DVX 显式 split；`sample_ids` 对内置任务只有数据集暴露有效 `sample_ids` 时才有（合成/自定义可能为空，报告仍给 sample_count） |
+
+### 2.12 `tools/retrieval.py`（S1-R 新增）
+
+#### C-TOOL-12 retrieval（extract / compare / index / query）
+
+| 项 | 契约 |
+|---|---|
+| 子命令 | `extract`：`--config` 必填；`--checkpoint` 可选；`--split` 或 `--input <files/dirs...>` 二选一；`--output` 可选（JSON 到 stdout/文件）；`--batch-size`（默认 32）、`--device`（默认 cpu）、`--trusted`、`--cfg-options`；`index`：`--embeddings` 必填、`--output` 可选；`query`：`--index` 必填，`--image`（配 `--config`/`--checkpoint`/`--trusted`）、`--embeddings --id`、`--vector` 三选一，`--top-k`（默认 5）、`--threshold` 可选、`--output` 可选；`compare`：`--left`/`--right` 必填，`--embeddings`（ID 模式）或 `--config`（图片模式）二选一，`--threshold` 可选、`--output` 可选 |
+| 共享 Pipeline | 四子命令与 Python `dvisionix.retrieval` 四函数共用预处理、provenance、索引/查询/比对实现；extract 支持 v2 只读分区或显式图像（默认唯一文件名 sample_id；重复前置报错）；checkpoint 完整 Trainer 状态需 `--trusted`（`weights_only=True` 默认安全读取） |
+| 产物 / 退出码 | 输出版本化 JSON（embedding/index/comparison/query）；`index` 保存有序 `sample_ids/vectors`、双指纹与 provenance；`query` 按 `(-score,sample_id)` 精确排序，`threshold` 过滤为 `score>=threshold` 并标记 `caller_supplied_uncalibrated`；加载索引/产物不导入插件、不加载模型权重/checkpoint；索引自检/同维不同权重/预处理/特征空间/距离拒绝为 `ConfigError`；成功 0、`DVisionixError`/`OSError`/值错误打印 `[retrieval] 失败：…` 并 1、argparse 2；不提供 `--plugin` 授权 |
+| 边界 | 不写源数据；产物只到显式 `--output`（或 stdout）；不宣称全库评价复用 `tools/evaluate.py`（评价走该入口），不提供向量数据库/近似检索/C++；R2 采样/度量训练由 `tools/train.py`/`tools/evaluate.py` 承载，本工具仍只消费评价/提取/索引/比对入口 |
+
 ## 3. 模块级规则
 
 | 规则 | 说明 | 关联 DR |
@@ -179,14 +210,16 @@
 | 配置驱动 | 参数优先于配置、配置优先于默认；`--cfg-options` 在加载后覆盖 | `DR-CFG-01` |
 | 产物在库外 | 训练/推理/导出产物不得写入仓库（`--output` 显式路径除外） | `DR-CFG-06`、`DR-ART-01` |
 | 数据只读 | `init_dataset` / `check_dataset` 只读扫描 `project/data/`；`convert_dataset` 只写独立 `--out`，不得写源 root/数据目录；任何工具不得修改数据目录 | `DR-DATA-03`、`C-DATA-15` |
+| 扩展 CLI（S1-T） | `train/evaluate/infer/export --plugin` 显式授权、可重复；配置/数据/checkpoint/sidecar 不导入；infer/export 在 checkpoint/模型前先做共享任务授权与内置/别名识别：未知/未授权 `task_type` 失败，已授权缺动作仍失败，内置/别名与无 `task_type` 默认原行为；扩展已选 resume 来源（含 `training.resume_from` fallback）统一 `supports_resume` + 原运行 sidecar 检查；扩展动作执行/扩展 DDP 不在 S1-T 承诺；`evaluate` 默认安全权重、完整 checkpoint 需 `--trusted` | `C-TOOL-11`、`C-TRAIN-17`、`C-REG-08`、`ADR-0019` |
+| S1-R retrieval CLI（R1） | `tools/retrieval.py` 与 `tools/export.py` 的 retrieval 窄分支共享 Pipeline/provenance；retrieval 顶层 `export.entry: embed` 仅 structural 登记；外部插件与旧 infer 不受影响；索引/实验 JSON 不是授权/权重信任来源；`PreprocessSpec.extra` 与 sidecar 同源 | `C-TOOL-12`、`C-RET-05/06`、`ADR-0020` |
 | 数字归属 | 项目状态数字只在 `docs/todo/status.md`，CLI 文档只引用不复制 | — |
 | 退出码是契约 | 逐脚本矩阵（C-TOOL-01）变更属破坏性变更，须同步 `docs/guides/` 与 CHANGELOG（`AGENTS.md` §4.3） | — |
-| 工具测试与异常捕获缺口 | `benchmark.py` 无专项测试、`tools/` 不在覆盖率门禁（`BUG-073` open）；统一 CLI 异常捕获/退出码契约仅 `check_dataset`/`init_dataset`/`convert_dataset` 覆盖（`TD-049`）；`train/infer/export` 仍不捕获异常；`hparam_search` 吞 trial 失败、`benchmark` 隔离模式吞场景失败——不得以退出码 0 判断「全部成功」 | `BUG-073`、`TD-049` |
+| 工具测试与异常捕获缺口 | `benchmark.py` 无专项测试、`tools/` 不在覆盖率门禁（`BUG-073` open）；统一 CLI 异常捕获/退出码契约仅 `check_dataset`/`init_dataset`/`convert_dataset`/`evaluate` 覆盖（`TD-049`）；`train/infer/export` 仍不捕获异常；`hparam_search` 吞 trial 失败、`benchmark` 隔离模式吞场景失败——不得以退出码 0 判断「全部成功」 | `BUG-073`、`TD-049` |
 
 ## 4. 错误、降级与可选依赖
 
 - 错误呈现：train/infer/export 不捕获异常 → traceback + 退出码 1（无领域异常统一处理）；
-  init_dataset/check_dataset 捕获 `DVisionixError`/`OSError` 打印中文提示并返回 1（
+  init_dataset/check_dataset/evaluate 捕获 `DVisionixError`/`OSError` 打印提示并返回 1（
   `check_dataset` 已覆盖 `RegistryError` 经 `build_exporter`/预设构建的路径）；check_layering
   用本地 `ManifestError` 返回 2；hparam_search 吞 trial 失败仅 warning。异常族已收敛
   `RegistryError`/`ExportError`（`BUG-053` fixed@b3264c2），但 CLI 统一捕获仍未全覆盖
@@ -203,6 +236,8 @@
 ## 5. 兼容性
 
 - **S1-D（ADR-0018，未发版；破坏性）**：`check_dataset`/`init_dataset` 只接受/产出 v2；v1 spec 与旧 `data_type`/`layout`/`seg_mode`/`parse` 参数不再静默兼容；报告移除 `seg_mode` 并新增 `source_format`、`classes` 结构、`quality` 诊断；`init_dataset` 始终输出 v2 与相对 root；新增 `convert_dataset`（`C-TOOL-10`）。`--preset*`、`--json`、`--split-preview`、`--pred-score-min`、`--group-audit` 保留。旧 v1 参数/报告字段消费方需迁移；回退只能整体回退（见 ADR-0018）。
+- **S1-R R1/R2（ADR-0020，未发版；新增可选能力）**：新增 `tools/retrieval.py`（extract/compare/index/query）与内置 retrieval 的 `tools/export.py` embed 计划；`tools/evaluate.py` 对 retrieval 输出三套指标/分母/校准，`--split test` 显式固定协议；R2 的 `objective`/`sampler` 配置走同一 train/evaluate/retrieval/export 入口（不新增 CLI 参数）；旧 infer 不支持 retrieval 且原任务矩阵不变；完整 checkpoint 仍须 `--trusted`。
+- **S1-T（ADR-0019，未发版；新增可选能力/授权前置）**：`train/evaluate/infer/export` 新增可重复 `--plugin`；新增 `evaluate` 子命令（`C-TOOL-11`），默认安全权重、完整 Trainer checkpoint 明示 `--trusted`；`--cfg-options`/`--trusted` 扩展到 evaluate；`--plugin` 是唯一插件授权入口，配置/数据/checkpoint/sidecar 不导入；infer/export 未知/未授权 `task_type` 在 checkpoint/模型前 `ConfigError`，显式授权缺动作仍 `ExtensionError`，内置/别名与无 `task_type` 默认不变；扩展已选 resume 来源（含 `training.resume_from` fallback，按实际优先级/`force` 既有默认）均需 `supports_resume` + 原运行目录 sidecar；扩展任务仅单设备、不执行扩展 predict/export；内置任务路径/退出码语义不变（train/infer/export 仍不捕获异常）。
 - 参数名/默认值/退出码变更属**破坏性变更**：必须 ADR + CHANGELOG + `docs/guides/` +
   `docs/domain/artifact-contract.md`（若涉及产物）。新增可选参数不算破坏性变更。
 - v2.0.2 正确性批次（`ADR-0012`）：train 入口新增「预设数据键冲突」错误（`data.split`/

@@ -12,7 +12,7 @@
 - 语义分割：SegFormer / SegFormerV2 / SegFormerV3 / U-Net / DeepLabV3(+) / FCN / PSP / UPerNet / BiSeNet / Swin-UNet 等头与任意多尺度骨干组合，配置驱动训练并输出 mIoU / 像素准确率。
 - 实例/全景分割：`MaskFormerHead` / `Mask2FormerHead` 的 `output_mode="full"` 输出 query 级 mask，配 `MaskFormerTask` + mask AP / PQ（**仅编程式**，无配置驱动入口，`LIM-015`）。
 
-不适用：实例/全景分割没有配置驱动训练入口（`LIM-015`）；检索协议 `protocols.retrieval` 仅声明/校验（S1-R）；v1 `seg_mode: query` 已随 v1 键退出；分割结果 JSON 未压缩（`LIM-013`）。
+不适用：实例/全景分割没有配置驱动训练入口（`LIM-015`）；检索有自己的内置任务/评价/R1 精确索引与 R2 身份采样/度量目标（R1/R2 已按获批范围独立通过，task-29 R2 最终报告 `delivery-evidence/S1/R/review/S1-R-r2-final-review.md`；见 [16-retrieval.md](16-retrieval.md)）；v1 `seg_mode: query` 已随 v1 键退出；分割结果 JSON 未压缩（`LIM-013`）。
 
 ## 2. 数据格式
 

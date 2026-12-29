@@ -177,6 +177,7 @@ class ONNXExporter(BaseExporter):
         simplify: bool = False,
         backend: str = "trace",
         metadata: Optional[Dict[str, Any]] = None,
+        result_extra: Optional[Dict[str, Any]] = None,
     ) -> ExportResult:
         """导出模型为 ONNX 格式，返回导出结果。
 
@@ -331,6 +332,7 @@ class ONNXExporter(BaseExporter):
                 "backend": backend,
                 "simplify": simplify,
                 "output_path_map": output_path_map,
+                **(dict(result_extra) if result_extra else {}),
             },
         )
 

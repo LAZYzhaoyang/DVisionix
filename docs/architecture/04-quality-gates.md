@@ -41,17 +41,17 @@ marker 注册在 `pyproject.toml` 的 `[tool.pytest.ini_options].markers`，并�
 
 | 测试目录/文件 | 覆盖对象 |
 |---|---|
-| `tests/test_architecture/` | 分层检查器 `tools/check_layering.py` 与 `layers.yaml`（真实仓库零违规 + 迷你仓自测 + CLI 退出码；含 `registry → errors` R2 例外收口用例，`BUG-053`） |
+| `tests/test_architecture/` | 分层检查器 `tools/check_layering.py` 与 `layers.yaml`（真实仓库零违规 + 迷你仓自测 + CLI 退出码；含 `registry → errors` R2 例外收口用例，`BUG-053`；S1-T `test_s1t_layering_coverage.py` 覆盖 assembly/extensions 映射与依赖方向） |
 | `tests/test_config/` | `dvisionix/config/`（加载/继承/CLI 覆盖/schema/`_delete_`；P2 新增 `test_config_key_wiring.py` 覆盖 `checkpoint.*` 接线、`training.pretrained_backbone` 兼容、`data.max_boxes`、`data.return_meta` 报错与官方配置零接线告警；S0 新增 `test_production_configs.py` 覆盖六个生产默认/demo 配置的组件/类数注入/无 timm/CPU 离线） |
 | `tests/test_data/` | `dvisionix/data/`（Sample/transforms/DVX spec/切分/解析器/真实数据验收跳过；P2 新增 `test_split_fingerprint.py` 与 `test_image_size_check.py`，并同步 `test_dvx_dataset.py`/`test_dvx_split.py`/`test_dvx_parsers.py`） |
 | `tests/test_models/` | `dvisionix/models/`（层/骨干/头/检测器/损失/decoder 正确性/多任务；P2 新增 `test_semantic_logits_contract.py`；S0 新增隔离夹具守卫 `test_isolated_fixtures.py`/`test_isolated_fixture_ownership.py`，夹具定义在 `tests/fixtures/isolated_models.py` 且不打包） |
-| `tests/test_training/` | `dvisionix/training/`（Trainer/tasks/callbacks/checkpoint/workdir/DDP/评估；P2 新增 `test_ddp_sampler.py`、`test_resume_rng.py`、`test_ema_accumulate.py`、`test_ema_last_rank0.py`、`test_scheduler_semantics.py`、`test_ddp_synthetic_data.py`） |
+| `tests/test_training/` | `dvisionix/training/`（Trainer/tasks/callbacks/checkpoint/workdir/DDP/评估；P2 新增 `test_ddp_sampler.py`、`test_resume_rng.py`、`test_ema_accumulate.py`、`test_ema_last_rank0.py`、`test_scheduler_semantics.py`、`test_ddp_synthetic_data.py`；S1-T 新增 `test_s1t_extensions.py`/`test_s1t_pair_task.py`/`test_s1t_contract_bridge.py` 及共享装配/值对象覆盖测试，覆盖显式插件、pair_task、来源/恢复、拒绝矩阵、D/T 交界与内置兼容） |
 | `tests/test_metrics/` | `dvisionix/metrics/`（原子指标/集合/全景观测等价性；P2 新增 `test_multilabel_metrics.py`、`test_panoptic_sq.py`、`test_mask_ap_memory.py`、`test_torchmetrics_sentinel.py`，并更新 `test_panoptic_equivalence.py`） |
 | `tests/test_inference/` | `dvisionix/inference/` + `tools/infer.py`（P2 新增 `test_infer_cli_contract.py`：相对目录输出/schema_version/阈值优先级） |
 | `tests/test_export/` | `dvisionix/export/` + `tools/export.py`（P2 新增 `test_verify_and_output_names.py`、`test_sidecar_preprocess_consistency.py`、`test_export_errors.py`） |
 | `tests/test_registry/` | `dvisionix/registry.py`（P2 新增 `test_exceptions.py`：`RegistryError` 未命中/重复/非法参数） |
 | `tests/test_utils/` | `dvisionix/utils/`（logger/TrainingLogger） |
-| `tests/test_tools/` | `tools/` 文档工具：`check_docs.py` 的文档-实现口径规则自测 + 真实仓库 0 error 门禁；`tools/` 其余 CLI 的专项覆盖仍有限（`benchmark` 零测试，`BUG-073` open） |
+| `tests/test_tools/` | `tools/` 文档工具：`check_docs.py` 的文档-实现口径规则自测 + 真实仓库 0 error 门禁；S1-T `evaluate` 的 CLI 行为由 `tests/test_training/test_s1t_pair_task.py` 与仓库外 AC-01 harness 覆盖；`tools/` 其余 CLI 的专项覆盖仍有限（`benchmark` 零测试，`BUG-073` open） |
 | `tests/test_model_contracts.py` | 跨模块契约：所有已注册检测器的 `decode()` 统一签名 |
 | `tests/test_e2e_configs.py` | 装配层：`configs/` 下官方配置各跑 1 epoch |
 | `tests/test_packaging.py` | 打包契约：wheel 内容 + sdist 内容/版本 + 干净安装后可用 |
@@ -63,6 +63,7 @@ marker 注册在 `pyproject.toml` 的 `[tool.pytest.ini_options].markers`，并�
 |---|---|---|---|
 | `tests/test_architecture/test_layering.py` | R1-R3 分层 | 真实仓库 `violations == []`；迷你包能抓到 R1/R2/R3；登记例外后放行；相对导入绝对化；CLI `--json`/`--no-fail` 与退出码 0/1/2 | 秒级（纯 AST，不 import torch） |
 | `tests/test_architecture/test_s1_layering_coverage.py` | S1-M 分层覆盖 | `spec`（level 3）/`composer`（level 0）在 `layers.yaml` 实际映射；仓库零违规且扫描文件数包含新增文件（S0 基线 195 → S1-M 197） | 秒级（纯 AST） |
+| `tests/test_architecture/test_s1t_layering_coverage.py` | S1-T 分层覆盖 | `assembly`（level 0）/`extensions`（level 3）实际映射；扫描文件数 ≥210；extensions 不依赖 training/assembly/models/data/torch、training 不反向依赖 assembly | 秒级（纯 AST） |
 | `tests/test_model_contracts.py` | `decode` 统一契约 | MODELS 中所有 detectors 模块的检测器：`decode` 存在、前两个位置参数为 `(preds, image_hw)`、接受 `score_threshold`/`iou_threshold`/`max_detections`；注册表非空自检 | 秒级 |
 | `tests/test_e2e_configs.py` | 装配层可训练性 | 自动发现的可训练配置各完整执行 `tools/train.py main()`（1 epoch），断言 `history.csv` 与 `config.resolved.yaml` 存在；合成数据 train/val 不重叠且可复现；发现逻辑自检。只断言「能跑完」不等于「训练正确」（`TD-025`） | 慢（受配置数影响） |
 | `tests/test_packaging.py` | 发行物 | 构建 wheel 与 sdist；断言 `config/defaults/*.yaml` 在包内、`tests/` 不在包内、`Requires-Dist` 声明运行时依赖、干净安装后可 `Config.from_default()`；sdist 内容契约（含 CHANGELOG/configs、不含 tests）与 wheel/sdist 版本 == `__version__`（`ADR-0014`） | 慢（构建 wheel + sdist） |

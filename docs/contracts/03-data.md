@@ -331,6 +331,7 @@
 | 坐标与 dtype 分层 | 数据层 boxes=float32 xyxy 像素、labels/mask=int64；头内部坐标另立契约；掩码背景=0 与训练 `ignore_index` 是两套语义 | `DR-BOX-01`、`DR-BOX-07` |
 | collate 约定 | 检测 boxes/labels 保持 list、分割 mask 可 stack；检测/分割的 DataLoader 必须显式传 `collate_fn`；缺省参数时 `BaseDataset` 回退子类类级属性（`BUG-008` fixed@b0dd1ee） | `DR-BOX-09` |
 | 预设语义（P0/P1 批次已修） | 预设 `split`/`image_set` 由 `train` 推导、显式操作参数在训练入口被拒绝（`BUG-007` fixed@6b45ae8）；预设类别 id 全部重映射为连续 0-based 并暴露 `id2label`/`label2id`/`raw_id_to_label`（`BUG-048` fixed@76215ed）；分割 spec 0 号必须是 `__background__`（`BUG-009` fixed@751da65）。**默认值仍是安全边界**：`pred_score_min` 默认 `None`（不过滤伪标签）、`group_by` 默认 `None`（不分 group）、分割指标默认仍含背景类——真实数据训练/评估需显式配置对应开关。**已知缺口**：`image_size_check` 默认 `error`（`BUG-052` fixed）与切分指纹（`BUG-051` fixed）已启用；ADE20K 预设目录名与官方不符（`BUG-071` open）；`pred_score_min=None` 仍校验分数值域（`BUG-061` open）；真实数据**当前不能宣称 baseline 可信**（默认 spec 未启用治理配置，见 [status.md](../todo/status.md)） | `DR-DATA-10`、`BUG-012`、`BUG-013`、`BUG-014`、`BUG-048`、`BUG-061`、`BUG-071` |
+| S1-T 只读接缝 | 扩展任务只读数据语义：`dataset.canonical.data_semantics`（或 dataset 自身只读 `data_semantics`）的 `data_type`/`annotations`，以及 `fingerprints.data`/`splits` 与 `sample_ids`；DVX 数据要求扩展声明 `accepted_data_types` 或 `required_annotations`（至少一个非空）且逐项匹配。非 DVX 数据继续旧的 `data_type` 渐进契约。D 侧不因 T 改动任何 reader/spec/view/切分/转换语义；数据指纹缺失时扩展可自报，否则标 `unreported` | `C-TRAIN-17`、`ADR-0019`、`DR-DATA-02/03` |
 
 ## 4. 错误、降级与可选依赖
 
@@ -359,7 +360,7 @@
 | 伪标签默认不过滤 | `source.labelme.pred_score_min` 默认 `None`；真实 det 数据未显式配置时仍会用自动标注训练/评估 | `BUG-012`（已修能力，默认未开启） |
 | 近重复默认不分 group | `splits.group_by` 默认 `None`；未显式配置时 ratio 切分仍可能把同帧/连续帧分到 train 与 val | `BUG-013`（已修能力，默认未开启） |
 | 分割指标默认含背景 | `exclude_background`/`exclude_classes` 默认关闭；Cityscapes 口径需显式开启 | `BUG-014`（已修能力，默认未开启） |
-| `seg_mode: query` / protocols.retrieval | v2 不再有 `seg_mode`（旧键拒读）；`protocols.retrieval` 只做声明/校验/报告，检索任务与 CLI 评估未接入（S1-R） | `LIM-009`（未实现清单） |
+| `seg_mode: query` / protocols.retrieval | v2 不再有 `seg_mode`（旧键拒读）；`protocols.retrieval` 供 S1-R 内置检索任务/评价使用（val 派生/test 固定协议，D 报告保留）；R2 已按获批范围独立通过（训练 `identity_batch`/`metric`/`joint` 与 `pair_relations=true` 下的训练 `ignore_pair`；task-29 R2 最终报告 `delivery-evidence/S1/R/review/S1-R-r2-final-review.md`）；仅 AC-04、AC-07 向量子集、AC-08 与 REQ-R01–03/T04/X01/X04 获批范围，完整 AC-07 与超出范围能力未实现 | `LIM-006`/`LIM-009`（未实现清单）、[10-retrieval.md](10-retrieval.md) |
 | `pred_score` 默认路径校验过严 | `pred_score_min=None`（默认不过滤）时仍强制 `pred_score∈[0,1]`；历史 0–100 分数/非数值标注在默认路径直接 `AnnotationError`（BUG-012 引入过滤前是忽略） | `BUG-061`（open） |
 | 伪标签阈值语义/审计不足 | 高阈值过滤后空 GT 与原本空 GT 不区分、缺 per-split/per-class 伪标签构成；阈值策略需入 ADR | `BUG-078`（open） |
 | 内容级精确重复跨 split | sha256 精确重复（如 multicls 同 logo 样本）跨 split，filename/dir group 无法覆盖；审计无内容哈希维度 | `BUG-076`（open） |

@@ -86,8 +86,9 @@
 | 内容级精确重复 | 默认报告、不跨 split 阻断，除非显式 `splits.media_hash: true`；v1 审计内容重复未纳入 source 指纹默认隔离 | `BUG-076`（open） |
 | `group_by: dir` 空分区 | v2 `group_ratio` 无法满足声明分区时明确拒绝，不再产出空 val；真实数据治理未重跑 | `BUG-077`（open） |
 | 伪标签阈值/审计 | `pred_score_min=None` 仍校验 `pred_score∈[0,1]`；空 GT 来源与 per-split/per-class 构成不足 | `BUG-061`、`BUG-078`（open） |
-| 检索协议 | v2 schema 可声明 `protocols.retrieval` 并生成报告，但检索任务/评估 CLI 未接入（S1-R） | `LIM-009` |
+| 检索协议 | v2 schema 声明 `protocols.retrieval` 并生成报告；S1-R 内置检索任务/评价使用（val 派生/test 固定协议，D 报告原样保留）；R2 训练使用 `pair_relations=true` 下的 train 内 `ignore_pair`，正负仍由身份定义；R2 已按获批范围独立通过（task-29 R2 最终报告 `delivery-evidence/S1/R/review/S1-R-r2-final-review.md`；仅 AC-04、AC-07 向量子集、AC-08 与 REQ-R01–03/T04/X01/X04 获批范围） | `LIM-006`/`LIM-009`、[10-retrieval.md](../contracts/10-retrieval.md) |
 | 来源适配范围 | folder/csv/jsonl/yolo/labelme；COCO 等非 DVX 预设不变；v2 不解析实例掩码/提示/轨迹 | [ADR-0016](../decisions/0016-next-stage-boundaries.md)、`LIM` |
 | 严格几何 | 越界/负向/退化/顶点不足矩形拒绝；顶点不足 polygon 计 skip；v1 宽松路径不保留（对 `project/data` 只读探测的非法矩形为 0） | `C-DATA-10`、[ADR-0018](../decisions/0018-single-dvx-v2-switch.md) |
+| S1-T 读取边界 | 扩展任务只读 `data_semantics`（`data_type`/`annotations`）与 `fingerprints.data/splits`；DVX 数据必须显式声明可接受类型或必需标注，不因缺 `data_type` 放行；非 DVX 仍走旧渐进契约。本页数据规则/代码不因 T 变更 | `C-TRAIN-17`、[ADR-0019](../decisions/0019-s1t-explicit-task-extensions.md) |
 
 > 预设公开数据集、`Sample`/collate/transforms 的规则继续由 [数据契约](../contracts/03-data.md) `C-DATA-01`…`C-DATA-13` 定义；本页 `DR-DATA-*` 聚焦 DVX 语义与切分不变量。`DR-DATA-07` 的 `BUG-061` 不因 S1-D 切换而关闭。

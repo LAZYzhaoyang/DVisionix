@@ -73,6 +73,7 @@ from .detectors import (
     retinanet_decode,
     yolo_decode,
 )
+from .embedding import EmbeddingModel
 from .heads import (
     AdaFaceHead,
     ArcFaceHead,
@@ -191,6 +192,7 @@ __all__ = [
     "BaseModel",
     "TASK_TYPES",
     "model_task_types",
+    "EmbeddingModel",
     "TimmBackbone",
     "TimmClassifier",
     "SequentialBackbone",

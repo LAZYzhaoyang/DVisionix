@@ -16,6 +16,7 @@
 | 全局注册表对象（清单见 `C-REG-06`） | `dvisionix/registry.py:201-210`；`dvisionix/export/base.py:41`；`dvisionix/training/optim/optimizers.py:16`；`dvisionix/training/optim/schedulers.py:16` | `stable` |
 | `RegistryError` 直接导入（兼容路径） | `dvisionix/registry.py:26-29`（`from .errors import RegistryError`） | `stable`（`from dvisionix.registry import RegistryError` 与 `from dvisionix.errors import RegistryError` 等价） |
 | 注册键命名/双注册约定 | `00-conventions.md` 的 `C-CONV-02` | `stable` |
+| `dvisionix.extensions` 扩展任务目录与插件加载 | `dvisionix/extensions.py`（`C-REG-08`） | `stable`（S1-T 显式扩展面；不是 `Registry` 注册表） |
 
 不覆盖：具体组件的构造签名与行为（归 `04`–`08`）、`build_model` / `build_loss` 等薄封装（归各模块契约）、`tools/` 入口如何选择注册表（`09-tools-cli.md`）。
 
@@ -110,12 +111,24 @@
 | 约束 | **仅** `chain_model`/`shared_tower_model` 与新增组合（`sequential`/`repeat`/`residual`/`parallel`）的构造路径进入受控上下文；旧 `MODELS.build`/`build_model`/检测器装配/`LAYERS.build` 旧路径不启用，旧选择器/异常/构造错误语义不变；不新增注册表；角色核对只读条目 role，不改变注册内容 |
 | 落点 | `dvisionix/registry.py`（`ROLE_LEVELS`/`controlled_build`/`current_controlled_build` 与 `Registry.build` 守卫分支）；使用：`dvisionix/models/composer.py`；回归：`tests/test_registry/test_registry.py`、`tests/test_registry/test_exceptions.py`、`tests/test_registry/test_s1_role_registry.py`、`tests/test_models/test_s1_chain_shared.py` |
 
+#### C-REG-08 显式任务扩展目录与插件事务（`dvisionix.extensions`）
+
+| 项 | 内容 |
+|---|---|
+| 公开 API | `load_plugins(plugins: Sequence[str] \| str) -> tuple[PluginSource, ...]`；`register_task(descriptor: TaskDescriptor) -> TaskDescriptor`；值类型 `TaskDescriptor` / `TaskActions` / `ClassPolicy` / `BatchPolicy` / `SamplingPolicy` / `Evaluator` / `EvaluationProtocol` / `EvaluationReport` / `PluginSource`（从 `dvisionix.extensions` 导入，不在根包重导出） |
+| 输入 | 插件参数为已可导入的 module 名或存在的 `.py` 文件路径（`--plugin` 可重复；同来源/同模块/规范化路径去重）。`TaskDescriptor` 必须显式给出 `actions`、`class_policy`、`batch_policy`，`sampling_policy` 可缺省；`@`/`force` 覆盖路径不存在 |
+| 输出 | `load_plugins` 返回本次加载/命中的入口来源（首次出现顺序，去重）；来源含 `spec/kind/module/origin/sha256/version/tasks`，`version` 取模块 `__version__` 或 descriptor.version（缺省 `unversioned`） |
+| 异常 | `ExtensionError`：空/非法条目不导入、模块/文件不存在、重复扩展名、与内置 `TASK_TYPES` 冲突、缺 class/batch policy、插件未注册任务、插件顶层导入/注册失败、嵌套调用；Python 直接 `register_task` 也拒绝重名/内置名 |
+| 约束 | **授权只来自显式参数**：配置、数据、checkpoint、`extensions.json` 不触发导入；同一进程内显式加载后注册对后续显式装配可见，新进程必须重新授权。`load_plugins` 一次调用是框架事务：全部成功后才提交扩展注册表；任一失败丢弃本次全部暂存项并尽力移除本次新建的框架入口模块（回滚不覆盖 helper 模块/Python 副作用，无沙箱）。扩展目录独立于 `Registry`/`TASKS`：不改写、不 `force` 覆盖内置 `TASKS`，`TASK_TYPES` 静态五值不变；扩展 task 的配置校验由装配层将 descriptor.name 作为**本次显式** `allowed_task_types` 传入 `Config` |
+| 落点 | `dvisionix/extensions.py`；装配消费 `dvisionix/assembly.py`；测试 `tests/test_training/test_s1t_extensions.py`、`tests/test_training/test_s1t_pair_task.py`；回归 `tests/test_config/test_schema.py`（`_TASK_MAPPING` 与 `TASK_TYPES` 一致） |
+
 ## 3. 模块级规则
 
 | 规则 | 说明 | 关联 |
 |---|---|---|
 | 注册名规则 | 多数注册表（MODELS/BACKBONES/LAYERS/NECKS/HEADS/DATASETS/TRANSFORMS/LOSSES/METRICS）每个类双注册：类名 + snake_case；TASKS（类名，循环注册且幂等）/ OPTIMIZERS（框架名小写）/ EXPORTERS（格式名）单键；SCHEDULERS 为函数键 + 别名 | `DR-MODEL-10` |
 | 重复注册 | 默认抛 `RegistryError`；`force=True` 覆盖；TASKS 用「不存在才注册」的循环保护重复 import | `C-REG-03` |
+| 扩展任务注册 | 独立于 `Registry`/`TASKS`：内置名与重名一律 `ExtensionError`，无 `force`；`load_plugins` 事务失败不残留框架注册；授权只来自显式参数 | `C-REG-08`、`ADR-0019` |
 | 键的命名空间 | 每个 Registry 独立命名空间；同名类可注册进不同注册表；键区分大小写 | `DR-MODEL-10` |
 | 惰性导入 | 注册发生在子模块 import 时；`import dvisionix` 不填充注册表；「用注册表前先 import 对应子模块」是契约而非缺陷（`DR-MODEL-12`）；不得在注册时自动 import 模块来「猜」组件 | `DR-MODEL-12` |
 | 构建不校验 | `build` 只做选择器解析与参数转发，不校验必填参数/类型/取值范围；构造错误由组件类抛出（因此组件的错误类型归 `04`–`08`） | `C-REG-04` |
@@ -134,6 +147,7 @@
 ## 5. 兼容性
 
 - v1.1：顶层惰性导入后注册表不再自动填充；官方配置从 `name` 迁移到 `type`，`name` 保留兼容路径并告警。
+- S1-T（未发版）：新增 `dvisionix.extensions` 显式任务目录，不改变既有 `Registry` 重名/`force` 语义与 `TASKS`；`TASK_TYPES` 仍为静态五值，扩展 task_type 只经显式插件装配的 `allowed_task_types` 进入当次校验。
 - `_name_` 是 `type` 的显式别名（无告警），用于「配置里同时要传构造参数 `name`」的场景；`{"type": ..., "name": ...}` 的 `name` 原样透传，此行为被 `tests/test_registry/test_registry.py` 锁定。
 - 破坏性变更：删除选择器兼容路径、改名全局注册表、改变重复注册语义、改变 `keys()` 顺序保证 → ADR + 主版本。
 - 已知偏差：`keys()` docstring 称「排序」，实际按插入顺序返回（不影响契约语义）。`BUG-053` 已关闭，无待修偏差。

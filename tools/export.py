@@ -30,10 +30,18 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import torch
 
+from dvisionix.assembly import (
+    _is_builtin_retrieval_descriptor,
+    _is_embedding_model_config,
+    _is_embedding_model_target,
+    _resolve_task_descriptor,
+    _resolve_tool_task,
+)
 from dvisionix.config import Config
 from dvisionix.data.transforms import resolve_normalization
-from dvisionix.errors import CheckpointError, ConfigError
+from dvisionix.errors import CheckpointError, ConfigError, ExtensionError
 from dvisionix.export import build_exporter
+from dvisionix.extensions import load_plugins
 from dvisionix.inference.preprocess import resolve_preprocess_spec_from_config
 from dvisionix.models import build_model
 from dvisionix.training.checkpoint import strip_wrapper_prefixes
@@ -85,6 +93,13 @@ def parse_args(argv=None):
         nargs="*",
         default=[],
         help="override config, e.g. data.image_size=32",
+    )
+    parser.add_argument(
+        "--plugin",
+        action="append",
+        default=[],
+        metavar="MODULE_OR_FILE",
+        help="explicitly authorize an extension plugin (repeatable; config never imports)",
     )
     return parser.parse_args(argv)
 
@@ -217,17 +232,23 @@ def print_summary(result, sidecar_path, dynamic_batch):
         print(f"预处理: {json.dumps(preprocess.to_dict(), ensure_ascii=False)}")
 
 
-def run_verify(exporter, result):
+def run_verify(exporter, result, *, rtol=None, atol=None):
     """执行 ONNX Runtime 一致性校验并打印逐输出明细。
 
     Args:
         exporter: 导出器实例。
         result: 导出结果（``ExportResult`` 或路径，由导出器自行接受）。
+        rtol / atol: 可选数值容差；None 时沿用导出器默认值。
 
     Returns:
         是否全部输出在所有样本上通过。
     """
-    report = exporter.verify(result)
+    tolerance = {}
+    if rtol is not None:
+        tolerance["rtol"] = rtol
+    if atol is not None:
+        tolerance["atol"] = atol
+    report = exporter.verify(result, **tolerance)
     max_diff = report.max_abs_diff
     max_diff_text = "n/a" if max_diff is None else f"{max_diff:.3e}"
     status = "通过" if report.passed else "未通过"
@@ -240,6 +261,16 @@ def run_verify(exporter, result):
             f"max_abs_diff={item_diff_text} passed={item.get('passed')}"
         )
     return report.passed
+
+
+def _raise_invalid_embedding_export_plan() -> None:
+    raise ConfigError(
+        "embedding_model 仅允许通过受信 retrieval embed 计划导出："
+        "必须使用精确 task_type: retrieval 且 export.entry: embed",
+        hint="写出 task_type: retrieval 与 export: {entry: embed}；"
+        "缺 task_type、大小写变体（如 'Retrieval'）以及 classification 等其他任务"
+        "不得走通用导出。",
+    )
 
 
 def main(argv=None):
@@ -264,11 +295,65 @@ def main(argv=None):
             hint="在 YAML 中提供 model: {type: ..., num_classes: ...}，"
             "例如 model: {type: linear_classifier, num_classes: 3, backbone: {...}, head: {...}}",
         )
+    if args.plugin:
+        load_plugins(args.plugin)
+    task_type = cfg.get("task_type")
+    if _is_embedding_model_config(cfg) and task_type != "retrieval":
+        # Authorized external plugins keep their existing rejection path below;
+        # everything else must not fall back to the generic ONNX exporter.
+        if _resolve_task_descriptor(task_type) is None:
+            _raise_invalid_embedding_export_plan()
+    descriptor = _resolve_tool_task(task_type, tool="export", allow_missing=True)
+    retrieval_task = _is_builtin_retrieval_descriptor(descriptor)
+    if descriptor is not None and not retrieval_task:
+        # Capability/action rejection happens BEFORE build_model / checkpoint load.
+        if descriptor.actions.export is None:
+            raise ExtensionError(
+                f"扩展任务 {descriptor.name!r} 未声明 export 动作，拒绝导出",
+                hint="S1-T 不承诺任意扩展导出；如需导出请实现并显式声明 export",
+            )
+        raise ExtensionError(
+            f"扩展任务 {descriptor.name!r} 声明了 export，但 S1-T CLI 尚未提供通用扩展导出执行",
+            hint="S1-T 只冻结动作声明与拒绝边界；扩展导出执行不在此范围，内置任务导出保持原样",
+        )
+    if retrieval_task:
+        from dvisionix.retrieval.pipeline import _validate_retrieval_export_config
+
+        # Approved built-in embed plan is validated before model/checkpoint IO.
+        _validate_retrieval_export_config(cfg)
 
     model = build_model(cfg.model.to_dict())
+    if not retrieval_task and _is_embedding_model_target(type(model)):
+        # Defense for callable builders whose config selector could not be
+        # resolved statically; still reject before checkpoint IO or artifacts.
+        _raise_invalid_embedding_export_plan()
     load_checkpoint(model, args.checkpoint, trusted=args.trusted)
 
     input_shape, normalize, preprocess = resolve_export_spec(cfg)
+    retrieval_extra = None
+    if retrieval_task:
+        from dvisionix.retrieval.pipeline import _build_retrieval_provenance
+
+        if preprocess is None or not preprocess.extra.get("fingerprint"):
+            raise ConfigError(
+                "retrieval 导出缺少完整预处理描述符/指纹",
+                hint="检查 retrieval 预处理配置与 inference.preprocess 对接",
+            )
+        provenance = _build_retrieval_provenance(cfg, model, preprocessing=preprocess.extra)
+        retrieval_extra = {
+            "entry": "embed",
+            "feature_space": provenance["feature_space"],
+            "embedding_dim": provenance["embedding_dim"],
+            "similarity": provenance["similarity"],
+            "normalization": provenance["normalization"],
+            "model_type": provenance["model_type"],
+            "model_id": provenance["model_id"],
+            "model_structure_sha256": provenance["model_structure_sha256"],
+            "model_weights_sha256": provenance["model_weights_sha256"],
+            "model_weights_scope": provenance["model_weights_scope"],
+            "preprocessing": provenance["preprocessing"],
+            "provenance": provenance,
+        }
     exporter = build_exporter(
         args.format,
         model,
@@ -278,16 +363,29 @@ def main(argv=None):
         normalize=normalize,
         preprocess=preprocess,
     )
-    result = exporter.export(
-        args.output,
-        dynamic_batch=args.dynamic_batch,
-        opset_version=args.opset,
-    )
+    export_kwargs = {
+        "dynamic_batch": args.dynamic_batch,
+        "opset_version": args.opset,
+    }
+    if retrieval_task:
+        export_kwargs.update(
+            {
+                "input_names": ["image"],
+                "output_names": ["embedding"],
+                "result_extra": retrieval_extra,
+            }
+        )
+    result = exporter.export(args.output, **export_kwargs)
 
     sidecar_path = f"{args.output}.json"
     verified = True
     if args.verify:
-        verified = run_verify(exporter, result)
+        verified = run_verify(
+            exporter,
+            result,
+            rtol=1e-4 if retrieval_task else None,
+            atol=1e-5 if retrieval_task else None,
+        )
     # sidecar 必须在校验之后落盘：``verify`` 会把 ``parity_max_abs_diff`` 回填到
     # ``ExportResult``，先保存会得到 parity=null 的元数据（与导出产物不一致）。
     result.save(sidecar_path)

@@ -3,7 +3,7 @@
 > 状态: 生效
 > 受众: agent
 > 更新触发: 修改 `Trainer`/`BaseTask`/回调/checkpoint/resume/workdir/分布式行为时必须同步本页
-> 相关: `DR-TRAIN-01`–`DR-TRAIN-14`、`ADR-0005`、`ADR-0009`、`ADR-0012`、`ADR-0013`、`ADR-0015`、`TD-034`/`TD-043`/`TD-044`/`TD-048`/`TD-051`、`BUG-028`/`029`/`032`~`036`/`054`/`055`（fixed）、`BUG-056`/`057`/`064`/`070`（open）、[docs/README.md](../README.md)
+> 相关: `DR-TRAIN-01`–`DR-TRAIN-15`、`ADR-0005`、`ADR-0009`、`ADR-0012`、`ADR-0013`、`ADR-0015`、`ADR-0019`、`TD-034`/`TD-043`/`TD-044`/`TD-048`/`TD-051`、`BUG-028`/`029`/`032`~`036`/`054`/`055`（fixed）、`BUG-056`/`057`/`064`/`070`（open）、[docs/README.md](../README.md)
 
 训练语义是「跑起来看起来正常、结果却不可信」的高发区：指标口径、rank0 归属、seed/RNG、resume 一致性、DDP 采样与调度器粒度都属于隐性契约。本页把 `Trainer` 的生命周期与这些契约显性化；`DR-TRAIN-05` 与 `DR-TRAIN-13` 已在 v2.0.2 正确性批次变为**生效**（`ADR-0012`），`DR-TRAIN-04/10` 在 v2.1 P1 批次补齐恢复链与 schema v2（`BUG-029`/`BUG-028` fixed，`ADR-0013`）。
 
@@ -39,10 +39,11 @@
 | `DR-TRAIN-12` | 保存未包装 state_dict；加载时剥离/补回 `module.`/`_orig_mod.` 前缀 | DDP/compile 前缀会让跨模式续训与 backbone 加载失配 | `training/checkpoint.py:15-32,84-110`；`trainer.py:938-941,1087-1093` | `test_reliability_fixes.py`（unwrapped keys 用例） | 生效 |
 | `DR-TRAIN-13` | DDP 下**验证标量**必须按样本数加权 all-gather 成全局值（各 rank 一致）；scheduler 只能 rank0 step 并广播 LR/scheduler 状态（epoch 级在 epoch 末、**step 级 `one_cycle` 在每个优化步后**）；`train_*` epoch 标量仍为各 rank 本地分片（遗留 `TD-034`）；DDP 验证 gather 整批全分辨率预测的内存峰值待优化（`BUG-064` open） | best/早停/曲线必须基于全局验证口径；各 rank 独立 step 会让 LR/状态静默分叉 | `trainer.py:361-391,622-670,953-975,1069-1078,1198-1207` | `tests/test_training/test_ddp_cpu.py`、`tests/test_training/test_scheduler_semantics.py`、`tests/test_training/test_ddp_sampler.py` | 生效（`BUG-002/003` fixed@37bc823/fd22146、`BUG-035` fixed@d346e18；`train_*` → `TD-034`、`BUG-064` open） |
 | `DR-TRAIN-14` | 契约校验时机：config → task → transforms → data → model → trainer；模型/数据契约在包装前，batch 字段在首个训练 batch；入口必填键在构建前校验；DDP loader 重建提前到 `configure_optimizers` 前（`task.scheduler_context`） | 错配要尽早、在消耗资源前失败；`one_cycle` 总步数需拿到每 rank 真实批数 | `tools/train.py:849-870,899-912`；`trainer.py:861-900,908-918`；`training/contract.py:71-237` | `tests/test_training/test_contracts.py`、E2E 门禁 | 生效 |
+| `DR-TRAIN-15` | S1-T 扩展任务只在显式插件 descriptor 下启用：配置/动作/前置条件/来源在数据/模型/状态前校验；ClassPolicy 决定类别校验（none 不比较/不注入）、BatchPolicy 决定样本计数、SamplingPolicy 在步数/调度器前装配；Evaluator 全生命周期与 `Trainer.evaluate` 全量报告；扩展 DDP/不支持恢复提前拒绝；内置任务与 `Trainer.validate` 不变 | 无类别/无 image 的扩展任务不能靠全局放宽内置键；单卡末批/不同 batch/来源不匹配必须明确；不能静默回退普通采样或改训练核心 | `dvisionix/assembly.py`；`dvisionix/extensions.py`；`trainer.py`；`training/contract.py`；`config/schema.py` | `tests/test_training/test_s1t_extensions.py`、`test_s1t_pair_task.py`、`test_s1t_contract_bridge.py`；仓外 `delivery-evidence/S1/T/implementation/ac01/` | 生效（S1-T / AC-01 已批准范围已独立通过；见 `ADR-0019`） |
 
 ### 1.3 P2 后未决缺口（open，映射到规则/契约）
 
-> P2 批次后 14 条规则中 13 条「生效」、1 条**待修**（`DR-TRAIN-05`→`BUG-057` open）；`DR-TRAIN-01/03/05/07/08/10/13/14` 已按新语义重写。以下新登记缺陷（`docs/todo/bugs.md` §5，2026-12-15 排查，**open/暂缓**）确属未修边界，修复前不得在文档/测试中宣称已覆盖：
+> P2 批次后 15 条规则中 14 条「生效」、1 条**待修**（`DR-TRAIN-05`→`BUG-057` open）；`DR-TRAIN-01/03/05/07/08/10/13/14` 已按新语义重写；S1-T 新增 `DR-TRAIN-15`（已随 S1-T 获批范围独立通过，见 `ADR-0019`）。以下新登记缺陷（`docs/todo/bugs.md` §5，2026-12-15 排查，**open/暂缓**）确属未修边界，修复前不得在文档/测试中宣称已覆盖：
 
 | 缺口 | 现象 | 关联规则/契约 | 状态 |
 |---|---|---|---|
@@ -209,6 +210,17 @@
 | 违反后果 | 错配到很晚才暴露（甚至静默跑错），浪费算力；包装后校验误报/漏报；DDP 下 `one_cycle` 总步数按 rank0 全量批数算错。 |
 | 关联 | `DR-DATA-02/11`、`DR-CFG-07`、`DR-TRAIN-03/13`、`ADR-0005`（三级契约）、`ADR-0015`。 |
 
+### DR-TRAIN-15 S1-T 显式扩展任务：授权/策略/全量评价/来源边界
+
+| 字段 | 内容 |
+|---|---|
+| 规则 | ① 扩展任务只由显式参数授权（`--plugin` / `load_plugins` / `plugins=`）；配置、数据、checkpoint、`extensions.json` 不触发导入，内置名与重复扩展名不可覆盖，事务失败不残留框架注册；② 装配顺序固定为显式授权→识别 descriptor→校验任务配置（含 `config_validator`）→检查请求动作→前置条件（扩展 DDP/不支持恢复→提前 `ExtensionError`；不可静默回退普通采样或通用 DDP）→解析 workdir/checkpoint 并比对所选 checkpoint 原运行目录的 `extensions.json` →构建数据/模型/任务→训练契约/实际 batch→唯一 `Trainer`；③ `ClassPolicy`：`none` 不设置/注入/比较 `num_classes`，`required` 要求模型整型 `num_classes` 且与配置一致，`per_task` 要求模型 `{任务: 类别数}` 映射；`BatchPolicy.count(batch)` 返回正整数并作为扩展样本计数/加权分母（不猜 Tensor）；`SamplingPolicy` 在 DataLoader/优化器/调度器之前装配，扩展单设备用绝对 epoch 调 `set_epoch`，内置单设备路径不新增调用；④ `Evaluator.reset(protocol)/update(records)/finalize()` 与训练中验证、`Trainer.evaluate` 共用同一 `_evaluate` 路径；扩展独立复评只构建请求 split，不复制训练数据；报告 `sample_count` 等于实际遍历样本数（含末批），`sample_ids` 若提供须唯一且等计数；⑤ 新 `Trainer.evaluate` 默认安全权重加载（纯 state_dict），完整 Trainer checkpoint 需显式 `trusted=True`；`Trainer.validate` 签名/字典返回保持；⑥ 仅实际装入扩展 descriptor 的运行写 `workdir/extensions.json`；恢复必须先重新授权并比对**原运行目录**来源记录，缺失/不匹配在读取训练状态前拒绝；不承诺扩展 checkpoint 脱离配套记录便携恢复；来源只跟踪插件入口文件/版本，不跟踪 helper/副作用，无沙箱；⑦ 扩展 DDP 与扩展 predict/export 执行不在 S1-T 承诺；扩展 infer/export 在缺动作或未实现通用执行时于构建模型/读取 checkpoint 前拒绝；⑧ 内置四类+SimCLR 映射/类别注入/批次错误/优化回调/AMP/DDP/RNG/checkpoint schema v2/config_hash/内置 resume trusted 语义保持不变。 |
+| 原因 | 若为 pair 类任务全局放宽 `model.num_classes` 或 `image` 检查，会破坏内置契约并让错配静默；若先构建 DataLoader/模型再拒绝，会浪费资源并可能留下半初始化；若按批均值或漏末批评价，全量指标不可复现；若来源记录可被目标 workdir/配置替代或 defer 到状态加载后才校验，会接受来源不明的扩展权重；若直接复用 `TASKS`/`force` 或允许配置导入，会让内置名称/授权边界失守。 |
+| 代码位置 | 实现：`dvisionix/extensions.py`（授权/事务/策略/报告）；`dvisionix/assembly.py`（`train_from_config`/`evaluate_from_config`、来源记录与校验、扩展评估协议）；`dvisionix/training/trainer.py`（`_batch_size`、`_set_sampler_epoch` 扩展门控、扩展 Evaluator 生命周期、`evaluate`）；`dvisionix/training/contract.py`（类策略/DVX 语义接缝）；`dvisionix/config/{config,schema}.py`（`allowed_task_types`）；`tools/{train,evaluate,infer,export}.py`。 |
+| 检查方式 | `tests/test_training/test_s1t_extensions.py`（授权/事务/重名/内置名/缺策略/缺动作/错误 batch/配置自授信/早拒）；`tests/test_training/test_s1t_pair_task.py`（pair_task 训练/验证/评估/恢复/CLI/DDP 早拒/内置无 sidecar/内置 evaluate）；`tests/test_training/test_s1t_contract_bridge.py`（D/T 只读接缝与策略门控）；`tests/test_architecture/test_s1t_layering_coverage.py`；仓外 AC-01 harness（连续/中断恢复样本序列、优化步、调度器、权重、batch 5/7 全量报告、拒绝矩阵）。 |
+| 违反后果 | 扩展任务可能拿到错误类别/批次分母、评估漏末批或不可复现；来源不匹配的 checkpoint 被加载；内置任务因全局放宽而放过错配；扩展 DDP/不支持的预测导出静默执行或训练核心回归。 |
+| 关联 | `C-TRAIN-17`、`C-REG-08`、`C-TOOL-11`、`DR-CFG-07`、`DR-DATA-02/03`、`DR-TRAIN-14`、`ADR-0019`。 |
+
 ## 3. 与其他规则的关系
 
 - **上游**：`DR-CFG-*` 决定 Trainer 能读到哪些键；`DR-DATA-*` 决定 dataset 暴露的 `data_type`/`num_classes`，被 `DR-TRAIN-14` 消费。
@@ -216,6 +228,7 @@
 - **模型契约交叉**：`DR-MODEL-03`（decode）与 `DR-MODEL-05`（needs_batch）在 DDP/compile 包装下不再失效（任务侧 `_unwrap_model`，`BUG-001` fixed@6668fe4），否则会直接污染 `DR-TRAIN-02` 的 val 指标；`DR-TRAIN-13` 的 `train_*` 分片遗留（`TD-034`）仍需在后续批次处理。
 - **P1 批次契约变化**：`DR-TRAIN-04`（早停恢复链/rank0 广播，`BUG-029` fixed@440e43a）与 `DR-TRAIN-10`（checkpoint v2 + history 绝对 epoch，`BUG-028` fixed@b4a046f）现已生效；`BUG-030`（`metrics`/`loss` 配置形态）与 `BUG-036`（`LinearEvalTask` 默认指标）也已修复，分别影响任务构建与 monitor 产出，见 `docs/contracts/05-training.md`。
 - **P2 批次契约变化（`ADR-0015`，未发版）**：`DR-TRAIN-01/03/05/07/08/10/13/14` 已按新语义重写；核心行为变更包括 DDP `drop_last=True`（历史多卡曲线不可比）、`(seed, epoch, rank)` 派生数据/增广（旧 seeded 轨迹不再逐位复现、`persistent_workers` 禁用）、EMA 仅优化步更新（`accum>1` 窗口改变）、`one_cycle` step 级与 `total_steps`/`max_lr` 规则变化、plateau 缺 monitor 构建期 `ConfigError`、非 plateau 忽略继承 monitor、compile 运行期可回退 eager、`ema_last.pt` 仅 rank0 原子写盘、`rng_state.per_rank`（schema 仍 v2）。**未决缺口**：`BUG-056`（LinearEval DDP）、`BUG-057`（EMA 跨模式）、`BUG-064`（DDP val gather 内存）、`BUG-070`（空 loader）；技术债 `TD-034`/`TD-043`/`TD-044`/`TD-048`/`TD-051`。
+- **S1-T 扩展批次（`ADR-0019`，未发版）**：`DR-TRAIN-15` 新增；**S1-T / AC-01 已批准范围已独立通过（task-22 r2 最终 PASS，r1 两项 P2 关闭；证据包 `delivery-evidence/S1/T/review/S1-T-r2-task23-final-review.md`）**；扩展任务只支持单设备、当前不执行扩展 predict/export；`extensions.json` 是来源记录不是授权来源，扩展 checkpoint 不可脱原运行目录便携恢复；来源只跟踪入口文件/版本，不跟踪 helper/副作用；内置任务路径、checkpoint schema/config_hash 与 `Trainer.validate` 保持；不表示完整 AC、S1-R、真实数据/工业效果或发布通过。
 - **P2 调度器与 compile 语义**：`one_cycle` 由 epoch 级改 optimizer-step 级（rank0 step + 广播）；`plateau` 缺 `monitor` 构建期 `ConfigError`/非 plateau 忽略继承 monitor；`linear_warmup` 拒绝 plateau/one_cycle 主调度器；compile 构造期失败降级普通模型，运行期前向/首步 backward 失败原地回退 eager（DDP/累积窗口中段失败切 eager 并中止本次训练）。
 - **数字口径**：本页不写测试数/覆盖率数字，基线统一见 [docs/todo/status.md](../todo/status.md)。
 - **已知文档冲突（历史，均已修正/不得作为当前依据）**：`docs/logging.md:44-47` 的「rank≠0 的 `val_*` 恒为 0」只对**任务指标**成立（`val_loss` 等验证标量自 v2.0.2 起是全局按样本加权值，`BUG-054`）；`docs/quick_start.md:64` 把 EMA 配置键写成 `training.callbacks`，实际键是 `training.ema`（`BUG-054`）；`docs/training_contracts.md:476` 声称 DDP 必须 2+ CUDA 卡，实际 CPU gloo 双进程也可验证（`BUG-054`）。

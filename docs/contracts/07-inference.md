@@ -27,11 +27,11 @@
 
 | 项 | 内容 |
 |---|---|
-| 签名 | `@dataclass(frozen=True) PreprocessSpec(task_type: str, image_size: int, mean: tuple[float,float,float] = IMAGENET_MEAN, std: tuple[...] = IMAGENET_STD, scale: float = 1.0/255.0)` |
+| 签名 | `@dataclass(frozen=True) PreprocessSpec(task_type: str, image_size: int, mean: tuple[float,float,3] = IMAGENET_MEAN, std: tuple[...] = IMAGENET_STD, scale: float = 1.0/255.0, extra: dict = {})`（S1-R 追加可选 `extra`，旧构造无需改变） |
 | 校验 | `image_size` 必须可转正整数；`scale` 必须正有限数；`mean/std` 统一转 3 元组并保留 6 位小数；不合法抛 `InferenceError` |
 | `from_pipeline(pipeline, task_type="") -> PreprocessSpec` | `image_size` 取第一个带 `.size` 的变换的 `size[0]`，否则取组合变换的 `.image_size`；`mean/std/scale` 取 `ImageNormalize`（缺失时退回任意带 `mean/std` 的变换，再缺省 ImageNet 与 `1/255`）；无法提取 `image_size` → `InferenceError` |
-| `to_dict() -> dict` | 5 个字段，tuple→list，可 JSON 序列化 |
-| `from_dict(data) -> PreprocessSpec` | 需要 dict 且含 `image_size`，其余可选；类型/缺键错误抛 `InferenceError` |
+| `to_dict() -> dict` | 旧 5 字段（`task_type/image_size/mean/std/scale`）+ **仅非空时**追加 `extra`；tuple→list，可 JSON 序列化；旧任务空隙完全不变 |
+| `from_dict(data) -> PreprocessSpec` | 需要 dict 且含 `image_size`，其余可选；读取可选 `extra`（必须是 dict）；类型/缺键错误抛 `InferenceError` |
 | 语义 | `scale` 是 uint8→float 的像素缩放（默认 `1/255`），**不是**几何缩放比；几何比例在 `PreprocessMeta.scale` |
 
 #### C-INF-02 `PreprocessMeta`
@@ -147,7 +147,8 @@ preprocess=None, topk=5, **kwargs)`；`topk<1` → `ConfigError`。后处理：
 
 `build_predictor(model, task_type, **kwargs) -> BasePredictor`：`task_type` 去首尾空白转小写，
 仅接受 `classification` / `detection` / `segmentation`；其它（含 `simclr`、
-`multi_task_classification`）抛 `ConfigError` 并列出支持项。返回对应子类实例。
+`multi_task_classification`）抛 `ConfigError` 并列出支持项。返回对应子类实例。CLI 的 S1-T
+任务授权前置（`C-INF-11`）不改变本函数的支持矩阵与错误语义。
 
 ### 2.4 反变换契约
 
@@ -169,7 +170,8 @@ preprocess=None, topk=5, **kwargs)`；`topk<1` → `ConfigError`。后处理：
 | 项 | 契约 |
 |---|---|
 | 输入 | `--input` 为单文件或目录；目录**递归**收集 `.jpg/.jpeg/.png/.bmp`（大小写不敏感）并按路径排序；目录无图或路径不存在 → `FileNotFoundError` |
-| 必填 | `--config` / `--checkpoint` / `--input` / `--output`；`task_type` 取 `--task-type` 或配置 `task_type`，都没有 → `ConfigError`；配置无 `model` → `ConfigError`；checkpoint 不存在 → `FileNotFoundError` |
+| 必填 | `--config` / `--checkpoint` / `--input` / `--output`；`task_type` 取 `--task-type` 或配置 `task_type`，都没有 → `ConfigError`；配置无 `model` → `ConfigError`；任务授权通过后 checkpoint 不存在 → `FileNotFoundError` |
+| 任务授权/动作（S1-T/task-23） | `--plugin` 可重复且是唯一显式插件授权入口；配置与插件加载后、**checkpoint 存在性/读取与 `build_model` 之前**：未授权/未知 `task_type`（既非既有内置/别名任务，也未显式注册扩展任务）→ `ConfigError`，错误不依赖 checkpoint 是否存在且不创建输出；已显式授权的扩展 descriptor 先按原动作能力拒绝（缺 `predict` → `ExtensionError`；已声明 `predict` 仍报 S1-T CLI 尚未提供通用扩展执行）。内置/既有别名与无 `task_type` 默认保持原路径：`simclr`/`multi_task_classification` 等仍由 `build_predictor` 的窄矩阵拒绝，`task_type` 缺失仍先报原配置错误；共享识别复用预处理/任务别名矩阵，不以训练 `TASK_TYPES` 替代工具支持矩阵 |
 | 配置模型 | 默认/演示配置已改用内置 MobileNetV3 / MiT / YOLO（检测显式 `yolo_detection`）；CLI 按同一配置构建模型，推理 API、阈值优先级与结果语义不变；旧测试模型注册无兼容层 |
 | 预处理 | `image_size` / `class_names` 取 `data.image_size`（缺省 224）/ `data.classes`；`data.mean/std` 经 `resolve_preprocess_spec_from_config` 与训练/导出同源，构造 `PreprocessPipeline(spec)`；预测器与 `from_checkpoint` 复用推理库实现，CLI 不重复前后处理（`BUG-045` fixed@61fc886） |
 | 阈值优先级 | 显式 CLI（新增 `--score-threshold` / `--iou-threshold` / `--mask-threshold` / `--max-detections`）> 配置 `task.{score_threshold,iou_threshold,mask_threshold,max_detections}` > 预测器默认值；只下发当前任务预测器接受的键；显式 CLI 指定了该任务不支持参数或取值非法 → `ConfigError`（`BUG-047` fixed@bea8bc3；实现 `resolve_predictor_thresholds`） |
@@ -182,6 +184,7 @@ preprocess=None, topk=5, **kwargs)`；`topk<1` → `ConfigError`。后处理：
 | 规则 | 说明 | 关联 DR |
 |---|---|---|
 | 预处理单一事实来源 | 推理必须复用 `Task.build_transforms(train=False)`；不得另写 resize/normalize；`data.mean/std` → `resolve_normalization` → 任务预设 → `PreprocessSpec` → `PreprocessPipeline(spec)` 同源 | `DR-BOX-08`、`DR-MODEL-03` |
+| S1-R retrieval 预处理（仅 retrieval） | `PreprocessPipeline.from_task("retrieval", ...)` 与 `resolve_preprocess_spec_from_config("retrieval", ...)` 使用与训练相同的固定 RGB/cv2 `INTER_LINEAR` 拉伸/无 crop-pad-augment/mean-std/float32 CHW 变换；`PreprocessSpec.extra` 携带完整 descriptor 与 SHA-256 指纹，与导出 sidecar/Pipeline 同源；其它任务不新增预处理别名或行为 | `C-RET-03/06`、`ADR-0020` |
 | 后处理归属 | 阈值/NMS 由模型 `decode` 完成；预测器只做反变换与字段组装 | `DR-MODEL-03`、`DR-BOX-04` |
 | 几何回原图 | `Results.boxes`/`mask` 恒为原图坐标/尺寸；调用方无需再缩放 | `DR-BOX-04` |
 | 单图语义 | `predict` 一次一张；`predict_many` 只是便利循环，不做跨图 batch | — |
@@ -225,6 +228,8 @@ preprocess=None, topk=5, **kwargs)`；`topk<1` → `ConfigError`。后处理：
   自定义 `data.mean/std` 现在真正影响推理预处理（此前推理固定 ImageNet；旧 checkpoint/配置未
   记录归一化仍回退 ImageNet，历史自定义 mean/std 推理结论不可比）；full 模式 `return_probs`
   数值按语义概率图口径变化。以上未发版，`CHANGELOG`/ADR 由 P2 文档批次补写。
+- S1-T/task-23（未发版）：infer CLI 在配置与显式 `--plugin` 加载后、checkpoint/模型前先做共享任务授权与内置/别名识别；未授权/未知扩展 `task_type` 由晚到的 `build_predictor`/checkpoint 错误改为前置 `ConfigError`；已授权缺 `predict` 仍 `ExtensionError`；内置/既有别名、无 `task_type` 默认与 `build_predictor` 支持矩阵不变。
+- S1-R R1（未发版）：`PreprocessSpec` 追加可选 `extra`（完整预处理描述/指纹，旧 5 字段与旧任务 sidecar 可读可验证）；仅 retrieval 新增公开预处理流水线/规格，旧 `infer.py` 支持矩阵与任务别名保持（retrieval 不接入旧通用 infer）。
 
 ## 6. 与 inventory 的一致性
 

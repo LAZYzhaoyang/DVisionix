@@ -64,6 +64,7 @@ _TASK_ALIASES = {
     "instance_segmentation": "segmentation",
     "panoptic_segmentation": "segmentation",
     "simclr": "simclr",
+    "retrieval": "retrieval",
 }
 
 
@@ -92,6 +93,22 @@ def _canonical_task_type(task_type: str) -> str:
     return canonical
 
 
+class _RetrievalPipeline:
+    """Adapter exposing the deterministic retrieval preprocessing to PreprocessPipeline."""
+
+    def __init__(self, transform, image_size, mean, std, spec):
+        self._transform = transform
+        self.image_size = int(image_size)
+        self.mean = tuple(float(v) for v in mean)
+        self.std = tuple(float(v) for v in std)
+        self.scale = 1.0 / 255.0
+        self.preprocessing_descriptor = spec["descriptor"]
+        self.preprocessing_fingerprint = spec["fingerprint"]
+
+    def __call__(self, sample):
+        return self._transform(sample)
+
+
 def _build_task_pipeline(task_type: str, image_size: int, mean=None, std=None):
     """按 Task 的 ``build_transforms(train=False)`` 构建确定性预设流水线。
 
@@ -105,6 +122,15 @@ def _build_task_pipeline(task_type: str, image_size: int, mean=None, std=None):
         任务的验证态变换流水线（``TransformPipeline`` 或单个组合变换）。
     """
     canonical = _canonical_task_type(task_type)
+    if canonical == "retrieval":
+        from ..training.tasks.retrieval import _RetrievalImageTransform, build_preprocessing_spec
+
+        resolved_mean, resolved_std = resolve_normalization(mean, std)
+        transform = _RetrievalImageTransform(int(image_size), resolved_mean, resolved_std)
+        retrieval_spec = build_preprocessing_spec(int(image_size), resolved_mean, resolved_std)
+        return _RetrievalPipeline(
+            transform, int(image_size), resolved_mean, resolved_std, retrieval_spec
+        )
     module_name, class_name = _TASK_SOURCES[canonical]
     module = importlib.import_module(module_name, package=__package__)
     task_cls = getattr(module, class_name)
@@ -355,6 +381,7 @@ class PreprocessSpec:
     mean: Tuple[float, float, float] = IMAGENET_MEAN
     std: Tuple[float, float, float] = IMAGENET_STD
     scale: float = 1.0 / 255.0
+    extra: dict = dataclasses.field(default_factory=dict)
 
     def __post_init__(self) -> None:
         """规范化字段类型并做最小合法性校验（frozen dataclass 用 object.__setattr__）。"""
@@ -381,6 +408,15 @@ class PreprocessSpec:
         object.__setattr__(self, "mean", _float_tuple(self.mean, 3, "mean"))
         object.__setattr__(self, "std", _float_tuple(self.std, 3, "std"))
         object.__setattr__(self, "scale", scale)
+        extra = self.extra
+        if extra is None:
+            extra = {}
+        if not isinstance(extra, dict):
+            raise InferenceError(
+                f"PreprocessSpec.extra 必须是 dict（当前 {type(extra).__name__}）",
+                hint="检索任务可附带完整变换描述/指纹；旧任务保持空 dict",
+            )
+        object.__setattr__(self, "extra", dict(extra))
 
     @classmethod
     def from_pipeline(cls, pipeline: Any, task_type: str = "") -> "PreprocessSpec":
@@ -469,23 +505,35 @@ class PreprocessSpec:
                     scale = parsed_scale
 
         resolved_task_type = task_type or str(getattr(pipeline, "task_type", "") or "")
+        extra = {}
+        descriptor = getattr(pipeline, "preprocessing_descriptor", None)
+        fingerprint = getattr(pipeline, "preprocessing_fingerprint", None)
+        if isinstance(descriptor, dict) and isinstance(fingerprint, str) and fingerprint:
+            extra = {
+                "descriptor": dict(descriptor),
+                "fingerprint": fingerprint,
+            }
         return cls(
             task_type=resolved_task_type,
             image_size=image_size,
             mean=mean,
             std=std,
             scale=scale,
+            extra=extra,
         )
 
     def to_dict(self) -> dict:
-        """序列化为 JSON 友好的字典（tuple -> list）。"""
-        return {
+        """序列化为 JSON 友好的字典（tuple -> list；extra 非空时追加）。"""
+        payload = {
             "task_type": self.task_type,
             "image_size": self.image_size,
             "mean": list(self.mean),
             "std": list(self.std),
             "scale": self.scale,
         }
+        if self.extra:
+            payload["extra"] = dict(self.extra)
+        return payload
 
     @classmethod
     def from_dict(cls, data: dict) -> "PreprocessSpec":
@@ -516,6 +564,7 @@ class PreprocessSpec:
             mean=tuple(data.get("mean") or IMAGENET_MEAN),
             std=tuple(data.get("std") or IMAGENET_STD),
             scale=data.get("scale", 1.0 / 255.0),
+            extra=dict(data.get("extra") or {}),
         )
 
 

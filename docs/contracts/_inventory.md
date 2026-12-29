@@ -5,14 +5,14 @@
 > 更新触发: 注册表 / 公开导出 / CLI / 异常 / 配置键变化后，运行 `python tools/gen_docs_inventory.py` 重新生成
 > 相关: `docs/contracts/README.md`、`docs/todo/status.md`
 > 生成: `python tools/gen_docs_inventory.py`
-> 基线: commit `2875c3e`，生成于 2026-12-29 03:44:14
+> 基线: commit `2875c3e`，生成于 2026-12-29 14:48:50
 
 本文件是契约文档的**覆盖兜底**：契约按模块手写（`01-config.md`…`09-tools-cli.md`），本清单由代码自动生成，
 用于核对「代码里存在的公开 API 是否都在契约/inventory 中出现」。**不要手工编辑本文件**（末尾人工维护区除外）。
 
 ## 1. 注册表（运行时 `Registry.keys()`，唯一计数口径）
 
-- 注册表 **13** 个；注册键 **418** 条；唯一实现 **213** 个。
+- 注册表 **13** 个；注册键 **420** 条；唯一实现 **214** 个。
 - 计数以运行时为准：装饰器行数 ≠ 注册键数（TASKS 为循环注册）；别名键与类名键并存。
 
 ### BACKBONES（26 键）
@@ -205,7 +205,7 @@
 | `SegmentationMetrics` / `segmentation_metrics` | SegmentationMetrics | `dvisionix/metrics/presets.py:207` | 分割默认指标组合：mIoU / pixel_accuracy。 |
 | `TopKAccuracy` / `top_k_accuracy` | TopKAccuracy | `dvisionix/metrics/classification.py:193` | Top-K 准确率（要求输入为 (B, C) logits）。 |
 
-### MODELS（34 键）
+### MODELS（36 键）
 
 | 注册键 | 目标 | 位置 | docstring 首行 |
 |---|---|---|---|
@@ -214,6 +214,7 @@
 | `DETRDetector` / `detr` | DETRDetector | `dvisionix/models/detectors/detr.py:12` | DETR：backbone（单层特征）-> DETRHead（transformer + 类别/框 FFN）。 |
 | `DINODetrDetector` / `dinodetr` | DINODetrDetector | `dvisionix/models/detectors/dino.py:12` | DINO-lite：多尺度骨干 -> DINODetrHead（去噪训练需要 batch，needs_batch=True）。 |
 | `DeformableDETRDetector` / `deformable_detr` | DeformableDETRDetector | `dvisionix/models/detectors/deformable_detr.py:12` | Deformable DETR-lite：多尺度骨干 -> DeformableDETRHead -> 复用 detr_decode。 |
+| `EmbeddingModel` / `embedding_model` | EmbeddingModel | `dvisionix/models/embedding.py:98` | Controlled retrieval embedding model (no task capability declaration). |
 | `FCOSDetector` / `fcos` | FCOSDetector | `dvisionix/models/detectors/fcos.py:25` | FCOS anchor-free 单阶段检测器。 |
 | `LinearClassifier` / `linear_classifier` | LinearClassifier | `dvisionix/models/classifiers/linear.py:14` | 骨干 + 分类头组合模型（替代旧的 generalized 分类分支）。 |
 | `MultiTaskClassifier` / `multi_task_classifier` | MultiTaskClassifier | `dvisionix/models/classifiers/multi_task.py:34` | 共享骨干 + 每任务一个分类头，按样本的 ``task`` 路由到对应头。 |
@@ -307,9 +308,9 @@
 
 - 导出：`Sample`、`ImageInfo`、`ImageMode`、`NormalizationSpec`、`BaseDataset`、`CustomDataset`、`DVXDataset`、`DVXDatasetSpec`、`V2DatasetSpec`、`PartitionManifest`、`SampleRef`、`generate_partition_manifest`、`load_spec`、`transforms`、`presets`、`detection_collate`、`segmentation_collate`、`BaseTransform`、`TransformPipeline`、`build_transform`、`build_pipeline`、`ImageResize`、`RandomHorizontalFlip`、`RandomVerticalFlip`、`RandomCrop`、`CenterCrop`、`ColorJitter`、`ImageNormalize`、`ToTensor`、`BoxSyncResize`、`BoxSyncRandomHorizontalFlip`、`BoxSyncRandomCrop`、`BoxSyncPad`、`LabelToTensor`、`BoxesToTensor`、`MaskToTensor`、`AlbumentationsWrapper`、`ClassificationTransforms`、`DetectionTransforms`、`SegmentationTransforms`、`DATASETS`、`build_dataset`
 
-### `dvisionix.models`（178 项）
+### `dvisionix.models`（179 项）
 
-- 导出：`BaseModel`、`TASK_TYPES`、`model_task_types`、`TimmBackbone`、`TimmClassifier`、`SequentialBackbone`、`FeatureBackboneBase`、`ConvNeXtBackbone`、`CSPDarknetBackbone`、`MobileNetV3Backbone`、`ViTBackbone`、`SwinBackbone`、`ConvNeXtV2Backbone`、`EfficientNetLiteBackbone`、`MiTBackbone`、`SwinV2Backbone`、`list_timm_models`、`build_layer`、`build_norm_layer`、`build_activation_layer`、`ConvNormAct`、`MLP`、`SEBlock`、`DropPath`、`create_timm_layer`、`list_timm_layers`、`nms`、`batched_nms`、`box_iou`、`fcos_decode`、`retinanet_decode`、`yolo_decode`、`detr_decode`、`maskformer_decode`、`LinearClassifier`、`MultiTaskClassifier`、`SegmentationModel`、`SwinUNet`、`SingleStageDetector`、`AnchorGenerator`、`FCOSDetector`、`RetinaNetDetector`、`YOLODetector`、`DETRDetector`、`DINODetrDetector`、`RTDETRDetector`、`RTDETRFullDetector`、`CenterNetDetector`、`NMSFreeYOLODetector`、`YOLOv9Detector`、`DeformableDETRDetector`、`FPN`、`PANet`、`ClsHead`、`SegHead`、`FCNHead`、`DeepLabV3Head`、`UNetDecoder`、`SegFormerHead`、`MaskFormerHead`、`ArcFaceHead`、`MultiLabelHead`、`CosFaceHead`、`SphereFaceHead`、`AdaFaceHead`、`FCOSHead`、`RetinaNetHead`、`YOLOHead`、`DETRHead`、`RTDETRHead`、`BaseLoss`、`LossComposer`、`build_loss`、`build_losses`、`compute_loss`、`CrossEntropy`、`FocalLoss`、`BinaryCrossEntropy`、`DistillationLoss`、`DiceLoss`、`MaskFormerLoss`、`CombinedSegmentationLoss`、`GridAssigner`、`GridDetectionLoss`、`ObjectnessLoss`、`GIoULoss`、`CIoULoss`、`L1BoxLoss`、`FCOSAssigner`、`MaxIoUAssigner`、`ATSSAssigner`、`TaskAlignedAssigner`、`SigmoidFocalLoss`、`FCOSDetectionLoss`、`RetinaNetLoss`、`DETRLoss`、`YOLOLoss`、`C3k2Block`、`CSPLayer`、`ConvNeXtBlock`、`ConvNeXtV2Block`、`ContinuousRelativePositionBias`、`DeformableDecoderLayer`、`DeformableEncoderLayer`、`DenoisingQueryGenerator`、`EELANLayer`、`ELANLayer`、`GRN`、`LayerNorm2d`、`MBConvBlock`、`MixFFN`、`MultiScaleDeformableAttention`、`MultiScaleDeformableAttentionV2`、`PSABlock`、`PatchExpand`、`PatchMerging`、`PositionEmbeddingSine`、`QuerySelection`、`ReversibleBlock`、`SwinV2Block`、`WindowAttention`、`window_partition`、`window_reverse`、`PixelDecoder`、`BiSeNetHead`、`CenterNetHead`、`CircleLossHead`、`CurricularFaceHead`、`DINODetrHead`、`DeepLabV3PlusHead`、`DeformableDETRHead`、`Mask2FormerHead`、`NMSFreeYOLOHead`、`NormFaceHead`、`PartialFCHead`、`PSPHead`、`RTDETRHead`、`RTDETRFullHead`、`SegFormerV2Head`、`SegFormerV3Head`、`SimCLRHead`、`SwinUNetDecoder`、`UPerNetHead`、`CenterNetLoss`、`CircleLoss`、`DINOLoss`、`FeatureDistillLoss`、`InfoNCELoss`、`OneToOneYOLOLoss`、`YOLOv9Loss`、`ChainModel`、`SharedTowerModel`、`NativeConv2d`、`NativeLinear`、`NativeBatchNorm2d`、`NativeRelu`、`NativeGelu`、`NativeFlatten`、`Identity`、`Sequential`、`Repeat`、`Residual`、`Parallel`、`Select`、`Add`、`Concat`、`SelectLevel`、`TokenToFeatureMap`、`GlobalAvgPool`、`LinearProjection`、`L2Normalize`、`MODELS`、`NECKS`、`HEADS`、`LAYERS`、`build_model`、`build_neck`、`build_head`
+- 导出：`BaseModel`、`TASK_TYPES`、`model_task_types`、`EmbeddingModel`、`TimmBackbone`、`TimmClassifier`、`SequentialBackbone`、`FeatureBackboneBase`、`ConvNeXtBackbone`、`CSPDarknetBackbone`、`MobileNetV3Backbone`、`ViTBackbone`、`SwinBackbone`、`ConvNeXtV2Backbone`、`EfficientNetLiteBackbone`、`MiTBackbone`、`SwinV2Backbone`、`list_timm_models`、`build_layer`、`build_norm_layer`、`build_activation_layer`、`ConvNormAct`、`MLP`、`SEBlock`、`DropPath`、`create_timm_layer`、`list_timm_layers`、`nms`、`batched_nms`、`box_iou`、`fcos_decode`、`retinanet_decode`、`yolo_decode`、`detr_decode`、`maskformer_decode`、`LinearClassifier`、`MultiTaskClassifier`、`SegmentationModel`、`SwinUNet`、`SingleStageDetector`、`AnchorGenerator`、`FCOSDetector`、`RetinaNetDetector`、`YOLODetector`、`DETRDetector`、`DINODetrDetector`、`RTDETRDetector`、`RTDETRFullDetector`、`CenterNetDetector`、`NMSFreeYOLODetector`、`YOLOv9Detector`、`DeformableDETRDetector`、`FPN`、`PANet`、`ClsHead`、`SegHead`、`FCNHead`、`DeepLabV3Head`、`UNetDecoder`、`SegFormerHead`、`MaskFormerHead`、`ArcFaceHead`、`MultiLabelHead`、`CosFaceHead`、`SphereFaceHead`、`AdaFaceHead`、`FCOSHead`、`RetinaNetHead`、`YOLOHead`、`DETRHead`、`RTDETRHead`、`BaseLoss`、`LossComposer`、`build_loss`、`build_losses`、`compute_loss`、`CrossEntropy`、`FocalLoss`、`BinaryCrossEntropy`、`DistillationLoss`、`DiceLoss`、`MaskFormerLoss`、`CombinedSegmentationLoss`、`GridAssigner`、`GridDetectionLoss`、`ObjectnessLoss`、`GIoULoss`、`CIoULoss`、`L1BoxLoss`、`FCOSAssigner`、`MaxIoUAssigner`、`ATSSAssigner`、`TaskAlignedAssigner`、`SigmoidFocalLoss`、`FCOSDetectionLoss`、`RetinaNetLoss`、`DETRLoss`、`YOLOLoss`、`C3k2Block`、`CSPLayer`、`ConvNeXtBlock`、`ConvNeXtV2Block`、`ContinuousRelativePositionBias`、`DeformableDecoderLayer`、`DeformableEncoderLayer`、`DenoisingQueryGenerator`、`EELANLayer`、`ELANLayer`、`GRN`、`LayerNorm2d`、`MBConvBlock`、`MixFFN`、`MultiScaleDeformableAttention`、`MultiScaleDeformableAttentionV2`、`PSABlock`、`PatchExpand`、`PatchMerging`、`PositionEmbeddingSine`、`QuerySelection`、`ReversibleBlock`、`SwinV2Block`、`WindowAttention`、`window_partition`、`window_reverse`、`PixelDecoder`、`BiSeNetHead`、`CenterNetHead`、`CircleLossHead`、`CurricularFaceHead`、`DINODetrHead`、`DeepLabV3PlusHead`、`DeformableDETRHead`、`Mask2FormerHead`、`NMSFreeYOLOHead`、`NormFaceHead`、`PartialFCHead`、`PSPHead`、`RTDETRHead`、`RTDETRFullHead`、`SegFormerV2Head`、`SegFormerV3Head`、`SimCLRHead`、`SwinUNetDecoder`、`UPerNetHead`、`CenterNetLoss`、`CircleLoss`、`DINOLoss`、`FeatureDistillLoss`、`InfoNCELoss`、`OneToOneYOLOLoss`、`YOLOv9Loss`、`ChainModel`、`SharedTowerModel`、`NativeConv2d`、`NativeLinear`、`NativeBatchNorm2d`、`NativeRelu`、`NativeGelu`、`NativeFlatten`、`Identity`、`Sequential`、`Repeat`、`Residual`、`Parallel`、`Select`、`Add`、`Concat`、`SelectLevel`、`TokenToFeatureMap`、`GlobalAvgPool`、`LinearProjection`、`L2Normalize`、`MODELS`、`NECKS`、`HEADS`、`LAYERS`、`build_model`、`build_neck`、`build_head`
 - ⚠️ 重复项：`RTDETRHead`
 
 ### `dvisionix.training`（35 项）
@@ -359,6 +360,14 @@
 | `convert_dataset.py` | `--out` | — | 是 | 新的独立输出目录（不得位于源 root 内） |
 | `convert_dataset.py` | `--mode` | — | 是 | reference=仅索引引用源媒体；copy=复制媒体到输出 data/ |
 | `convert_dataset.py` | `--report` | None |  | 可选 JSON 报告路径（排他新建，不得已存在） |
+| `evaluate.py` | `--config` | — | 是 | YAML config path |
+| `evaluate.py` | `--checkpoint` | — | 是 | 纯 state_dict 或完整 Trainer checkpoint（后者需  |
+| `evaluate.py` | `--split` | 'val' |  | 评价分区（扩展数据集自定义 split；内置默认 val，DVX 可用其声明分区 |
+| `evaluate.py` | `--trusted` | — |  | allow loading a full Trainer checkpoint  |
+| `evaluate.py` | `--plugin` | [] |  | explicitly authorize an extension plugin |
+| `evaluate.py` | `--output` | None |  | optional JSON report destination |
+| `evaluate.py` | `--work-dir` | None |  | optional evaluation work dir |
+| `evaluate.py` | `--cfg-options` | [] |  | override config, e.g. data.root=/path |
 | `export.py` | `--config` | — | 是 | YAML config path |
 | `export.py` | `--checkpoint` | — | 是 | model checkpoint path (.pt/.pth) |
 | `export.py` | `--output` | — | 是 | output model path, e.g. model.onnx |
@@ -369,6 +378,7 @@
 | `export.py` | `--trusted` | — |  | allow loading a full Trainer checkpoint  |
 | `export.py` | `--device` | 'cpu' |  | export device: cpu / cuda |
 | `export.py` | `--cfg-options` | [] |  | override config, e.g. data.image_size=32 |
+| `export.py` | `--plugin` | [] |  | explicitly authorize an extension plugin |
 | `hparam_search.py` | `--config` | — | 是 | 基础配置文件 |
 | `hparam_search.py` | `--param-spec` | — | 是 | 参数网格 YAML（点路径 -> 候选值列表） |
 | `hparam_search.py` | `--num-trials` | None |  | 随机采样次数（缺省笛卡尔积） |
@@ -391,12 +401,48 @@
 | `infer.py` | `--mask-threshold` | None |  | override mask_threshold for segmentation |
 | `infer.py` | `--max-detections` | None |  | override max_detections (CLI > config ta |
 | `infer.py` | `--cfg-options` | [] |  | override config, e.g. data.image_size=64 |
+| `infer.py` | `--plugin` | [] |  | explicitly authorize an extension plugin |
 | `init_dataset.py` | `--root` | — | 是 | 数据集根目录（只读扫描） |
 | `init_dataset.py` | `--data-type` | — | 是 | 数据类型（决定 layout 合法组合与默认 splits） |
 | `init_dataset.py` | `--layout` | None |  | 目录布局；缺省时按是否存在同名 JSON 自动推断 |
 | `init_dataset.py` | `--task-dir` | None |  | 多任务分类的任务子目录（相对 --root，可重复）；缺省时自动发现一级任务目录 |
 | `init_dataset.py` | `--out` | None |  | YAML 草稿输出路径；缺省时打印到 stdout（不会写入数据目录） |
 | `init_dataset.py` | `--force` | — |  | 允许覆盖 --out 指定的已存在文件 |
+| `retrieval.py` | `--config` | — | 是 | retrieval config YAML |
+| `retrieval.py` | `--checkpoint` | None |  | model state_dict / Trainer checkpoint |
+| `retrieval.py` | `--split` | None |  | v2 split to extract (e.g. test) |
+| `retrieval.py` | `--input` | None |  | image files/directories |
+| `retrieval.py` | `--output` | None |  | output embeddings JSON (default stdout) |
+| `retrieval.py` | `--batch-size` | 32 |  |  |
+| `retrieval.py` | `--device` | 'cpu' |  |  |
+| `retrieval.py` | `--trusted` | — |  | allow full Trainer checkpoint |
+| `retrieval.py` | `--cfg-options` | [] |  |  |
+| `retrieval.py` | `--config` | None |  |  |
+| `retrieval.py` | `--checkpoint` | None |  |  |
+| `retrieval.py` | `--embeddings` | None |  | embedding artifact for ID-based compare |
+| `retrieval.py` | `--left` | — | 是 | left sample ID (artifact) or image path |
+| `retrieval.py` | `--right` | — | 是 | right sample ID (artifact) or image path |
+| `retrieval.py` | `--threshold` | None |  |  |
+| `retrieval.py` | `--batch-size` | 32 |  |  |
+| `retrieval.py` | `--device` | 'cpu' |  |  |
+| `retrieval.py` | `--trusted` | — |  |  |
+| `retrieval.py` | `--cfg-options` | [] |  |  |
+| `retrieval.py` | `--output` | None |  |  |
+| `retrieval.py` | `--embeddings` | — | 是 | embedding artifact JSON |
+| `retrieval.py` | `--output` | None |  | index JSON (default stdout) |
+| `retrieval.py` | `--index` | — | 是 | index JSON |
+| `retrieval.py` | `--image` | None |  | query image (requires --config) |
+| `retrieval.py` | `--embeddings` | None |  | query embedding artifact |
+| `retrieval.py` | `--id` | None |  | sample ID in --embeddings |
+| `retrieval.py` | `--vector` | None |  | JSON vector query |
+| `retrieval.py` | `--config` | None |  |  |
+| `retrieval.py` | `--checkpoint` | None |  |  |
+| `retrieval.py` | `--top-k` | 5 |  |  |
+| `retrieval.py` | `--threshold` | None |  |  |
+| `retrieval.py` | `--device` | 'cpu' |  |  |
+| `retrieval.py` | `--trusted` | — |  |  |
+| `retrieval.py` | `--cfg-options` | [] |  |  |
+| `retrieval.py` | `--output` | None |  |  |
 | `train.py` | `--config` | — | 是 | YAML config path |
 | `train.py` | `--cfg-options` | [] |  | override config, e.g. training.learning_ |
 | `train.py` | `--resume` | None |  | resume mode: auto / latest / <checkpoint |
@@ -404,6 +450,7 @@
 | `train.py` | `--devices` | None |  | devices for DDP, e.g. '0,1' |
 | `train.py` | `--strategy` | None |  | auto / ddp / none |
 | `train.py` | `--force` | — |  | force fresh run (ignore resume) |
+| `train.py` | `--plugin` | [] |  | explicitly authorize an extension plugin |
 
 > 退出码与错误契约属人工维护，见 `docs/contracts/09-tools-cli.md`（无统一「成功 0/失败 1」契约）。
 
@@ -423,22 +470,24 @@
 | `ModelOutputMismatchError` | DVisionixError |
 | `CheckpointError` | DVisionixError |
 | `InferenceError` | DVisionixError |
+| `ExtensionError` | DVisionixError |
 | `ExportError` | DVisionixError, RuntimeError |
 
 | 异常 | raise 次数 |
 |---|---|
 | `AnnotationError` | 49  |
-| `CheckpointError` | 8  |
-| `ConfigError` | 214  |
+| `CheckpointError` | 21  |
+| `ConfigError` | 429  |
 | `DVisionixError` | 0 ⚠️ 定义未使用 |
 | `DatasetError` | 2  |
 | `DatasetSpecError` | 27  |
 | `ExportError` | 10  |
-| `InferenceError` | 42  |
+| `ExtensionError` | 147  |
+| `InferenceError` | 43  |
 | `ModelOutputMismatchError` | 0 ⚠️ 定义未使用 |
 | `RegistryError` | 9  |
 | `SplitError` | 9  |
-| `TaskDataMismatchError` | 12  |
+| `TaskDataMismatchError` | 15  |
 | `TaskModelMismatchError` | 1  |
 
 ## 5. 配置键（schema 白名单 vs 默认 YAML）
@@ -451,9 +500,9 @@
 
 `enabled`、`min_delta`、`mode`、`monitor`、`patience`、`restore_best_weights`
 
-### `KNOWN_TOP_LEVEL`（11 项）
+### `KNOWN_TOP_LEVEL`（12 项）
 
-`checkpoint`、`data`、`experiment_name`、`loss`、`metrics`、`model`、`resume`、`task`、`task_type`、`training`、`work_dir`
+`checkpoint`、`data`、`experiment_name`、`export`、`loss`、`metrics`、`model`、`resume`、`task`、`task_type`、`training`、`work_dir`
 
 ### `TASK_TYPES`（5 项）
 
@@ -478,9 +527,9 @@
 
 ## 6. 测试口径（静态统计，供 `status.md` 复算）
 
-- 测试文件：153 个 `test_*.py`
-- `def test_`：1580 条；`parametrize` 装饰器：121 处；`skipif`：35 处；`importorskip`：55 处
-- marker 出现次数：`cuda`×10、`ddp`×15、`filterwarnings`×1、`integration`×39、`parametrize`×121、`skipif`×35、`slow`×13、`unit`×269、`xfail`×1
+- 测试文件：172 个 `test_*.py`
+- `def test_`：1755 条；`parametrize` 装饰器：142 处；`skipif`：35 处；`importorskip`：56 处
+- marker 出现次数：`cuda`×10、`ddp`×15、`filterwarnings`×1、`integration`×46、`parametrize`×142、`skipif`×35、`slow`×13、`unit`×281、`xfail`×1
 
 > 收集数公式：功能参数化展开需运行 pytest 才能精确；本清单只提供静态可复算项，最终数字以 `docs/todo/status.md` 与 CI 产物为准。
 

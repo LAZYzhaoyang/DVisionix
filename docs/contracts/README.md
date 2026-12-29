@@ -37,6 +37,7 @@
 | `REG` | `02-registry.md` | `Registry` / `build_from_cfg`、注册名、惰性导入 |
 | `DATA` | `03-data.md` | `Sample` / `BaseDataset` / transforms / DVX v2 spec / parsers / split / manifest / conversion / collate / presets |
 | `MOD`、`TRAIN`、`MET`、`INF`、`EXP`、`TOOL` | `04`–`09` | 模型 / 训练 / 指标 / 推理 / 导出 / CLI |
+| `RET` | `10-retrieval.md` | S1-R：`embedding_model`、内置 retrieval 任务/配置、评价/校准、四函数/精确索引/CLI、向量导出 |
 
 **跨文件引用**：引用他文件的 C-ID 时同时给出文件路径（如 `01-config.md` 的 `C-CFG-07`），不假设 ID 全局唯一；`DR-*` / `ADR-*` / `BUG-*` / `LIM-*` 才是全局稳定 ID。代码注释引用规则只用稳定 ID，不写章节号。
 
@@ -101,6 +102,10 @@
 | `ExportError`（兼 `RuntimeError`）、`RegistryError` 直接导入、`output_path_map` 键=最终输出名、`verify` 样本数校验 | `dvisionix.errors` / `registry` / `export` | `00-conventions.md` `C-CONV-04`、`02-registry.md`、`08-export.md` `C-EXP-07/09` |
 | infer 新参数 `--score-threshold`/`--iou-threshold`/`--mask-threshold`/`--max-detections`、镜像相对目录输出、`schema_version=1` | `tools/infer.py` | `09-tools-cli.md` `C-TOOL-03` |
 | 合成数据 rank0 生成/标记；`checkpoint.*` 接线；`data.max_boxes`；`data.return_meta` 拒绝 | `tools/train.py` / `config/schema.py` | `09-tools-cli.md` `C-TOOL-02`、`01-config.md` `C-CFG-06` |
+| S1-T 显式扩展契约/事务目录（`load_plugins`/`register_task`/descriptor/策略/Evaluator/报告） | `dvisionix.extensions` | `02-registry.md` `C-REG-08` |
+| S1-T 共享装配（`train_from_config`/`evaluate_from_config`）、`Trainer.evaluate`、扩展 DDP/来源/评估边界 | `dvisionix.assembly`、`dvisionix.training.trainer` | `05-training.md` `C-TRAIN-17`、`DR-TRAIN-15` |
+| S1-T CLI：`--plugin`（train/evaluate/infer/export）、新增 `tools/evaluate.py`、`allowed_task_types` 配置校验 | `tools/{train,evaluate,infer,export}.py`、`dvisionix/config` | `09-tools-cli.md` `C-TOOL-11`、`01-config.md` `C-CFG-06` |
+| S1-R R1/R2：内置 retrieval/`embedding_model`、候选与三套指标/校准、四函数/索引、受信内置向量导出、`PreprocessSpec.extra`；R2 `identity_batch`、`metric`/`joint` 与训练侧 ignore（R1/R2 已按获批范围独立通过） | `dvisionix/retrieval/**`、`training/tasks/retrieval.py`、`models/embedding.py`、`assembly.py`、`tools/{retrieval,evaluate,export}.py`、`inference/preprocess.py` | `10-retrieval.md` `C-RET-01`…`C-RET-07`、`08-export.md` `C-EXP-06/10`、`09-tools-cli.md` `C-TOOL-03/04/11/12` |
 
 不立约：`_` 前缀属性/函数、模块内部辅助、docstring 示例、未导出的实现细节——可随重构变化；但一旦被文档/示例引用，就必须在对应模块契约登记（先补契约再改文档）。
 

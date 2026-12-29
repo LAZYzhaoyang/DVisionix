@@ -36,8 +36,10 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import cv2
 
+from dvisionix.assembly import _resolve_tool_task
 from dvisionix.config import Config
-from dvisionix.errors import ConfigError
+from dvisionix.errors import ConfigError, ExtensionError
+from dvisionix.extensions import load_plugins
 from dvisionix.inference.predictors import build_predictor
 from dvisionix.inference.preprocess import PreprocessPipeline, resolve_preprocess_spec_from_config
 from dvisionix.models import build_model
@@ -122,6 +124,13 @@ def parse_args(argv=None):
         nargs="*",
         default=[],
         help="override config, e.g. data.image_size=64",
+    )
+    parser.add_argument(
+        "--plugin",
+        action="append",
+        default=[],
+        metavar="MODULE_OR_FILE",
+        help="explicitly authorize an extension plugin (repeatable; config never imports)",
     )
     return parser.parse_args(argv)
 
@@ -378,6 +387,20 @@ def main(argv=None):
             "配置缺少 model 段",
             hint="在 YAML 中提供 model: {type: ..., num_classes: ...}，"
             "例如 model: {type: linear_classifier, num_classes: 3, backbone: {...}, head: {...}}",
+        )
+    if args.plugin:
+        load_plugins(args.plugin)
+    descriptor = _resolve_tool_task(task_type, tool="infer")
+    if descriptor is not None:
+        # Capability/action rejection happens BEFORE build_model / checkpoint load.
+        if descriptor.actions.predict is None:
+            raise ExtensionError(
+                f"扩展任务 {descriptor.name!r} 未声明 predict 动作，拒绝推理",
+                hint="S1-T 不承诺任意扩展推理；如需推理请实现并显式声明 predict",
+            )
+        raise ExtensionError(
+            f"扩展任务 {descriptor.name!r} 声明了 predict，但 S1-T CLI 尚未提供通用扩展推理执行",
+            hint="S1-T 只冻结动作声明与拒绝边界；扩展推理执行不在此范围，内置任务推理保持原样",
         )
     if not os.path.isfile(args.checkpoint):
         raise FileNotFoundError(f"checkpoint 不存在: {args.checkpoint}")

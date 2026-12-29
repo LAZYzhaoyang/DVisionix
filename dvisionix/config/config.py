@@ -185,18 +185,24 @@ class Config:
             current = current[part]
         return True
 
-    def validate_schema(self, task_type: Optional[str] = None) -> List[str]:
+    def validate_schema(
+        self,
+        task_type: Optional[str] = None,
+        *,
+        allowed_task_types: Optional[List[str]] = None,
+    ) -> List[str]:
         """按任务 schema 校验配置，返回未知键/别名告警列表；类型/取值错误抛 ValueError。
 
         Args:
-            task_type: 'classification' / 'detection' / 'segmentation'（可选）。
+            task_type: 'classification' / 'detection' / 'segmentation' 等（可选）。
+            allowed_task_types: 仅由显式插件装配入口传入的本次授权扩展任务名。
 
         Returns:
             告警字符串列表（未知键、便捷别名提示等）。
         """
         from .schema import validate_schema
 
-        return validate_schema(self._config, task_type)
+        return validate_schema(self._config, task_type, allowed_task_types=allowed_task_types)
 
     # ---------------- CLI 覆盖 ----------------
 

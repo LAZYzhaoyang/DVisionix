@@ -15,7 +15,8 @@
   内置回调（`ModelCheckpoint` / `EarlyStopping` / `EMA` / `ProgressBar` / `DistillCallback`）；
   `training.contract` 的校验函数；`checkpoint.load_backbone` /
   `strip_wrapper_prefixes`；`OPTIMIZERS` / `SCHEDULERS` 与 `build_*`；`workdir` 工具；
-  `build_task` / `build_trainer` / `build_callbacks`。
+  `build_task` / `build_trainer` / `build_callbacks`；S1-T 的 `dvisionix.assembly`
+  （`train_from_config` / `evaluate_from_config`）与 `dvisionix.extensions` 装配契约（见 `C-TRAIN-17`）。
 - 不覆盖：训练循环内部实现细节（batch 级日志聚合、DDP gather 实现）；各任务的具体前向；
   `utils.logging` 的日志格式（见 `docs/domain/artifact-contract.md`）。
 - 稳定性：
@@ -143,6 +144,7 @@ fit(model)
 | 方法 | 签名 | 契约 |
 |---|---|---|
 | `validate` | `validate(model, val_loader=None) -> dict[str, float]` | 走与训练中验证完全相同的 `_evaluate`；触发 `on_validation_begin/end`（EMA 换权重）；DDP 下返回全局指标；**不更新 EMA**（`_evaluate` 将 `optimizer_stepped=False`，且 EMA 仅 `mode=="train"` 更新）。**已知缺口**：DDP 下 `validate(raw_model)` 时 `trainer.model` 仍可能是包装模型，EMA 换入/恢复按 `trainer.model.state_dict()` 取键，包装前缀不匹配会静默不换入（`BUG-057` open） |
+| `evaluate`（S1-T 新增） | `evaluate(model, val_loader=None, *, protocol=None) -> EvaluationReport` | 与 `validate` 共用 `_evaluate`；扩展任务返回 Evaluator 的完整报告（分母/覆盖/协议），内置任务由同一路径构造报告；训练中验证复用 `task.evaluation_protocol`。`validate` 的签名与字典返回不变（详见 `C-TRAIN-17`） |
 | `predict` | `predict(model, batch) -> Any` | 单 batch 前向：`model.eval()` + `no_grad`，只返回 `model(batch["image"])`；**不含 decode** |
 
 #### C-TRAIN-07 `save_checkpoint` / `load_checkpoint`
@@ -278,7 +280,7 @@ EMA 的配置键是 `training.ema`，**不是** `training.callbacks`（旧文档
 | `find_checkpoint(work_dir, resume)` | `-> str \| None` | `None/False` → `None`；`True` → `"auto"`；`auto`/`latest` → `checkpoints/last.pt`（缺失则递归找 `last.pt`，仍无 → `None`）；其它字符串视为显式路径；非 str 且非 bool → `ValueError` |
 | `dump_config(cfg, path)` | `-> None` | 写解析后配置（`config.resolved.yaml`），父目录自动创建 |
 
-`--force` 语义：`tools/train.py --force` 忽略 resume 配置，新起 run（不删除旧目录）。
+`--force` 语义：`tools/train.py --force` 忽略 `--resume`/顶层 `resume` 配置，新起 run（不删除旧目录）；既有 `build_trainer` 的 `training.resume_from` fallback 仍保留（内置原样；扩展按 `C-TRAIN-17` 纳入实际选中来源与来源门控，`--force` 不改变该既有默认）。
 
 ### 2.8 装配层
 
@@ -296,6 +298,27 @@ resume_from/strategy/devices/find_unused_parameters/compile/channels_last/non_bl
 （兼容旧位置，迁移提示；`model.pretrained_backbone` 优先，`BUG-050` fixed@880426a）；
 `training.callbacks`、`training.gradient_clip_value` 不是配置键，写了只告警不生效（`BUG-054`）；
 `training.ema` 未知子键与 `task` 段仍未校验（`BUG-062`/`BUG-069` open）。
+
+### 2.9 S1-T 显式扩展任务装配、共享训练与全量复评
+
+> 适用：`dvisionix.extensions`（`C-REG-08`）与 `dvisionix.assembly` 的共享装配。设计决策/限制见 [ADR-0019](../decisions/0019-s1t-explicit-task-extensions.md)。`dvisionix.assembly` 与 `dvisionix.extensions` 不在根包重导出；公开导入路径分别为 `dvisionix.assembly`、`dvisionix.extensions`。
+
+#### C-TRAIN-17 共享装配、扩展策略与独立评价
+
+| 项 | 内容 |
+|---|---|
+| 公开签名 | `train_from_config(config, *, plugins=(), cfg_options=None, resume=None, work_dir=None, devices=None, strategy=None, force=False, config_path=None) -> dict`；`evaluate_from_config(config, checkpoint, *, plugins=(), cfg_options=None, split="val", trusted=False, work_dir=None, config_path=None) -> EvaluationReport`（`config` 可为路径、`Config` 或 mapping）；返回值含 `work_dir/resume_from/trainer/model/fit/extensions_path/plugin_sources`（train）与报告对象（evaluate，`to_dict()` 可序列化）。CLI `tools/train.py` / `tools/evaluate.py` 只做参数解析并转发这些入口 |
+| 授权与顺序 | 显式 `plugins`/`--plugin` → 加载并识别 descriptor → 校验任务配置（schema、必填键、扩展 `config_validator`）→ 检查请求动作 → 运行前置条件（扩展 DDP/`supports_resume=false`）→ 解析 workdir/checkpoint 并核对 `extensions.json` → 构建数据/模型/任务（扩展 `build_dataset`；`evaluate` 只构建 `split`）→ 训练契约与实际 batch 校验 → 唯一 `Trainer`。配置/数据/checkpoint/`extensions.json` 不触发导入，不能自授权 |
+| 策略 | `ClassPolicy` 取 `none/optional/required/per_task`：`none` 不设置/不注入 `num_classes`，跳过类别空间比较（不以 0 冒充无类别）；`required` 需要模型整型 `num_classes` 且与配置一致；`per_task` 需要模型 `{任务: 类别数}` 映射；`optional` 启用类别监督校验但配置可不写。`BatchPolicy.count(batch)` 必须返回正整数，扩展样本计数只用它；内置任务仍用旧 `_infer_batch_size`/旧 batch 错误。`SamplingPolicy` 在 DataLoader/优化器/调度器构建前装配（支持 `sampler_factory` **或** `batch_sampler_factory`、collate、shuffle/drop_last/seed；factory 接收 `(dataset, split, seed)`）；`Trainer` 单设备对扩展任务按绝对 epoch 调 sampler/batch_sampler `set_epoch`，内置单设备路径不新增调用，DDP 语义不变 |
+| 动作能力 | 训练需 `training_step/validation_step/build_dataset`；独立 evaluate 需 `validation_step/build_dataset/make_evaluator`；缺少请求动作在数据/模型/checkpoint 之前抛 `ExtensionError`。`infer.py`/`export.py` 在配置与显式插件加载后先做共享任务授权/识别：未知/未授权 `task_type`（既非既有内置/别名，也未显式注册）在 checkpoint 存在性/读取与 `build_model` 之前抛 `ConfigError`；已授权扩展仍按原动作能力拒绝（缺 `predict`/`export` 报缺动作；即使声明了动作，S1-T CLI 仍报“通用扩展执行尚未提供”，不承诺任意扩展预测/导出）。内置/既有别名与无 `task_type` 默认由各工具原支持路径决定（见 `09-tools-cli.md` `C-TOOL-03/04`、`07-inference.md` `C-INF-11`、`08-export.md` `C-EXP-11`）；训练-only 扩展不受缺 predict/export 影响 |
+| 训练步骤与评估器 | `training_step` 必须返回含 `loss` 的 mapping；`validation_step` 返回 mapping，扩展声明 `make_evaluator` 时须含 `records`。`Evaluator` 生命周期为 `reset(protocol) -> update(records) -> finalize() -> EvaluationReport`（训练中验证与独立复评共用）；报告 `sample_count` 必须等于实际遍历样本数（含末批），如提供 `sample_ids` 必须唯一且数量等于 `sample_count`，否则 `ExtensionError`。无 evaluator 的扩展仍可训练/验证（标量路径），不能调用独立 evaluate。`EvaluationReport` 字段以 `dvisionix/extensions.py` 为准（metrics/sample_count/sample_ids/coverage/protocol/metadata） |
+| 独立复评 | `evaluate_from_config` 扩展只构建请求的 `split` 数据视图/loader（不构建 train view，不复制训练数据补验证）；数据/模型/来源/协议齐全后调用 `Trainer.evaluate(model, loader, protocol=...)`。默认 `torch.load(..., weights_only=True)`：纯模型 state_dict 可直接读；完整 Trainer checkpoint（含 optimizer/history/schema 等非张量训练状态）必须显式 `trusted=True`/`--trusted`，否则 `CheckpointError`；结构/缺失/不匹配同样 `CheckpointError`。内置任务也走同一新 evaluate 入口（`split=val` 或 DVX 显式 split；其 train loader 不用于评价），报告 `metadata.evaluator="builtin"` |
+| 评价协议 | `EvaluationProtocol` 至少记录 `split`、`model_id`（模型类名+model cfg 哈希）、`preprocessing_id`（内置按配置解析的预处理；扩展按 `data.image_size/mean/std` 摘要，不等同插件真实预处理证明）、`data_fingerprint`（DVX 取 `fingerprints.data/splits`；插件可自报 `data_fingerprint`/`fingerprint`，否则 `unreported`）、`plugin_fingerprint`（插件入口来源清单哈希）、`protocol_id` 与 `extra.task_type`。评价报告与协议不参与 checkpoint schema/config_hash |
+| 扩展来源与恢复 | 仅实际装入扩展 descriptor 的运行写 `work_dir/extensions.json`（`schema_version: 1`：任务声明/动作/策略/所需字段/标注/来源/版本/指纹；不写内置运行）；`extensions.json` 不是授权来源。**实际选中 resume 来源（task-23）**：显式 `resume`/`--resume` 参数 > 顶层配置 `resume`；二者都未解析出 checkpoint 时，扩展路径再按既有 `build_trainer` fallback 取 `training.resume_from`（`--force` 忽略前两者但既有 fallback 仍保留；内置 fallback 原样不变）。恢复先重新显式授权插件，对**所有实际选中的扩展来源**（显式/顶层/`training.resume_from`）按所选 checkpoint 原运行目录（向上最近的 `checkpoints` 目录的父目录，否则 checkpoint 父目录）比对记录，并在优化器/状态读取与数据模型构建前执行 `supports_resume` 与 sidecar 检查；缺失、schema/任务/插件来源/版本/文件指纹不匹配均抛 `ExtensionError`；`training.resume_from` 仅接受非空路径字符串/`os.PathLike`，空/空白/布尔/非字符串前置 `ConfigError`；实际选中路径显式传给 `build_trainer`，不允许隐式 fallback 绕过。不从目标 workdir 同名文件推断，不从 sidecar 导入插件。每次扩展 train（含 resume 到新 workdir）写新 sidecar；扩展 checkpoint 不可脱离原运行目录便携恢复。只有入口文件来源被跟踪，helper 模块/Python 副作用/环境不保证检测或回滚 |
+| 不支持/边界 | 单设备扩展：任何 DDP 请求（`--devices`、`strategy=ddp`、分布式环境）在任何数据/模型/优化器构建前 `ExtensionError`；`supports_ddp`/`SamplingPolicy.supports_ddp` 当前不启用多卡，也不静默回退。不做扩展执行 infer/export、不做沙箱、不承诺任意生命周期动作、不新增第二 Trainer、不因扩展修改内置优化/回调/AMP/DDP/RNG/checkpoint schema/config_hash |
+| 内置隔离 | 内置 path（四类任务+SimCLR、`TASKS`/`_TASK_MAPPING`、类别注入、旧 batch 错误、最优/最后 checkpoint、resume trusted、DDP/AMP/EMA、workdir）保持原语义；内置运行不写 `extensions.json`，内置 resume 不读 sidecar。`Trainer.validate` 签名/返回不变；`Trainer.evaluate` 是新增方法。`tools/train.py` 保留旧辅助符号名以兼容既有测试/调用（共享实现转发） |
+| 实现位置 | `dvisionix/extensions.py`；`dvisionix/assembly.py`；`dvisionix/training/trainer.py`（受门控的扩展评估/批数/单设备扩展 sampler epoch）；`dvisionix/training/contract.py`（D/T 只读接缝与类策略门控）；`dvisionix/config/{config,schema}.py`（`allowed_task_types`）；`tools/{train,evaluate,infer,export}.py` |
+| 检查方式 | `tests/test_training/test_s1t_extensions.py`、`test_s1t_pair_task.py`、`test_s1t_contract_bridge.py`、`test_s1t_resume_from_builtin.py`、`tests/test_tools/test_s1t_infer_export_authorization.py`；内置回归见 `tests/test_training`、`tests/test_config`、`tests/test_inference`、`tests/test_export`、`tests/test_e2e_configs.py`；仓外 AC-01 证据 `delivery-evidence/S1/T/implementation/ac01/`（CLI/Python 连续与中断恢复样本序列/权重/调度器、batch size 5/7 复评、拒绝矩阵）与 task-23 修复证据 `delivery-evidence/S1/T/repair/` |
 
 ## 3. 模块级规则
 
@@ -316,6 +339,8 @@ resume_from/strategy/devices/find_unused_parameters/compile/channels_last/non_bl
 | 包装前缀 | `module.` / `_orig_mod.` 剥离与补回 | `DR-TRAIN-12` |
 | DDP 标量语义 | 验证标量 loss 按**样本数加权** all-gather 成全局值、各 rank 一致；scheduler 仅 rank0 step 并广播 LR/状态（step 级 `one_cycle` 每优化步同理）；`train_*` epoch 标量仍为各 rank 本地分片（遗留 `TD-034`）；DDP val gather 整批全分辨率预测的内存峰值待优化（`BUG-064` open） | `DR-TRAIN-13` |
 | 契约校验时机 | `fit` 开始、包装前；首个 batch 字段校验一次；DDP loader 重建提前到 `configure_optimizers` 前（`task.scheduler_context`） | `DR-TRAIN-14` |
+| 扩展任务路径（S1-T） | 仅显式插件 descriptor 启用扩展策略；无类别策略不比较类别空间，类别/数据语义/批次字段按声明校验；扩展评价走 Evaluator 全生命周期与全量计数；扩展 DDP/未支持恢复/缺动作在构建或状态读取前拒绝；内置运行不写 sidecar | `C-TRAIN-17`、`DR-TRAIN-15`、`ADR-0019` |
+| S1-R 内置 retrieval（R1/R2） | `task_type: retrieval` 为内置受信描述符（惰性工厂、外部不可占名），复用同一装配/Trainer/Evaluator；R1 监督 CE 与默认路径保持；R2 可选 `identity_batch` P×K 训练批（批数构造期固定、尾项显式报告、绝对 epoch/恢复一致、batch_size 仅控制 eval）与 `supervised`/`metric`/`joint`（`metric` 可 headless，batch-hard `1-cos`，joint 单次编码一次 head，无有效锚点拒绝、不降级 CE；训练 ignore 仅在协议启用时生效）；val 派生 `all-val-leave-self-out/v1`，test 固定 v2 Query/Gallery，不把 test 当 val；evaluator 报告检索/验证/ReID 三套指标与独立校准阈值（仅 test 应用）；内置 retrieval 不写/不读 `extensions.json`；不提供自动训练内导出 | `C-RET-02/03/04/07`、`ADR-0020` |
 | 空 loader | `len(train_loader)==0` 当前静默跑空 epoch（不报错、不产出有效 history）；`val_loader` 空在 DDP 下会 `RuntimeError`，单进程无显式校验（`BUG-070` open） | `BUG-070` |
 | metrics / loss 配置形态 | 训练入口 `build_task_cfg` 先校验形态再注入任务：`metrics` 支持 list / 单 dict / `{指标名: 参数}` 映射 / 注册名字符串，`loss` 支持单 dict / 字符串 / list 多损失（按 `weight` 加权）；显式配置覆盖任务默认值；非法形态抛 `ConfigError`（`BUG-030` fixed@94fd235）；空 `metrics` list 表示不启用指标、空 `loss` list 报错 | `C-CFG-06`、`C-TRAIN-01` |
 
@@ -366,10 +391,12 @@ resume_from/strategy/devices/find_unused_parameters/compile/channels_last/non_bl
 - `build_trainer` 新增配置键必须同时进 `config/schema.py` 白名单，否则触发「未知键」告警
   （`BUG-050` 即此类问题）；配置只能触达 `training.gradient_clip_val`（范数裁剪），值裁剪
   `gradient_clip_value` 仅是 `Trainer` 编程参数（`BUG-054`）。
+- S1-T（未发版）：新增 `Trainer.evaluate` 与 `dvisionix.assembly`/`dvisionix.extensions`；唯一 `Trainer`、`Trainer.validate` 签名/返回、内置任务路径、checkpoint schema v2/config_hash/内置 resume trusted 默认保持不变。扩展任务只支持单设备，当前不执行扩展 infer/export；`extensions.json` 仅来源记录、不是授权来源，扩展 checkpoint 不可脱离原运行目录便携恢复。task-23 修复后，扩展实际选中的 resume 来源（含 `training.resume_from` fallback）统一执行 `supports_resume` + 原运行目录 sidecar 检查；`--force`/内置 `build_trainer` fallback 的既有默认未改。详见 `C-TRAIN-17`、`ADR-0019`。
 
 ## 6. 与 inventory 的一致性
 
 - `TASKS` 注册表为**单键**（类名）注册；注册实现与 task 映射以 inventory 为准。
+- `dvisionix.assembly` / `dvisionix.extensions` 为 S1-T 新增模块，**不在** `dvisionix` 根包 `__all__`；读取 inventory 时按模块路径识别，不期待注册表新增键。`Trainer.validate` 保持原签名，新增 `Trainer.evaluate`。
 - `OPTIMIZERS` / `SCHEDULERS` 不在 `dvisionix` 根包导出，经 `dvisionix.training` 导出
   （`OPTIMIZERS`/`build_optimizer`/`SCHEDULERS`/`build_scheduler`）。
 - 回调不经注册表构建，而是 `build_callbacks` 硬编码装配；新增回调需同时更新

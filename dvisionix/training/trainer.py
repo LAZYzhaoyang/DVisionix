@@ -15,6 +15,7 @@
 - 统一日志：utils.logging.TrainingLogger（console + file + JSONL + TensorBoard）
 """
 
+import dataclasses
 import functools
 import hashlib
 import os
@@ -29,6 +30,7 @@ import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader
 
+from ..errors import ExtensionError
 from ..utils import get_device, set_seed
 from ..utils.logging import TrainingLogger
 from .callbacks import Callback, CallbackList, ModelCheckpoint, ProgressBar
@@ -525,6 +527,9 @@ class Trainer:
         self.stop_training = False
         #: 首个训练 batch 的字段校验只做一次（整个 fit 一次），避免每步开销。
         self._batch_fields_checked = False
+        self._last_evaluation_report = None
+        self._last_eval_sample_count = 0
+        self._last_eval_protocol = None
         #: BUG-033：epoch 末的逐 rank RNG 快照（``{rank: state}``）。在 ``fit`` 的每个
         #: epoch 末、``on_epoch_end`` 回调（ModelCheckpoint 保存）之前由所有 rank 共同
         #: 填充；非 epoch 末时机直接 ``save_checkpoint`` 时为空，退回 rank0 当前状态。
@@ -720,12 +725,17 @@ class Trainer:
         )
 
     def _set_sampler_epoch(self, epoch: int) -> None:
-        if not self.is_distributed:
+        # 内置单设备路径保持原行为（旧实现仅 DDP 调用）；仅扩展任务在单设备下
+        # 也需要绝对 epoch 驱动显式采样策略，才能与 DDP 一样在 resume 后对齐。
+        if not self.is_distributed and getattr(self.task, "extension_descriptor", None) is None:
             return
         for loader in (self.train_loader, self.val_loader):
-            sampler = getattr(loader, "sampler", None)
-            if sampler is not None and hasattr(sampler, "set_epoch"):
-                sampler.set_epoch(epoch)
+            if loader is None:
+                continue
+            for attr in ("sampler", "batch_sampler"):
+                sampler = getattr(loader, attr, None)
+                if sampler is not None and hasattr(sampler, "set_epoch"):
+                    sampler.set_epoch(epoch)
 
     def _prepare_dataloader_for_epoch(self, epoch: int) -> None:
         """让本 epoch 的 batch 顺序 / worker 随机性只由 ``(seed, epoch, rank)`` 决定。
@@ -860,6 +870,12 @@ class Trainer:
     # ------------------------------------------------------------------
     def fit(self, model: nn.Module) -> Dict[str, Any]:
         """训练主循环：多 epoch 训练 + 验证 + 回调 + history 导出。"""
+        extension_descriptor = getattr(self.task, "extension_descriptor", None)
+        if extension_descriptor is not None and self.is_distributed:
+            raise ExtensionError(
+                f"扩展任务 {extension_descriptor.name!r} 不支持 DDP 组合（S1-T 只承诺单设备）",
+                hint="以单设备运行扩展任务；不要依赖通用 DDP 静默回退普通采样。",
+            )
         if self.seed is not None:
             set_seed(self.seed + self.rank)
         # 把搬运策略下发给 Task（Task 负责把 batch 搬到设备）
@@ -1024,6 +1040,16 @@ class Trainer:
             self.optimizer.step()
         self.optimizer.zero_grad()
 
+    def _batch_size(self, batch: Any) -> int:
+        """Batch sample/unit count: extension BatchPolicy, else legacy image inference."""
+        policy = getattr(self.task, "batch_policy", None)
+        if policy is not None:
+            counter = getattr(policy, "sample_count", None)
+            if callable(counter):
+                return int(counter(batch))
+            return int(policy.count(batch))
+        return _infer_batch_size(batch)
+
     def _run_epoch(self, mode: str) -> Dict[str, float]:
         if mode != "train":
             # 验证一律走 _evaluate —— 与独立 validate() 同一实现
@@ -1077,7 +1103,7 @@ class Trainer:
                         self._broadcast_scheduler_state()
 
             step_logs = self._accumulate_step_logs(
-                step_result, _infer_batch_size(batch), metric_sums, metric_counts
+                step_result, self._batch_size(batch), metric_sums, metric_counts
             )
             self.callbacks.on_batch_end(self, batch_idx, step_logs, mode, batch)
 
@@ -1160,48 +1186,106 @@ class Trainer:
         window_start = (batch_idx // accum) * accum
         return max(1, min(accum, total_batches - window_start))
 
-    def _evaluate(self, loader: DataLoader) -> Dict[str, float]:
-        """在给定 loader 上评估，返回按 batch size 加权的指标与 epoch 级指标。
+    def _evaluate(self, loader: DataLoader, protocol: Any = None) -> Dict[str, float]:
+        """在给定 loader 上评估，返回按样本数加权的指标与 epoch 级指标。
 
-        **训练中验证与独立 ``validate()`` 共用本实现**，因此两条路径口径完全一致，
-        并且独立 ``validate()`` 也会触发 ``on_validation_begin`` / ``on_validation_end``
-        —— EMA 回调在这两个钩子里交换/恢复权重，v1.0.0 的 ``validate()`` 完全不走回调，
-        所以它报的是**未交换 EMA 权重**的指标（ADR-0009 的 D8）。
-
-        DDP 下标量日志（``val_loss`` 等）在 epoch 末聚合为**全局**值后再算平均：
-        每个 rank 只看到本地分片，若不 all-gather，best / 早停 / plateau / 曲线
-        都会基于 rank0 分片（`DR-TRAIN-13`，`BUG-002`）。
+        训练中验证与独立 ``validate()`` / ``evaluate()`` 共用本实现。扩展任务
+        若声明 ``make_evaluator``，则共同走 ``reset(protocol) -> update(records) ->
+        finalize()`` 全量生命周期；内置任务继续走原指标集合路径。
         """
         self.model.eval()
         self.task.reset_metrics()
-        # 验证 batch 不执行优化步；清掉上一个训练 batch 的标记，避免回调误读
         self.optimizer_stepped = False
         metric_sums: Dict[str, float] = {}
         metric_counts: Dict[str, int] = {}
+        descriptor = getattr(self.task, "extension_descriptor", None)
+        proto = protocol
+        if proto is None:
+            proto = getattr(self.task, "evaluation_protocol", None)
+        evaluator = None
+        if descriptor is not None and hasattr(self.task, "make_evaluator"):
+            from ..extensions import ExtensionError
+
+            if proto is None:
+                raise ExtensionError(
+                    f"扩展任务 {descriptor.name!r} 的评估器需要 EvaluationProtocol",
+                    hint="通过 evaluate_from_config 或 Trainer.evaluate(protocol=...) 提供协议标识",
+                )
+            evaluator = self.task.make_evaluator(proto)
+        if evaluator is not None:
+            from ..extensions import ExtensionError
+
+            for attr in ("reset", "update", "finalize"):
+                if not callable(getattr(evaluator, attr, None)):
+                    raise ExtensionError(
+                        f"扩展任务 {descriptor.name!r} 的 Evaluator 缺少 {attr} 方法",
+                        hint="Evaluator 必须实现 reset(protocol)/update(records)/finalize()",
+                    )
+            evaluator.reset(proto)
+        total_samples = 0
+        self._last_eval_protocol = proto
+        self._last_evaluation_report = None
 
         self.callbacks.on_validation_begin(self)
         with torch.no_grad():
             for batch_idx, batch in enumerate(loader):
                 self.callbacks.on_batch_begin(self, batch_idx, "val", batch)
                 step_result = self.task.validation_step(self.model, batch, self.device)
+                batch_size = self._batch_size(batch)
+                total_samples += batch_size
+                if evaluator is not None:
+                    if "records" not in step_result:
+                        raise ExtensionError(
+                            f"扩展任务 {descriptor.name!r} 的 validation_step 未返回 records，"
+                            "无法更新共享 Evaluator",
+                            hint="validation_step 返回 {'records': [...]}；"
+                            "Evaluator.update(records) 消费每批记录",
+                        )
+                    evaluator.update(step_result["records"])
                 self._update_metrics_for_step(step_result)
                 step_logs = self._accumulate_step_logs(
-                    step_result, _infer_batch_size(batch), metric_sums, metric_counts
+                    step_result, batch_size, metric_sums, metric_counts
                 )
                 self.callbacks.on_batch_end(self, batch_idx, step_logs, "val", batch)
         self.callbacks.on_validation_end(self)
 
-        # 分布式：先把各 rank 的标量累计（加权和 + 样本数）聚合成全局值，再做除法。
-        # 所有 rank 都得到同一个全局均值 —— 这是 best/早停与 scheduler monitor
-        # （plateau 的输入）在各 rank 上语义一致的前提。
         if self.is_distributed:
             metric_sums, metric_counts = _gather_scalar_stats(
                 metric_sums, metric_counts, self.world_size
             )
         avg = {k: metric_sums[k] / metric_counts[k] for k in metric_sums if metric_counts.get(k)}
-        # on_validation_epoch_end 同时负责 compute 与 reset：
-        # 必须**只调用一次**，否则第二次会在已重置的累加器上算出全 0
         avg.update(self.task.on_validation_epoch_end())
+        self._last_eval_sample_count = int(total_samples)
+        if evaluator is not None:
+            from ..extensions import EvaluationReport
+
+            report = evaluator.finalize()
+            if not isinstance(report, EvaluationReport):
+                raise ExtensionError(
+                    f"扩展任务 {descriptor.name!r} 的 Evaluator.finalize() 必须返回 EvaluationReport",
+                    hint="使用 dvisionix.extensions.EvaluationReport",
+                )
+            if report.sample_count != total_samples:
+                raise ExtensionError(
+                    f"扩展评估报告分母不一致：报告 {report.sample_count}，实际遍历 {total_samples}",
+                    hint="必须覆盖全部样本（含末批）；不得用批均值或漏掉尾批",
+                )
+            if report.sample_ids:
+                if len(set(report.sample_ids)) != len(report.sample_ids):
+                    raise ExtensionError(
+                        "扩展评估报告 sample_ids 含重复项",
+                        hint="全量评价的样本 ID 必须唯一",
+                    )
+                if len(report.sample_ids) != report.sample_count:
+                    raise ExtensionError(
+                        f"扩展评估报告 sample_ids 数量 {len(report.sample_ids)} 与 "
+                        f"sample_count {report.sample_count} 不一致",
+                        hint="报告的样本覆盖必须与分母一致",
+                    )
+            if report.protocol is None:
+                report = dataclasses.replace(report, protocol=proto)
+            self._last_evaluation_report = report
+            avg.update({key: float(value) for key, value in report.metrics.items()})
         if self.is_distributed:
             self.logger.info(f"分布式验证通信统计: {self.gather_report()}")
         return avg
@@ -1279,7 +1363,7 @@ class Trainer:
         """
         step_logs: Dict[str, float] = {}
         for key, value in step_result.items():
-            if key in ("preds", "targets"):
+            if key in ("preds", "targets", "records"):
                 continue
             step_logs[key] = (
                 value.detach().cpu().item() if isinstance(value, torch.Tensor) else float(value)
@@ -1306,6 +1390,50 @@ class Trainer:
         if loader is None:
             raise ValueError("No validation loader provided")
         return self._evaluate(loader)
+
+    def evaluate(
+        self,
+        model: nn.Module,
+        val_loader: Optional[DataLoader] = None,
+        *,
+        protocol: Any = None,
+    ) -> Any:
+        """独立全量复评：与 ``validate`` 共用 ``_evaluate``，返回 EvaluationReport。
+
+        ``validate`` 的签名与字典返回保持原样；本方法对扩展任务返回 Evaluator
+        的完整报告（分母、覆盖与协议），内置任务返回由同一评价路径构造的报告。
+        """
+        from ..extensions import EvaluationProtocol, EvaluationReport
+
+        self.model = model.to(self.device)
+        loader = val_loader or self.val_loader
+        if loader is None:
+            raise ValueError("No validation loader provided")
+        dataset = getattr(loader, "dataset", None)
+        proto = protocol or getattr(self.task, "evaluation_protocol", None)
+        if proto is None:
+            proto = EvaluationProtocol(split=str(getattr(dataset, "split", "val")))
+        metrics = self._evaluate(loader, protocol=proto)
+        report = self._last_evaluation_report
+        if report is not None:
+            return report
+        sample_ids: tuple[str, ...] = ()
+        ids = getattr(dataset, "sample_ids", None)
+        if ids is not None:
+            try:
+                candidate = tuple(str(item) for item in ids)
+                if len(candidate) == len(dataset):
+                    sample_ids = candidate
+            except Exception:  # pragma: no cover - defensive
+                sample_ids = ()
+        return EvaluationReport(
+            metrics={str(k): float(v) for k, v in metrics.items()},
+            sample_count=int(self._last_eval_sample_count),
+            sample_ids=sample_ids,
+            coverage={"sample_count_source": "trainer_batch_policy_or_image"},
+            protocol=proto,
+            metadata={"task_type": type(self.task).__name__, "evaluator": "builtin"},
+        )
 
     # ------------------------------------------------------------------
     # 推理

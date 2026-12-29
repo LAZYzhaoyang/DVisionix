@@ -15,6 +15,7 @@
 | 继承内置任务 | `class MyTask(DetectionTask)` 只覆盖需要改的步骤 | 改 loss 计算、日志或指标口径 |
 | 自定义任务 + 编程式 | `Trainer(task, loaders)` | 新任务语义、离线评估、特殊数据源 |
 | 自定义任务 + 配置驱动 | 注册 `TASKS` + `build_transforms` + `task.type` | 需要 `tools/train.py` 统一产物/回调/resume |
+| 仓库外显式任务扩展（S1-T） | 显式 `--plugin`/`load_plugins` + `TaskDescriptor` + 动作 callable | 任务无类别数/非 `image` batch/自有采样与评价器，且不想改固定 CLI 分支 |
 
 不适用：`multi_label` / `maskformer` / `linear_eval` 没有配置驱动入口（`LIM-015`，详见 §5.3）；多任务分类无推理/导出（`LIM-002`）。
 
@@ -23,6 +24,7 @@
 - 项目环境（`conda activate dvisionix`；本机 `/data/lzy/Env/condaEnvs/dvisionix/bin/python`）；示例按当前实现核对，均为**最小形态**示例。
 - 先读 [contracts/05-training.md](../contracts/05-training.md)：`Trainer` 生命周期、回调顺序、checkpoint 契约都不由任务控制。
 - 自定义任务模块**不会被自动发现**：配置驱动路径要求当前进程里已经 `import` 该模块（触发 `@TASKS.register()`），否则 `TASKS.get` 抛 `RegistryError`（P2 起，`BUG-053` fixed；不再抛裸 `KeyError`）。
+- S1-T 扩展插件也只能**显式**加载（`--plugin` 或 Python `load_plugins`）；配置、数据、checkpoint、`extensions.json` 不会触发导入（见 §10）。
 
 ## 3. `BaseTask` 契约（必须实现 / 可选覆盖）
 
@@ -187,3 +189,119 @@ python tools/train.py --config my_task.yaml --work-dir /tmp/my_task --force
 - [08-task-detection.md](08-task-detection.md)、[09-task-segmentation.md](09-task-segmentation.md)：两类任务的端到端路径
 - [domain/training-semantics.md](../domain/training-semantics.md)、[domain/testing-rules.md](../domain/testing-rules.md)
 - 已知限制：[todo/unimplemented.md](../todo/unimplemented.md)（`LIM-015` 等）；状态数字见 [todo/status.md](../todo/status.md)
+
+## 10. S1-T 显式任务扩展（仓库外、无类别/非 `image` batch）
+
+当任务不属于内置五类、或不需要内置的 `image`/`num_classes` 契约（例如成对关系 `pair_task`，batch 只有 `left/right/relation/sample_id`）时，使用 S1-T 显式任务扩展。它与 §4 的 `BaseTask` 集成方式不同：**不注册进 `TASKS`、不改 `TASK_TYPES`、不新增 CLI 分支**；任务通过 descriptor 声明动作/策略，由共享装配构建，仍进入同一个 `Trainer`。
+
+### 10.1 公共 API 与最小插件
+
+公开面从 `dvisionix.extensions` 导入：`TaskDescriptor`、`TaskActions`、`ClassPolicy`、`BatchPolicy`、`SamplingPolicy`、`Evaluator`、`EvaluationProtocol`、`EvaluationReport`、`load_plugins`、`register_task`。共享装配从 `dvisionix.assembly` 导入 `train_from_config` / `evaluate_from_config`（不在 `dvisionix` 根包重导出）。最小插件（完整可运行样例见 `tests/fixtures/s1t_pair_plugin.py` 与仓外 `delivery-evidence/S1/T/implementation/ac01/plugin/pair_plugin_trace.py`）：
+
+```python
+import torch
+import torch.nn.functional as F
+from torch.utils.data import Dataset
+
+from dvisionix.extensions import (
+    BatchPolicy, ClassPolicy, SamplingPolicy, TaskActions, TaskDescriptor, register_task,
+)
+
+__version__ = "0.1.0"
+
+class PairDataset(Dataset):
+    # 每项返回 {"left", "right", "relation", "sample_id"}（没有 image 键）
+    ...
+
+def training_step(task, model, batch, device):
+    left = task.to_device(batch["left"], device)
+    right = task.to_device(batch["right"], device)
+    relation = task.to_device(batch["relation"], device).float()
+    outputs = model({"query": left, "reference": right})   # 例：shared_tower_model
+    logits = F.cosine_similarity(outputs["query"].flatten(1), outputs["reference"].flatten(1))
+    return {"loss": F.binary_cross_entropy_with_logits(logits, relation)}
+
+def validation_step(task, model, batch, device):
+    # 训练验证可只返回标量；若声明 make_evaluator，还需返回 records
+    ...
+
+def build_dataset(task, cfg, split):
+    return PairDataset(...)
+
+def make_evaluator(task, protocol):
+    return PairEvaluator()   # reset(protocol)/update(records)/finalize() -> EvaluationReport
+
+register_task(TaskDescriptor(
+    name="pair_task",
+    actions=TaskActions(
+        training_step=training_step,
+        validation_step=validation_step,
+        build_dataset=build_dataset,
+        make_evaluator=make_evaluator,
+    ),
+    class_policy=ClassPolicy.none(),          # 无类别：不注入/不要求 num_classes
+    batch_policy=BatchPolicy(count=lambda b: len(b["sample_id"])),
+    sampling_policy=SamplingPolicy(           # 可选；在 DataLoader/调度器前装配
+        batch_sampler_factory=lambda ds, split, seed: MyBatchSampler(ds, split, seed),
+        collate_fn=pair_collate,
+    ),
+    required_batch_fields=("left", "right", "relation", "sample_id"),
+    accepted_model_tasks=(),                  # 例：双塔模型不声明任务能力
+    accepted_data_types=(),                   # 非 DVX 数据；DVX 必须按 §10.3 声明
+    version=__version__,
+))
+```
+
+要点：
+
+- `TaskDescriptor` 必须显式给出 `actions`、`class_policy`、`batch_policy`；注册不会覆盖内置 `TASK_TYPES` 或任何重名扩展。`register_task` 没有 `force`。
+- `BatchPolicy.count(batch)` 必须返回正整数，扩展的样本数、指标加权与评价分母都用它；不要依赖内置的“猜第一个 Tensor”逻辑。
+- `ClassPolicy.none()` 不设置、不注入、不比较类别数；`required()` 需要模型整型 `num_classes`；`per_task()` 需要模型 `{任务: 类别数}` 映射；`optional()` 仍做类别监督校验但不强制配置写类别数。
+- 训练需要 `training_step`/`validation_step`/`build_dataset`；独立复评还需要 `make_evaluator`。缺所请求动作会在构建数据/模型/读取 checkpoint 之前报 `ExtensionError`。
+- `Evaluator` 的 `reset(protocol)`、`update(records)`、`finalize()` 与训练中验证、独立复评共用；`finalize()` 必须返回 `EvaluationReport`，`sample_count` 必须等于实际遍历样本数（含最后一批），`sample_ids` 若填写须唯一且数量等于 `sample_count`。训练-only 扩展可不声明 `make_evaluator`。
+- 插件只跟踪入口文件（文件 hash/模块文件、`__version__` 或 descriptor.version）；helper 模块与插件自身的 Python 副作用不跟踪、不回滚、不沙箱。
+
+### 10.2 CLI / Python 训练、恢复与复评
+
+CLI 必须显式授权且在**新进程重新传**：`--plugin` 可重复（module 或 `.py` 文件）。配置、数据、checkpoint 与 `extensions.json` 都不会触发导入；也不要在配置里写 `plugin:` 之类的键自授权（只会被告警/拒绝）。
+
+```bash
+# 训练（pair_task 无 model.num_classes；模型用 shared_tower_model 等已有配置）
+python tools/train.py --config pair.yaml --plugin ./pair_plugin.py \
+  --work-dir /tmp/s1t_pair --force
+
+# 同一配置/同一 workdir 续最近一次运行
+python tools/train.py --config pair.yaml --plugin ./pair_plugin.py \
+  --work-dir /tmp/s1t_pair --resume auto
+
+# 独立全量复评：完整 Trainer checkpoint 必须显式 --trusted
+python tools/evaluate.py --config pair.yaml --plugin ./pair_plugin.py \
+  --checkpoint /tmp/s1t_pair/s1t_pair_task/<run>/checkpoints/last.pt \
+  --trusted --output /tmp/s1t_pair_eval.json
+```
+
+Python 同一后端：
+
+```python
+from dvisionix.assembly import evaluate_from_config, train_from_config
+
+result = train_from_config(
+    "pair.yaml", plugins=["./pair_plugin.py"], work_dir="/tmp/s1t_pair",
+)
+report = evaluate_from_config(
+    "pair.yaml", result["work_dir"] + "/checkpoints/last.pt",
+    plugins=["./pair_plugin.py"], trusted=True,
+)
+```
+
+- `train_from_config` 只在**本次显式插件识别出扩展任务**时写 `work_dir/extensions.json`；内置任务运行不写、内置 resume 不读。扩展恢复会先重新授权插件，再按所选 checkpoint 的**原运行目录**（`checkpoints/` 的父目录）比对 `extensions.json`；缺失、任务/插件来源/版本/入口文件哈希不匹配都在读取训练状态前拒绝。复制扩展 checkpoint 到没有配套记录的目录不能恢复；目标 workdir 的同名文件不能冒充原来源。
+- 同一进程内显式 `load_plugins` 的授权对后续显式装配可见；新进程/新配置必须重新授权。`extensions.json` 是来源记录，不是授权来源。
+- 独立复评默认 `weights_only=True`：纯模型 `state_dict` 可直接安全加载；完整 Trainer checkpoint（含优化器/历史等训练状态）必须显式 `trusted=True`/`--trusted`。扩展复评只构建请求的评价 split，不复制训练数据补验证；batch size 改变（含非整除末批）不改变全量指标/覆盖/报告。`Trainer.validate` 签名与字典返回保持不变，`Trainer.evaluate` 是新增报告入口（`C-TRAIN-17`）。
+- 扩展任务**只支持单设备**：带 `--devices`/`strategy=ddp`/分布式环境会在数据/模型/优化器构建前报错，不会静默回退普通采样。
+
+### 10.3 D/T 只读边界与配置
+
+- 使用 DVX 数据时，扩展必须显式声明 `accepted_data_types` 或 `required_annotations`（至少一个非空），否则 `TaskDataMismatchError`；声明的类型必须匹配派生 `data_type`，所有 `required_annotations` 必须存在。非 DVX 数据继续旧渐进契约。
+- 扩展任务的必填键是 `task_type`/`training.num_epochs`（`ClassPolicy.required` 才追加 `model.num_classes`，`none/optional` 不要求）；`config_validator` 在 schema 校验之后、构建之前执行。`allowed_task_types` 只由显式插件装配按 descriptor.name 注入当次 schema，静态 `TASK_TYPES` 不变。
+- 扩展任务只声明/冻结 `predict`/`export` 动作边界：当前 `tools/infer.py`/`tools/export.py` 对扩展任务在模型构建/checkpoint 读取前拒绝；即使声明了 `predict`/`export`，S1-T 也尚未提供通用执行（S1-R 仅为**内置** retrieval 增加专用提取/索引与 `export.entry: embed` 计划，不放宽外部插件执行），不要把它当作已有通用推理/导出能力。
+- 设计/证据/限制：[ADR-0019](../decisions/0019-s1t-explicit-task-extensions.md)、[训练契约](../contracts/05-training.md) `C-TRAIN-17`、[注册契约](../contracts/02-registry.md) `C-REG-08`、[CLI 契约](../contracts/09-tools-cli.md) `C-TOOL-11`；仓外 AC-01 报告 `delivery-evidence/S1/T/implementation/ac01/AC01-evidence-report.md`（本仓库外，待独立审查）。

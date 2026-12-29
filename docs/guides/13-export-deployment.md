@@ -19,6 +19,8 @@
 
 **不适用**：TensorRT 引擎构建/校准/序列化（LIM-003）；ONNX/TensorRT 运行时推理（LIM-004）；INT8/FP16 量化（LIM-018）；端到端批处理与吞吐（LIM-017）；把 decode/NMS 导进图里（LIM-012，导出只导 `forward`）。
 
+> **S1-R 检索向量导出（R1）**：`task_type: retrieval` + 配置 `export: {entry: embed}` 可由本入口导出唯一输出 `embedding`（输入 `image`），不含训练 head/类别分数/阈值/索引；sidecar 保留原结构并在 `preprocess.extra`/`extra` 追加完整预处理描述/指纹、特征空间和实际权重 provenance。仅内置受信 retrieval 计划可执行；外部插件拒绝路径与旧任务导出不变；完整 Trainer checkpoint 仍需 `--trusted`。详见 [16-retrieval.md](16-retrieval.md) 与 [10-retrieval.md](../contracts/10-retrieval.md)。
+
 ## 2. 前置条件
 
 - 项目 conda 环境；ONNX 导出与校验需 `onnx` + `onnxruntime`（`pip install -e .[export]`，或 `.[full]`）。

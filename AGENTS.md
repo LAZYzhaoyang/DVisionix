@@ -7,7 +7,7 @@
 ## 1. 一分钟认识项目
 
 - DVisionix 是**配置驱动 + 注册表插件化**的 PyTorch 视觉算法工具箱：分类 / 目标检测 / 语义分割 / 路由式多任务分类 / SimCLR / 线性评估；组件覆盖骨干-颈部-头-检测器-损失-指标-任务-回调。
-- 代码分层（依赖自上而下）：`config`+`registry` → `data` → `models` → `training` → `metrics` / `inference` / `export`；入口脚本在 `tools/`。
+- 代码分层（依赖自上而下）：`config`+`registry` → `data` → `models` → `training` / `metrics` / `inference` / `export`；S1-T 的显式扩展契约 `dvisionix.extensions` 位于共享层、共享训练/评估装配 `dvisionix.assembly` 位于组合层；入口脚本在 `tools/`。
 - 真实使用场景：汽车外观工业检测（`/data/lzy/DVisionix/project/data` 下 4 套数据，**仓库外、只读**）。
 - 当前健康度：单卡训练链路可用；**v2.0.2 已发布**（2026-12-14），含 10 条 P0（`BUG-001`…`BUG-010`）与 27 条 P1（`BUG-011`…`BUG-054` 中的 27 条）修复（验收见 `docs/todo/bugs.md` 的 `fixed` 记录，语义变更见 `docs/decisions/0012-v2.0.2-correctness-fixes.md` / `docs/decisions/0013-v2.1-p1-correctness-fixes.md`）；**P2 18 条已修复但未发版**（v2.1 批次，`BUG-027`…`BUG-055` 中的 18 条，见 `docs/todo/bugs.md` §4 与 [ADR-0015](docs/decisions/0015-v2.1-p2-correctness-fixes.md)）；剩余已登记缺陷为 2026-12-15 新排查的 `BUG-056`…`BUG-082`（27 条：P1 8 / P2 19，状态 open、待排期，含 LinearEval DDP、EMA 跨模式、YOLOv10 空 GT 等，见 `docs/todo/bugs.md` §5）；v2.1 真实数据 baseline 仍未完成（默认 spec 未启用治理配置，见 [real-data-audit.md](docs/todo/real-data-audit.md)，治理与 `RM-v2.1-09` 已暂缓）；改动前先查 `docs/todo/`。
 
@@ -28,6 +28,7 @@ pip install -e .[dev,full]     # 首次安装
 | 多卡（torchrun） | `torchrun --nproc_per_node=2 tools/train.py --config <cfg> --devices 0,1` |
 | 推理 | `python tools/infer.py --config <cfg> --checkpoint <best.pt> --input <dir> --output <dir> --trusted` |
 | ONNX 导出 + 校验 | `python tools/export.py --config <cfg> --checkpoint <best.pt> --output /tmp/model.onnx --verify --trusted` |
+| 独立全量复评 | `python tools/evaluate.py --config <cfg> --checkpoint <path> [--trusted] [--plugin <module|file>]`（默认安全权重；完整 Trainer checkpoint 需 `--trusted`） |
 | 数据体检 | `python tools/check_dataset.py --spec <dvx_dataset.yaml> --split-preview` |
 | 数据转换（v2） | `python tools/convert_dataset.py --spec <dvx_dataset.yaml> --out <new dir> --mode reference\|copy [--report <file>]` |
 | 全量测试 | `python -m pytest tests -q` |
@@ -48,7 +49,7 @@ pip install -e .[dev,full]     # 首次安装
 | 路径 | 职责 | 局部导航 |
 |---|---|---|
 | `dvisionix/` | 库本体（config/registry/data/models/training/metrics/inference/export/utils） | `dvisionix/AGENTS.md` |
-| `tools/` | CLI：train / infer / export / init_dataset / check_dataset / convert_dataset / benchmark / hparam_search / check_layering | `tools/AGENTS.md` |
+| `tools/` | CLI：train / infer / export / init_dataset / check_dataset / convert_dataset / evaluate / retrieval / benchmark / hparam_search / check_layering | `tools/AGENTS.md` |
 | `tests/` | pytest 用例与门禁 | `tests/AGENTS.md` |
 | `configs/` | 官方配置 / DVX 模板 | `configs/AGENTS.md` |
 | `docs/` | 文档体系（架构/契约/规则/决策/指南/待办/归档） | [docs/README.md](docs/README.md) |
@@ -56,7 +57,7 @@ pip install -e .[dev,full]     # 首次安装
 
 **必读顺序**（改代码前）：[docs/README.md](docs/README.md) → `docs/contracts/00-conventions.md` → `docs/domain/README.md` → `docs/todo/status.md`。
 
-**下一阶段实施交接**：先读[需求基线](docs/requirements.md)与[目标架构及工作包](docs/architecture/05-next-stage.md)，按 REQ/AC 追踪；只维护新 DVX、测试模型退出正式库是目标范围，C++ 仅规划。**S1-D 单一 v2 切换已实现（ADR-0018；获批 A 范围已独立通过：AC-03 身份/划分/三路子集与 AC-08 例外，证据包 `delivery-evidence/S1/D/review/S1-D-r7-task19-final-review.md`）**：旧 v1 DVX 规格/reader/下标 `SplitResult` 已退出并原地拒读（无兼容层），`project/data` 仍为只读 v1；S1-T/R、完整 AC 与真实数据 baseline 未交付。对照现行契约与路线图，勿将设计/批次实现当作完整验收或越过停手条件的授权。
+**下一阶段实施交接**：先读[需求基线](docs/requirements.md)与[目标架构及工作包](docs/architecture/05-next-stage.md)，按 REQ/AC 追踪；只维护新 DVX、测试模型退出正式库是目标范围，C++ 仅规划。**S1-D 单一 v2 切换已实现（ADR-0018；获批 A 范围已独立通过：AC-03 身份/划分/三路子集与 AC-08 例外，证据包 `delivery-evidence/S1/D/review/S1-D-r7-task19-final-review.md`）**：旧 v1 DVX 规格/reader/下标 `SplitResult` 已退出并原地拒读（无兼容层），`project/data` 仍为只读 v1。**S1-T 显式任务扩展已独立通过获批范围（ADR-0019；S1-T / AC-01 已批准范围，task-22 最终 PASS，证据包 `delivery-evidence/S1/T/review/S1-T-r2-task23-final-review.md`）**：新增 `--plugin`、`dvisionix.extensions`/`assembly`、`tools/evaluate.py`、`extensions.json` 来源校验与全量复评；r1 两项 P2 已关闭；扩展仅单设备、当前不执行扩展 predict/export；不表示完整 AC、S1-R、真实数据/工业效果或发布通过。**S1-R 图像检索（2026-12-29，未发版；ADR-0020）**：R1 与 R2 已按获批范围独立通过（task-29 最终报告 `delivery-evidence/S1/R/review/S1-R-r2-final-review.md`；R1 报告 `delivery-evidence/S1/R/review/S1-R-r1-final-review.md`）；R1 覆盖内置受信 `retrieval`/`embedding_model`、v2 身份/协议、三套指标/校准、精确四函数/CLI 与受信内置向量 ONNX；R2 覆盖 `identity_batch`、`metric`/`joint`（batch-hard `1-cos`、联合加权、单次编码）与训练侧 `ignore_pair`。**仅 AC-04、AC-07 向量子集、AC-08 与 REQ-R01–03/T04/X01/X04 获批范围通过**；不表示完整 AC-07、C++/DAG/向量数据库/S2、GPU/DDP、训练内自动导出、真实数据效果或发布通过。对照现行契约与路线图，勿将设计/批次实现当作完整验收或越过停手条件的授权。
 
 按改动类型查文档：
 
@@ -65,6 +66,8 @@ pip install -e .[dev,full]     # 首次安装
 | 模型 / layer / loss / 检测器 | `docs/contracts/04-models.md` + `docs/domain/model-dev-rules.md` + `docs/domain/coordinates-and-masks.md` |
 | 数据 / DVX v2 / transforms | `docs/contracts/03-data.md` + `docs/domain/data-semantics.md` + `ADR-0018` |
 | 训练 / 回调 / DDP / checkpoint | `docs/contracts/05-training.md` + `docs/domain/training-semantics.md` |
+| 显式任务扩展 / 插件 / 全量复评 | `docs/contracts/05-training.md`（`C-TRAIN-17`）+ `docs/contracts/02-registry.md`（`C-REG-08`）+ `ADR-0019` + `docs/guides/07-custom-tasks.md` §10 |
+| 检索任务 / 向量模型 / 索引 / 向量导出 | `docs/contracts/10-retrieval.md` + `ADR-0020` + `docs/guides/16-retrieval.md` |
 | 配置 / schema / CLI | `docs/contracts/01-config.md` + `docs/contracts/09-tools-cli.md` + `docs/domain/config-semantics.md` |
 | 指标 / 日志 / 产物 | `docs/contracts/06-metrics.md` + `docs/domain/artifact-contract.md` |
 | 推理 / 导出 | `docs/contracts/07-inference.md` + `docs/contracts/08-export.md` |

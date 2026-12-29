@@ -67,7 +67,8 @@
 | `06-metrics.md` | agent | `BaseMetric`/`MetricCollection`/presets/命名/`per_class`/`ignore_index` | 指标 API 变化时 | 生效 |
 | `07-inference.md` | agent | `PreprocessSpec`/`Pipeline`/`Results`/`Predictor`/CLI | 推理 API 变化时 | 生效 |
 | `08-export.md` | agent | `BaseExporter`/`EXPORTERS`/`ExportResult`/`VerifyReport`/metadata/sidecar | 导出 API 变化时 | 生效 |
-| `09-tools-cli.md` | agent | 8 个 CLI 的参数、退出码、产物、错误契约 | CLI 变化时 | 生效 |
+| `09-tools-cli.md` | agent | CLI（含 S1-T `evaluate` 与 S1-R `retrieval`）的参数、退出码、产物、错误契约、`--plugin`/`--trusted` | CLI 变化时 | 生效 |
+| [10-retrieval.md](contracts/10-retrieval.md) | agent / 维护者 | S1-R：`embedding_model`、内置 retrieval 任务/配置、三套评价与校准、四函数/精确索引/CLI、向量 ONNX 导出与 provenance/兼容规则；R2 `identity_batch`、`metric`/`joint` 与训练 ignore | 检索 API/行为/索引/导出变化时 | 生效（R1、R2 已按获批范围独立通过；仅 AC-04、AC-07 向量子集、AC-08 与 REQ-R01–03/T04/X01/X04 获批范围） |
 | `_inventory.md` | agent | **自动生成**：注册表键、公开导出、CLI、异常、配置键、测试口径（`python tools/gen_docs_inventory.py`） | 代码变化后重新生成；CI 用 `--check` 校验漂移 | 生效（自动生成） |
 
 ### 2.4 `docs/domain/` — 领域规则与隐性契约（`DR-xxx`）
@@ -106,6 +107,8 @@
 | [0016-next-stage-boundaries.md](decisions/0016-next-stage-boundaries.md) | maintainer/实现团队/agent | 下一阶段架构取舍、新 DVX 与测试模型退出边界（2026-12-28 负责人授权生效；仅目标边界，S0 已实现并通过独立验收，证据包 `delivery-evidence/S0/review-BC/S0-BC-r3-final-review.md`） | 决策状态、关联契约或回滚条件变化时 | 生效 |
 | [0017-s1m-model-spec-composition.md](decisions/0017-s1m-model-spec-composition.md) | maintainer/实现团队/agent | S1-M 试验性模型规格/四态连接、受控角色守卫、固定顺序链与固定共享双塔的范围、取舍、边界与回滚（2026-12-28 负责人批准 S1-M 公共方案；S1-M 获批范围的实现与证据已通过 task-8 独立审查（2026-12-28 最终 PASS，证据包相对标识 `delivery-evidence/S1/M/review/S1-M-r5-final-review.md`）） | 决策状态、关联契约或回滚条件变化时 | 生效 |
 | [0018-single-dvx-v2-switch.md](decisions/0018-single-dvx-v2-switch.md) | maintainer/实现团队/agent | S1-D 单一 DVX v2 读取、v1 规格/reader/下标 `SplitResult` 退场、公开投影与 manifest/转换语义、回退方式（2026-12-29 按 S1-D 选择 A 与 lead 切换授权实施；S1-D 获批 A 范围已独立通过：AC-03 身份/划分/三路子集与 AC-08 例外，证据包 `delivery-evidence/S1/D/review/S1-D-r7-task19-final-review.md`；不表示完整 AC-03/AC-08、S1-T/R、真实数据 baseline 或发布） | 决策状态、关联契约或回滚条件变化时 | 生效 |
+| [0019-s1t-explicit-task-extensions.md](decisions/0019-s1t-explicit-task-extensions.md) | maintainer/实现团队/agent | S1-T 显式任务扩展、共享装配、`extensions.json` 来源/恢复绑定、安全权重复评与范围边界（2026-12-29 按 S1-T 批准方案实施；S1-T / AC-01 已批准范围已通过 task-22 最终独立审查（r2，证据包 `delivery-evidence/S1/T/review/S1-T-r2-task23-final-review.md`；r1 两项 P2 关闭），不表示完整 AC、S1-R、真实数据/工业效果或发布通过） | 决策状态、关联契约或回滚条件变化时 | 生效 |
+| [0020-s1r-retrieval.md](decisions/0020-s1r-retrieval.md) | maintainer/实现团队/agent | S1-R 图像检索：内置受信 retrieval 任务、`embedding_model`、v2 身份/协议、候选/三套指标/独立校准、精确索引与受信内置向量导出；R2 `identity_batch`/`metric`/`joint`（R1、R2 已按获批范围独立通过（task-29 最终报告 `delivery-evidence/S1/R/review/S1-R-r2-final-review.md`）；不表示完整 AC-07、C++/DAG/向量数据库/S2、GPU/DDP、训练内自动导出、真实数据效果或发布） | 决策状态、检索范围/契约或回滚条件变化时 | 生效 |
 
 ### 2.6 `docs/guides/` — 用户使用文档
 
@@ -117,7 +120,7 @@
 | `04-datasets.md` | user | DVX v2 概念、init/check/convert 工具、切分/清单、真实数据只读限制、自定义数据 | DVX/数据工具变化时 | 生效 |
 | `05-training.md` | user | train.py 全参数、任务、DDP、AMP、EMA、早停、resume、产物 | 训练入口/行为变化时 | 生效 |
 | `06-custom-components.md` | user | 自定义 layer/backbone/head/loss/metric/callback/transform/dataset | 扩展点变化时 | 生效 |
-| `07-custom-tasks.md` | user | `BaseTask` 实现、配置接线、能力声明、契约校验 | Task 契约变化时 | 生效 |
+| `07-custom-tasks.md` | user | `BaseTask` 实现、配置接线、能力声明、契约校验、S1-T 显式任务扩展/插件与复评 | Task 契约/扩展面变化时 | 生效 |
 | `08-task-detection.md` | user | 检测：组件、decode、损失权重、mAP | 检测链路变化时 | 生效 |
 | `09-task-segmentation.md` | user | 分割：数据、训练、评估 | 分割链路变化时 | 生效 |
 | `10-task-classification-multitask.md` | user | 分类 + margin 头 + 多任务 + SimCLR/线性评估 | 对应任务变化时 | 生效 |
@@ -126,6 +129,7 @@
 | `13-export-deployment.md` | user | 导出体系、CLI、ONNX 校验、部署现状与缺口 | 导出/部署变化时 | 生效 |
 | `14-metrics-and-logging.md` | user | 指标/组合/预设 + 日志/JSONL/TensorBoard/history | 指标或日志变化时 | 生效 |
 | `15-troubleshooting.md` | user | 常见错误表、FAQ、口径陷阱（整合各文档「已知限制」） | 新问题沉淀时 | 生效 |
+| [16-retrieval.md](guides/16-retrieval.md) | user | R1/R2 图像检索链路：配置、训练/恢复/三套复评、提取/比对/精确索引/查询、向量 ONNX/ORT 对照与限制 | 检索入口/配置/产物变化时 | 生效（R1/R2 已按获批范围独立通过） |
 
 ### 2.7 `docs/todo/` — 待办（每个 PR 必更；发布时更新 status/roadmap）
 

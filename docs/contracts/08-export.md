@@ -56,7 +56,7 @@
 | `dynamic_axes` | `dict[str, dict[int, str]] \| None` | 实际生效的动态轴（JSON 往返时轴键为字符串，`from_dict` 转回 int） |
 | `preprocess` | `PreprocessSpec \| None` | 推理预处理规格（见 `07-inference.md` §2.1 `PreprocessSpec`） |
 | `parity_max_abs_diff` | `float \| None` | `verify` 后回填的全局最大绝对误差 |
-| `extra` | `dict` | 格式附加信息；ONNX 为 `backend` / `simplify` / `output_path_map` |
+| `extra` | `dict` | 格式附加信息；ONNX 为 `backend` / `simplify` / `output_path_map`；S1-R retrieval 导出另追加 `entry`/特征空间/维度/权重/完整预处理 provenance（不含阈值/索引/训练类分数） |
 
 方法：`to_dict()`（JSON 友好，`preprocess` 转 dict）；`from_dict(data)`（非 dict →
 `TypeError`，缺必填字段 → `KeyError`）；`save(path)`（`indent=2, ensure_ascii=False`，父目录
@@ -88,14 +88,14 @@
 
 | 项 | 内容 |
 |---|---|
-| 签名 | `export(output_path, dynamic_batch=None, dynamic_size=None, opset_version=17, input_names=None, output_names=None, simplify=False, backend="trace", metadata=None) -> ExportResult` |
+| 签名 | `export(output_path, dynamic_batch=None, dynamic_size=None, opset_version=17, input_names=None, output_names=None, simplify=False, backend="trace", metadata=None, result_extra=None) -> ExportResult`（`result_extra` 为 S1-R 向后兼容追加，合并进 `result.extra`） |
 | 后端 | `backend ∈ {"trace","dynamo"}`，其它 → `ValueError`；`dynamo` 需安装 `onnxscript`，缺失 → `ImportError`（其他 `torch.onnx.export` 执行失败统一包装为 `ExportError`，保留原始原因链；`BUG-053`） |
 | 动态 batch 默认 | `None` 哨兵：`trace` 默认 `True`（历史行为），`dynamo` 默认 `False`；`dynamic_size` 默认 `False` |
 | 动态尺寸 | `dynamic_batch=True` 给所有输入与输出的第 0 轴打 `batch_size`；`dynamic_size=True` 仅对秩 ≥3 的图像输入把 axis 2/3 打 `height/width`（仅 trace 后端） |
 | 动态轴限制 | `dynamo` 不支持 `dynamic_axes`：任何动态轴请求 → `ValueError`（提示改用 trace 或显式关掉） |
 | 命名 | `input_names` 缺省：单输入 `["input"]`、多输入 `input_0..`；`output_names` 缺省取展平默认名；显式 `output_names` 数量与展平输出数不一致 → `ValueError` |
 | 失败语义 | 参数/结构错误保持 `ValueError`/`TypeError`/`ImportError`；`torch.onnx.export` 执行失败（trace/dynamo 两分支）→ `ExportError`（`BUG-053`；`ExportError` 兼 `RuntimeError`，`except RuntimeError` 仍兼容） |
-| 返回 | `ExportResult`（`preprocess` 按 C-EXP-08 解析，`extra` 含 `backend`/`simplify`/`output_path_map`） |
+| 返回 | `ExportResult`（`preprocess` 按 C-EXP-08 解析，`extra` 含 `backend`/`simplify`/`output_path_map` 与可选 `result_extra`） |
 | 失败恢复 | **trace 与 dynamo 两个分支都包在 `_temporary_eval()` 内**（导出前临时 eval + 记录原设备/训练状态，`finally` 恢复，异常路径同样恢复）；dynamo 后端因此不再把训练态 BN running stats / Dropout 写进 ONNX（`BUG-042` fixed@6abb074） |
 | 产物 | 导出文件 + `<output>` 的 ONNX metadata（见 C-EXP-07）；`simplify=True` 在 metadata 写入后执行，失败/缺 `onnxsim` 只告警保留原图 |
 
@@ -162,8 +162,9 @@ sidecar schema）。
 
 | 项 | 内容 |
 |---|---|
-| 参数 | `--config`（必填）/ `--checkpoint`（必填）/ `--output`（必填）/ `--format`（默认 `onnx`，无 choices）/ `--dynamic-batch`（store_true）/ `--opset`（默认 17）/ `--verify`（store_true）/ `--trusted`（store_true）/ `--device`（默认 `cpu`）/ `--cfg-options`（`nargs="*"`，`key=value`） |
-| 流程 | 读配置（+`--cfg-options` 覆盖）→ 校验 `model` 段（缺失 → `ConfigError`）→ `build_model` → 载入 checkpoint（`trusted` 控制 `weights_only`；失败 → `CheckpointError`）→ `resolve_export_spec(cfg)`：`model.in_channels` 默认 3、`data.image_size` 默认 32、`data.mean/std` 经 `resolve_normalization`（默认 ImageNet）与 `task_type` 构造 `preprocess`（与训练预设同源）→ `build_exporter(--format, model, input_shape, device, task_type, normalize, preprocess)` → `export(output, dynamic_batch, opset_version)` |
+| 参数 | `--config`（必填）/ `--checkpoint`（必填）/ `--output`（必填）/ `--format`（默认 `onnx`，无 choices）/ `--dynamic-batch`（store_true）/ `--opset`（默认 17）/ `--verify`（store_true）/ `--trusted`（store_true）/ `--device`（默认 `cpu`）/ `--cfg-options`（`nargs="*"`，`key=value`）/ `--plugin`（可重复，S1-T 显式扩展授权） |
+| 流程 | 读配置（+`--cfg-options` 覆盖）→ 校验 `model` 段（缺失 → `ConfigError`）→ 显式 `--plugin` 加载与任务授权/识别 → `build_model` → 载入 checkpoint（`trusted` 控制 `weights_only`；失败 → `CheckpointError`）→ `resolve_export_spec(cfg)`：`model.in_channels` 默认 3、`data.image_size` 默认 32、`data.mean/std` 经 `resolve_normalization`（默认 ImageNet）与 `task_type` 构造 `preprocess`（与训练预设同源）→ `build_exporter(--format, model, input_shape, device, task_type, normalize, preprocess)` → `export(output, dynamic_batch, opset_version)` |
+| 任务授权（S1-T/task-23） | 配置与显式 `--plugin` 加载后、**`build_model`/checkpoint 读取/导出产物写入之前**：未授权/未知 `task_type`（既非既有内置/别名任务，也未显式注册扩展任务）→ `ConfigError`（不依赖 checkpoint 是否存在；无模型输出、无 `.onnx.json`）；已显式授权的扩展 descriptor 按原动作能力拒绝（缺 `export` → `ExtensionError`；已声明 `export` 仍报 S1-T CLI 尚未提供通用扩展执行）。`task_type` 缺失合法且保持无预处理导出语义；既有内置/预处理别名（classification/detection/segmentation/multi_task_classification/simclr/multi_label/linear_eval/maskformer 等）保留原路径；共享识别基于预处理/任务别名矩阵，不以训练 `TASK_TYPES` 替代工具支持矩阵；`resolve_export_spec` 的库级 unknown fallback 契约不变，但 CLI 不再把未知名称静默走 fallback 导出 |
 | 配置模型 | 默认/演示配置已改用内置 MobileNetV3 / MiT / YOLO（检测显式 `yolo_detection`）；导出仍按同一配置构建模型，导出 API/参数/产物/预处理语义不变；`model.in_channels` 缺省仍按 3 处理，旧测试模型注册无兼容层 |
 | sidecar | 固定 `<output>.json`（如 `model.onnx.json`）；**先 verify 后落盘**，使 `parity_max_abs_diff` 已回填（不 verify 时为 `null`）；`sidecar.preprocess` 与训练实际归一化同源（`BUG-045` fixed@61fc886） |
 | 产物 | 模型文件 + sidecar；stdout 打印导出摘要与（`--verify` 时）逐输出一致性明细 |
@@ -192,6 +193,7 @@ sidecar schema）。
 | sidecar | 路径固定 `<output>.json`，内容为 `ExportResult`；preprocess 进 sidecar 供推理复现 | `DR-ART-07` |
 | DDP 产物 | `tools/train.py` 的 `export_best_onnx` 在 DDP 下**只有 rank0 执行**并写 `best.onnx`/sidecar，非 rank0 记 info 后跳过（`BUG-010` fixed@5c3b316；`DR-ART-07`） | `DR-TRAIN-01`、`DR-ART-07` |
 | 归因 | `verify` 通过只证明数值一致，不代表模型效果；不得据此写精度结论 | — |
+| S1-R retrieval embed 导出 | 仅 `task_type: retrieval` + `export.entry: embed` 的受信内置计划可由 `tools/export.py` 执行（外部插件 export 拒绝路径不放宽；旧 infer 不变）；输入名 `image`、唯一输出 `embedding`，不含 head/类分数/阈值/索引；sidecar 保留原结构，`preprocess.extra` 与 `extra` 写入完整预处理 descriptor+指纹、entry/feature_space/embedding_dim/similarity/normalization/实际权重 provenance；`--verify` 对 retrieval 使用 `rtol=1e-4, atol=1e-5`；完整 checkpoint 的 `--trusted` 语义不变；旧内置任务导出不改路由 | `C-RET-06`、`C-EXP-03/06`、`ADR-0020` |
 | 异常族（`BUG-053` fixed@b3264c2） | `build_exporter` 未注册格式仍 `ConfigError`；`torch.onnx.export` 失败、verify 加载/推理失败、verify 输出数量不一致、sidecar `save`/`load` 失败 → `ExportError`（兼 `RuntimeError`）；`TensorRTExporter` 仍 `NotImplementedError`；参数/结构校验保持 `ValueError`/`TypeError`、可选依赖缺失 `ImportError` | `C-EXP-01/03/06/09/10` |
 
 ## 4. 错误、降级与可选依赖
@@ -236,6 +238,8 @@ sidecar schema）。
   在临时 eval 内执行（异常路径也恢复调用方模型状态），ONNX 中 BN/Dropout 为推理态
   （`BUG-042` fixed@6abb074）。修复前用 dynamo 导出的模型若含 BN/Dropout，其数值不可信，
   升级后应重新导出；trace 后端行为不变。
+- S1-T/task-23（未发版）：export CLI 在配置与显式 `--plugin` 加载后、`build_model`/checkpoint/导出前先做共享任务授权与内置/别名识别；未授权/未知 `task_type` 前置 `ConfigError` 且不写模型/sidecar（不再静默走库级 fallback）；已授权缺 `export` 仍 `ExtensionError`；`task_type` 缺失与既有内置/预处理别名行为不变，`resolve_export_spec` 库级 fallback 不变。
+- S1-R R1（未发版）：新增内置 retrieval 的受信 `export.entry: embed` 计划（输入 `image`/唯一输出 `embedding`，仅向量，不含 head/阈值/索引）；`ExportResult.extra` 保留旧键并追加 entry/特征空间/权重/完整预处理 provenance；`PreprocessSpec.extra` 与 sidecar 同源；`ONNXExporter.export(..., result_extra=None)` 向后兼容；旧任务导出与 `--trusted` 语义不变。
 
 ## 6. 与 inventory 的一致性
 
