@@ -5,7 +5,7 @@
 > 更新触发: 注册表 / 公开导出 / CLI / 异常 / 配置键变化后，运行 `python tools/gen_docs_inventory.py` 重新生成
 > 相关: `docs/contracts/README.md`、`docs/todo/status.md`
 > 生成: `python tools/gen_docs_inventory.py`
-> 基线: commit `2875c3e`，生成于 2026-12-29 14:48:50
+> 基线: commit `7a8b25e`，生成于 2027-01-01 03:26:42
 
 本文件是契约文档的**覆盖兜底**：契约按模块手写（`01-config.md`…`09-tools-cli.md`），本清单由代码自动生成，
 用于核对「代码里存在的公开 API 是否都在契约/inventory 中出现」。**不要手工编辑本文件**（末尾人工维护区除外）。
@@ -343,6 +343,11 @@
 | `benchmark.py` | `--json` | None |  | 把结果写入 JSON 文件 |
 | `benchmark.py` | `--json-stdout` | — |  | 仅输出 JSON（内部使用） |
 | `benchmark.py` | `--list` | — |  | 列出所有场景 |
+| `build_model_package.py` | `--config` | — | 是 | YAML config (approved representative rou |
+| `build_model_package.py` | `--checkpoint` | — | 是 | pure state_dict .pt/.pth (or --trusted f |
+| `build_model_package.py` | `--output` | — | 是 | new package directory (must not exist; p |
+| `build_model_package.py` | `--classes` | None |  | classes JSON (required for classificatio |
+| `build_model_package.py` | `--trusted` | — |  | explicitly allow deserializing a full Tr |
 | `check_dataset.py` | `--spec` | None |  | version: 2 dvx_dataset.yaml 路径（与 --prese |
 | `check_dataset.py` | `--json` | — |  | 以 JSON 输出（stdout 只有 JSON） |
 | `check_dataset.py` | `--preset` | None |  | 公开数据集预设注册名（如 coco / voc_detection / city |
@@ -527,9 +532,9 @@
 
 ## 6. 测试口径（静态统计，供 `status.md` 复算）
 
-- 测试文件：172 个 `test_*.py`
-- `def test_`：1755 条；`parametrize` 装饰器：142 处；`skipif`：35 处；`importorskip`：56 处
-- marker 出现次数：`cuda`×10、`ddp`×15、`filterwarnings`×1、`integration`×46、`parametrize`×142、`skipif`×35、`slow`×13、`unit`×281、`xfail`×1
+- 测试文件：181 个 `test_*.py`
+- `def test_`：1847 条；`parametrize` 装饰器：161 处；`skipif`：35 处；`importorskip`：56 处
+- marker 出现次数：`cuda`×10、`ddp`×15、`filterwarnings`×1、`integration`×47、`parametrize`×161、`skipif`×35、`slow`×14、`unit`×294、`xfail`×1
 
 > 收集数公式：功能参数化展开需运行 pytest 才能精确；本清单只提供静态可复算项，最终数字以 `docs/todo/status.md` 与 CI 产物为准。
 

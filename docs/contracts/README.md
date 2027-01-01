@@ -38,6 +38,10 @@
 | `DATA` | `03-data.md` | `Sample` / `BaseDataset` / transforms / DVX v2 spec / parsers / split / manifest / conversion / collate / presets |
 | `MOD`、`TRAIN`、`MET`、`INF`、`EXP`、`TOOL` | `04`–`09` | 模型 / 训练 / 指标 / 推理 / 导出 / CLI |
 | `RET` | `10-retrieval.md` | S1-R：`embedding_model`、内置 retrieval 任务/配置、评价/校准、四函数/精确索引/CLI、向量导出 |
+| `MPKG` | `11-model-package-runtime.md` | S2：只读模型包 v1（清单字段、摘要、严格 JSON/路径安全、资源与类别 JSON、依赖、校验样例） |
+| `DVXR` | `11-model-package-runtime.md` | S2：独立 `dvx_runtime` 公共 API、错误模型、`rgb_stretch/v1`、结果 schema v1、图外解码、独立 CLI |
+| `BLD` | `11-model-package-runtime.md` | S2：构包器参数/五类路线/图输入名/权重信任/校验与发布边界 |
+| `S2` | `11-model-package-runtime.md` | S2：交付隔离、支持矩阵、干净环境与不承诺项、验收/同分口径、许可与固定 seed 新权重边界 |
 
 **跨文件引用**：引用他文件的 C-ID 时同时给出文件路径（如 `01-config.md` 的 `C-CFG-07`），不假设 ID 全局唯一；`DR-*` / `ADR-*` / `BUG-*` / `LIM-*` 才是全局稳定 ID。代码注释引用规则只用稳定 ID，不写章节号。
 
@@ -87,6 +91,7 @@
 - **配置键**：schema 白名单 + 默认配置提供键 + 入口实际消费键（`01-config.md`）。
 - **异常**：`dvisionix.errors.__all__` 的异常类与 raise 语义（[00-conventions.md](00-conventions.md)）。
 - **数据规格**：`dvx_dataset.yaml` v1 字段与合法组合（[03-data.md](03-data.md)）。
+- **S2 模型包与独立运行端**：`dvx_runtime.load/Session/describe/run/predict/close`、`DVXRuntimeError`、`python -m dvx_runtime describe|verify|predict`、`dvx_prediction`/`dvx_verification` schema v1、只读模型包 v1 与 `tools/build_model_package.py`（`11-model-package-runtime.md` `C-MPKG-*`/`C-DVXR-*`/`C-BLD-*`/`C-S2-*`）。独立发行物不属于 `dvisionix*` 命名空间；`_inventory.md` 不扫描 `runtime/python/`，其 API/CLI 由该契约人工维护（见该文件 §9）；`C-S2-01`…`C-S2-05` 自 task-60 起由 `check_docs` 索引/校验（C-ID 正则含数字域名）。
 
 **P2 后新增/变更的公开对象（已立约）**：
 
@@ -106,6 +111,7 @@
 | S1-T 共享装配（`train_from_config`/`evaluate_from_config`）、`Trainer.evaluate`、扩展 DDP/来源/评估边界 | `dvisionix.assembly`、`dvisionix.training.trainer` | `05-training.md` `C-TRAIN-17`、`DR-TRAIN-15` |
 | S1-T CLI：`--plugin`（train/evaluate/infer/export）、新增 `tools/evaluate.py`、`allowed_task_types` 配置校验 | `tools/{train,evaluate,infer,export}.py`、`dvisionix/config` | `09-tools-cli.md` `C-TOOL-11`、`01-config.md` `C-CFG-06` |
 | S1-R R1/R2：内置 retrieval/`embedding_model`、候选与三套指标/校准、四函数/索引、受信内置向量导出、`PreprocessSpec.extra`；R2 `identity_batch`、`metric`/`joint` 与训练侧 ignore（R1/R2 已按获批范围独立通过） | `dvisionix/retrieval/**`、`training/tasks/retrieval.py`、`models/embedding.py`、`assembly.py`、`tools/{retrieval,evaluate,export}.py`、`inference/preprocess.py` | `10-retrieval.md` `C-RET-01`…`C-RET-07`、`08-export.md` `C-EXP-06/10`、`09-tools-cli.md` `C-TOOL-03/04/11/12` |
+| S2 模型包 v1 与独立运行端（切片 1：分类/检索已实现并自测、补充审查 task-61 PASS（仅切片 1）；切片 2：检测/分割/多任务实现与执行者自测已交付（运行端 **351 passed**（task-68 后；历史 330/343）；构包器 **192 passed**（task-67 后；历史 142）+ 主打包 **7 passed**，构包链测试用 stub verify），task-65 NEEDS_CHANGES → task-66/67/68 修复 → task-69 差异复审 PASS（仅 task-66/67 范围），P3-3 由 task-70 修复；真实五类干净环境 task-59 已完成；**最终独立验收 task-71 已完成（reviewer-6，2027-01-01，PASS；0 P0/P1/P2；3 项 P3 由 lead 记录处置；未验证项见报告）；未授权发布、未发布**） | `runtime/python/**`（独立 `dvx-runtime` 发行物）、`tools/build_model_package.py`、`tools/_s2_package/**` | `11-model-package-runtime.md` `C-MPKG-01`…`C-MPKG-06`、`C-DVXR-01`…`C-DVXR-06`、`C-BLD-01`…`C-BLD-04`、`C-S2-01`…`C-S2-05` |
 
 不立约：`_` 前缀属性/函数、模块内部辅助、docstring 示例、未导出的实现细节——可随重构变化；但一旦被文档/示例引用，就必须在对应模块契约登记（先补契约再改文档）。
 
@@ -122,6 +128,8 @@
 - **来源**：`tools/gen_docs_inventory.py` 从运行时代码 + AST 生成——注册表键（`Registry.keys()`）、包级 `__all__`、CLI 参数（AST）、异常族与 raise 统计、schema 白名单/默认 YAML 键、测试口径；`--check` 用于 CI 漂移检查（不一致即失败）。
 - **作用**：回答「有没有漏写契约」；`tools/gen_docs_inventory.py --check` 只做**清单漂移检查**（生成结果与 `_inventory.md` 是否一致）。
 - **已知缺口（`BUG-075` open）**：`check_docs.py` 目前**未实现**「inventory 条目 → 契约文档覆盖」的机器校验（只校验 ID/链接/索引/元信息/文档-实现口径）；「inventory 逐项能在契约中找到」暂时只能人工评审/抽查，不能声称已由门禁保证。
+- **S2 独立运行端不在生成器扫描范围**：`gen_docs_inventory.py` 扫描 `dvisionix/**`、`tools/*.py` 与 `tests/test_*.py`；`runtime/python/` 不是 `dvisionix` 子包，其公共 API/CLI/结果 schema 由 `11-model-package-runtime.md` 的 `C-DVXR-*` 人工维护，`runtime/python/tests`（7 个 `test_*.py`/**351 passed**（task-68 后；历史 330/343））也不计入 `tests/` 统计；是否扩展生成器由负责人另行决定。
+- **S2 `C-S2-*` 已纳入 `check_docs` ID 索引（task-60 修复）**：lead 决策将 C-ID 正则统一为 `C-[A-Z][A-Z0-9]*-\d{2}`（`ID_PATTERNS` 与两处定义/引用正则一致），`C-S2-01`…`C-S2-05` 与 `C-MPKG-*`/`C-DVXR-*`/`C-BLD-*` 共 21 条 C-ID 均被索引并校验引用；全仓稳定 ID 实测 **414**、未知引用 0（修复只新增匹配这 5 条，无其他误匹配）。回归测试 `tests/test_tools/test_check_docs_ids.py`；人工核对说明已不再适用（见 `11-model-package-runtime.md` §9）。
 - **边界**：inventory 只证明「存在」，不证明「行为正确」；签名/默认值/异常仍以本目录文字为准。计数以运行时实测为唯一口径（**不能数装饰器行数**：循环注册与双键会让静态计数失真）。
 
 ## 6. P2 批次后的已知缺口与契约归属（open）

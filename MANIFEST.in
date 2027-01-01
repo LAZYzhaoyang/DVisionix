@@ -12,6 +12,8 @@ prune tests
 prune docs
 prune .github
 prune tools
+# S2 独立运行端项目（dvx-runtime）不属于主发行物；主 wheel 发现范围亦不含它。
+prune runtime
 
 include LICENSE
 include README.md

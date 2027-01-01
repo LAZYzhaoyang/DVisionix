@@ -1,11 +1,11 @@
 # 导出与部署（用户指南）
 
-> 状态: 生效
+> 状态: 生效（§7 S2 独立运行端/模型包为实施中：切片 1 分类/检索已实现并自测、补充审查 task-61 PASS（仅切片 1）；切片 2 检测/分割/多任务实现与执行者自测已交付（运行端 351 passed、构包器 192 passed + 主打包 7 passed），task-65 NEEDS_CHANGES → task-66/67/68 修复 → task-69 差异复审 PASS（仅 task-66/67 范围），P3-3 由 task-70 修复；真实五类干净环境 task-59 已完成；最终独立验收 task-71 已完成（reviewer-6，2027-01-01，PASS；0 P0/P1/P2；3 项 P3 由 lead 记录处置）；未授权发布、未发布）
 > 受众: user
 > 更新触发: 修改导出接口（`BaseExporter`/`EXPORTERS`/`ExportResult`/`VerifyReport`）、`tools/export.py` 参数/产物/退出码、sidecar 或 ONNX metadata 格式、后端与校验语义、部署能力边界时（改 `dvisionix/export/**`、`tools/export.py`、`tools/train.py::export_best_onnx` 必须同步本页）
-> 相关: [contracts/08-export.md](../contracts/08-export.md)（C-EXP-01–C-EXP-12）、[contracts/07-inference.md](../contracts/07-inference.md)（`PreprocessSpec`）、[decisions/0008-export-system-and-return-types.md](../decisions/0008-export-system-and-return-types.md)、[domain/artifact-contract.md](../domain/artifact-contract.md)、BUG-042、BUG-045、BUG-046、BUG-053、LIM-003、LIM-004、LIM-012、LIM-017、LIM-018、LIM-020、[todo/bugs.md](../todo/bugs.md)、[todo/unimplemented.md](../todo/unimplemented.md)
+> 相关: [contracts/08-export.md](../contracts/08-export.md)（C-EXP-01–C-EXP-12）、[contracts/07-inference.md](../contracts/07-inference.md)（`PreprocessSpec`）、[decisions/0008-export-system-and-return-types.md](../decisions/0008-export-system-and-return-types.md)、[domain/artifact-contract.md](../domain/artifact-contract.md)、BUG-042、BUG-045、BUG-046、BUG-053、LIM-003、LIM-004、LIM-012、LIM-017、LIM-018、LIM-020、LIM-024、[contracts/11-model-package-runtime.md](../contracts/11-model-package-runtime.md)、[decisions/0021-model-package-runtime.md](../decisions/0021-model-package-runtime.md)、[todo/bugs.md](../todo/bugs.md)、[todo/unimplemented.md](../todo/unimplemented.md)
 
-本页讲 ONNX 导出、一致性校验与**当前真实的部署边界**。请先读一句话结论：**导出的是 `forward` 的原始输出，不含 decode/NMS/阈值；本项目不提供 ONNX/TensorRT 运行时推理、量化与 FP16**（LIM-004、LIM-012、LIM-018）。部署端要自己实现后处理。
+本页讲 ONNX 导出、一致性校验与**当前真实的部署边界**。请先读一句话结论：**导出的是 `forward` 的原始输出，不含 decode/NMS/阈值；主包不提供 ONNX/TensorRT 运行时推理、量化与 FP16**（LIM-004、LIM-012、LIM-018）；**S2 另提供独立 `dvx-runtime` + 只读模型包 v1（本机 Linux x86-64 / Python 3.11 / ORT CPU FP32），五类（分类/检测/分割/多任务/检索）已实现并交付执行者自测（运行端 351 passed、构包器 192 passed + 主打包 7 passed（构包链测试用 stub verify）），真实五类干净环境 task-59 已完成（最终 wheel `05f12035…3692`、7 个真实包、PT↔ORT 7/7、CLI 7/7、拒绝矩阵 78/78 + 14/14；未验证项见报告）；最终独立验收 task-71 已完成（reviewer-6，2027-01-01，PASS；获批范围；0 P0/P1/P2；3 项 P3 由 lead 记录处置），未授权发布、未发布、不进入主包依赖**（见 §7、LIM-024）。部署端要自己实现后处理；旧路径行为不变。
 
 ## 1. 你能做什么
 
@@ -17,7 +17,7 @@
 | 训练结束自动导出 | `training.export_best_onnx: true` | 产出 `best.onnx` + `best.onnx.json` |
 | 注册新导出格式 | `@EXPORTERS.register(name=...)` + `BaseExporter` | 扩展点；当前只有 `onnx` 可用、`tensorrt` 为占位 |
 
-**不适用**：TensorRT 引擎构建/校准/序列化（LIM-003）；ONNX/TensorRT 运行时推理（LIM-004）；INT8/FP16 量化（LIM-018）；端到端批处理与吞吐（LIM-017）；把 decode/NMS 导进图里（LIM-012，导出只导 `forward`）。
+**不适用（主包）**：TensorRT 引擎构建/校准/序列化（LIM-003）；主包 ONNX/TensorRT 运行时推理（LIM-004；独立 `dvx-runtime` 见 §7，五类已实现；获批范围最终独立验收 PASS（task-71））；INT8/FP16 量化（LIM-018）；端到端批处理与吞吐（LIM-017）；把 decode/NMS 导进图里（LIM-012，导出只导 `forward`）。
 
 > **S1-R 检索向量导出（R1）**：`task_type: retrieval` + 配置 `export: {entry: embed}` 可由本入口导出唯一输出 `embedding`（输入 `image`），不含训练 head/类别分数/阈值/索引；sidecar 保留原结构并在 `preprocess.extra`/`extra` 追加完整预处理描述/指纹、特征空间和实际权重 provenance。仅内置受信 retrieval 计划可执行；外部插件拒绝路径与旧任务导出不变；完整 Trainer checkpoint 仍需 `--trusted`。详见 [16-retrieval.md](16-retrieval.md) 与 [10-retrieval.md](../contracts/10-retrieval.md)。
 
@@ -205,7 +205,7 @@ for item in report.outputs:
 | 限制 | 现状 / 影响 | 关联 |
 |---|---|---|
 | TensorRT 未实现 | 只有扩展点占位，`export()` 抛 `NotImplementedError`；无引擎构建/校准/序列化 | LIM-003、C-EXP-10 |
-| ONNX/TensorRT 运行时推理缺失 | 仓库内只有 PyTorch 前向；要推理请自行用 onnxruntime/TensorRT 加载导出文件 | LIM-004 |
+| 主包无 ONNX/TensorRT 运行时推理 | 主包只有 PyTorch 前向；要推理请自行用 onnxruntime/TensorRT 加载导出文件；S2 独立 `dvx-runtime` 五类已实现（执行者自测；真实五类干净环境 task-59 已完成；最终独立验收 task-71 已完成（reviewer-6，2027-01-01，PASS；获批范围）），未授权发布、不进入主包依赖 | LIM-004、LIM-024 |
 | 无量化 / FP16 | 只导出 float32 图；无 INT8/FP16、无校准流程 | LIM-018 |
 | 无批处理/吞吐能力 | 单图导出/校验；批量吞吐基准与优化未实现 | LIM-017 |
 | dynamo 依赖与动态轴 | 需手动装 `onnxscript`（未进 extras）；不支持 `dynamic_axes` | LIM-020、C-EXP-06 |
@@ -218,10 +218,54 @@ for item in report.outputs:
 | 失败可能留半成品 | 无原子写/清理承诺；`--verify` 失败时文件仍写出 | C-EXP-11 |
 | 工具覆盖缺口 | `benchmark` 零测试、`tools/` 不在覆盖率门禁（`BUG-073` open）；导出 CLI 的异常统一捕获未覆盖（`TD-049`） | BUG-073 |
 
-## 7. 相关文档
+## 7. S2 独立运行端与只读模型包 v1（五类实现与集成证据已交付；最终独立验收 task-71 已完成（reviewer-6，2027-01-01，PASS；获批范围；0 P0/P1/P2；3 项 P3 由 lead 记录处置）；未授权发布、未发布）
+
+> **状态（2027-01-01 更新）**：S2 契约 **v2 已批准**（模型包/结果 schema v1）；**切片 1（分类/检索）已实现并自测，切片 1 补充审查 task-61 PASS（仅切片 1，不替代最终验收）；切片 2（检测/分割/多任务）实现与执行者自测已交付（运行端 351 passed（task-68 后；历史 330/343）；构包器 192 passed（task-67 后；历史 142）+ 主打包 7 passed，构包链测试用 stub verify），切片 2 提前独立审查 task-65 NEEDS_CHANGES（1 P1 + 3 P3）→ task-66/67/68 修复 → task-69 差异复审 PASS（仅 task-66/67 范围），P3-3 由 task-70 修复；独立 PT 参考 task-63 已完成校验（校验 passed、11 边界用例 passed；旧 PT 一处 FP32 同分顺序差异按契约记录）；真实五类干净环境 task-59 已完成（最终 wheel `05f12035…3692`、7 个真实包、PT↔ORT 7/7、CLI 7/7、拒绝矩阵运行端 78/78 + 构包器 14/14、性能仅观测；未验证项见报告）；最终独立验收 task-71 已完成（reviewer-6，2027-01-01，PASS；0 P0/P1/P2；3 项 P3 由 lead 记录处置；未验证项见报告 `delivery-evidence/S2/review/final/task-71-s2-final-review.md`）；未授权发布、未发布、全部改动仍在工作树（未 commit/push/publish/tag）**。本节说明已批准契约与当前五类可用闭环；完整语义见 [11-model-package-runtime.md](../contracts/11-model-package-runtime.md)，决策/边界见 [ADR-0021](../decisions/0021-model-package-runtime.md)。
+
+**是什么**：独立 `dvx-runtime` wheel（导入 `dvx_runtime`；Linux x86-64 / CPython 3.11 / ORT CPU FP32）消费只读模型包 v1（`manifest.json`、`checksums.json`、`graphs/model.onnx`、按需 `resources/classes.json`、`verification/`），提供 `load/describe/run/predict/close` 与 `python -m dvx_runtime describe|verify|predict`；结果 schema `dvx_prediction`/`dvx_verification` v1，**不是旧 `Results`**，不替换旧导出/sidecar/infer/检索。运行端只用标准库、NumPy、`opencv-python-headless==5.0.0.93`、`onnxruntime` CPU；不导入 torch/torchvision/dvisionix/onnx/Pillow，不安装两个 OpenCV 发行物（GUI 版被拒绝）。
+
+**当前可用性（2027-01-01 更新；执行者自测 + task-65/66/67/68/69 修复闭环 + task-59 五类干净环境证据 + task-71 最终独立验收 PASS（获批范围））**：
+
+| 任务 | 状态 | 说明 |
+|---|---|---|
+| `classification` | 已实现、执行者自测 + 补充审查 PASS + task-59 干净环境证据 | 构包 → 移位 → 干净无 torch venv `describe`/`verify`/`predict`（task-59 真实包 PT↔ORT 7/7 覆盖） |
+| `retrieval` | 已实现、执行者自测 + 补充审查 PASS + task-59 干净环境证据 | 入口 `embed`；只输出向量与 `feature_space`，排序在验收端核对（task-59：范数/余弦/Top-3 通过） |
+| `detection`、`segmentation`、`multi_task_classification` | 已实现、执行者自测 + task-59 干净环境证据 | 检测 `yolo_ltrb_nms`、分割 `semantic_argmax_nearest`、多任务 `routed_softmax_topk`；task-66 修复符号输出维（segmentation load/verify/predict 真实包通过）、task-67 阈值结构化 `BuildError`、task-68 YOLO 测试补强；运行端 351 passed、构包器 192 + 主打包 7 passed（构包链测试用 stub verify）；task-59 七包（含空检测/显式阈值）PT↔ORT 7/7、CLI 7/7、拒绝矩阵运行端 78/78 + 构包器 14/14；**未验证项见 task-59 报告与 task-71 报告；获批范围已最终独立验收 PASS（task-71）** |
+
+**构包（源码侧；需要干净运行端绑定）**：
+
+```bash
+# 干净运行端 venv 已装同版本 dvx-runtime（锁见 runtime/python/locks/linux-x86_64-cp311.txt）
+export DVX_RUNTIME_PYTHON=/path/to/clean-venv/bin/python   # 唯一绑定的干净解释器；缺失/不干净即拒绝，不跳过 verify
+
+# 分类：--classes 必填（UTF-8 JSON，{"classes": [...]}，非空/不重名/长度=C）
+python tools/build_model_package.py --config <cfg> --checkpoint <pt> --output <new-dir> --classes <classes.json>
+# 检索：禁传 --classes；配置须 export.entry: embed
+python tools/build_model_package.py --config <cfg> --checkpoint <pt> --output <new-dir>
+
+# 完整 Trainer checkpoint 才加 --trusted（仅表示反序列化信任，不授予分发权）；默认只接受纯权重 state_dict
+```
+
+- 构包器只消费权重、不训练/不下载/不导入插件；前四类 `--classes` 必填、检索禁传；五类路线自切片 2 起全部放行（检测/分割/多任务 `--classes` 分别为单表/单表/`heads` 有序头表；仍拒绝非代表变体）；输出必须是不存在的新目录（拒绝覆盖、失败不遗留可误用包）；成功 stdout 恰一行 JSON（`verified=true`），失败 stdout 为空、诊断走 stderr；退出码成功 0、参数 2、构包/校验/发布失败 1；`_run_runtime_verify` 对 `None`/不完整结果 fail-closed。图均显式 `input_names=["image"]`、opset 17、trace、动态 batch、raw forward；检索 `export.entry: embed`。
+
+**运行（干净 venv；无 torch/训练库）**：
+
+```bash
+python -m dvx_runtime describe <package-dir>     # 完整 manifest JSON（不加包装）
+python -m dvx_runtime verify <package-dir>       # 逐条黄金样例；全部通过才 passed=true
+python -m dvx_runtime predict <package-dir> <img...> --batch-size 4 [--tasks ...] [--output out.json]
+```
+
+- 退出码：成功 0；包/依赖/执行/校验/路由/文件操作失败 1；用法/参数错误 2。失败 stdout 为空、诊断仅 stderr。`--output` 原子且不覆盖（父目录须已存在）；`--tasks` 仅多任务、每图恰一个头名、按整个请求对位；`--batch-size` 限整数 1–4。
+- 结果字段/阈值/并列/空结果/五类路线与稳定次键见契约 `C-DVXR-04`/`C-DVXR-05`；运行端只做已声明预处理与图外解码，不暗改阈值/不重排/不补空头。模型包是只读数据（不解压、不联网、不执行包内代码）；摘要只做完整性与可复现绑定，**不是签名、来源信任或沙箱**。
+
+**边界（务必）**：本机 Linux x86-64 / CPython 3.11 / CPU FP32 实测；Windows/macOS、其他架构或 3.11 补丁版本、C++、GPU/TensorRT、低精度、动态 H/W、实例/全景/提示/视频/状态、检索库管理、工业效果、性能门槛与完整 AC-07 均不承诺（性能只报告）。第三方数据/权重许可与固定 seed（7）新生成权重边界见契约 `C-S2-05`（COIL-20 无专属许可记录；COCO8/COCO8-Seg 文档 CC BY 4.0、ZIP 内 GPLv3、YAML 含 AGPL-3.0，仅本地只读、不认定再分发权；第三方数据/派生权重不入仓库/包/发布物）。**已知未验证**：最终独立验收 task-71 已完成（reviewer-6，2027-01-01，PASS；获批范围；0 P0/P1/P2；3 项 P3 由 lead 记录处置；未验证项见报告 `delivery-evidence/S2/review/final/task-71-s2-final-review.md`；task-69 仅复审 task-66/67 修复范围、未含 task-68 且未独立复核 task-59 证据为历史记录，已由 task-71 复核）；真实第三方图 PT/ORT 重算（task-59 真实图仅运行端 B=1/B=4 smoke）、运行端预处理中间张量无公开导出入口、detection tie 完整候选重放沿用 task-63、性能仅一次观测且无门槛、`writer.build_preprocess_block` 直接传入巨大 mean/std 相邻未修点与 `max_detections`/`topk_per_level`/`strides` 巨大整数既有语义、task-68 等价不可观测变体、并发/断电发布压力、完整 `tests/` 全量/覆盖率/CI（执行者证据见 `delivery-evidence/S2/`、`delivery-evidence/S2/docs/closeout/REPORT.md` 与 `delivery-evidence/S2/docs/final-sync/REPORT.md`）。**已记录的 P3 处置（lead）**：P3-1 接受（task-59 `builder.s2_package_tools_dir` 摘要含 `__pycache__/*.pyc`；不修改旧证据；工作树 S2 缓存已清理）；P3-2 接受（task-59 wheel METADATA 长描述冻结在 2026-12-31 22:04；发布/对外分发前若获授权从最终 `runtime/python` 重建 wheel 并更新哈希/证据）；P3-3 已由 task-72 时效更新关闭。**不宣称 S2 完成、完整 AC-07 或可发布（未授权发布、未 commit/push/publish/tag）。**
+
+## 8. 相关文档
 
 - [contracts/08-export.md](../contracts/08-export.md)：导出体系完整 API、metadata/sidecar 与 CLI 契约（C-EXP-01–C-EXP-12）
 - [contracts/07-inference.md](../contracts/07-inference.md)：`PreprocessSpec`/`PreprocessMeta`（sidecar `preprocess` 的语义）
 - [decisions/0008-export-system-and-return-types.md](../decisions/0008-export-system-and-return-types.md)：导出体系与返回类型变更；[domain/artifact-contract.md](../domain/artifact-contract.md)（DR-ART-07）
 - [12-inference.md](12-inference.md)（PyTorch 推理链路）、[15-troubleshooting.md](15-troubleshooting.md)
 - [todo/unimplemented.md](../todo/unimplemented.md)、[todo/bugs.md](../todo/bugs.md)
+- S2：[11-model-package-runtime.md](../contracts/11-model-package-runtime.md)（`C-S2-*`/`C-MPKG-*`/`C-DVXR-*`/`C-BLD-*`）、[ADR-0021](../decisions/0021-model-package-runtime.md)、[status.md §3.7](../todo/status.md)、`LIM-024`

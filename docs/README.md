@@ -22,6 +22,7 @@
 ## 1. 阅读路径
 
 - **下一阶段实现团队**：[需求基线](requirements.md) → [架构与实施交接](architecture/05-next-stage.md) → [决策取舍](decisions/0016-next-stage-boundaries.md) → [现有架构](architecture/00-overview.md) / [模型规则](domain/model-dev-rules.md) / [契约](contracts/README.md) → [能力边界](todo/unimplemented.md) / [路线图](todo/roadmap.md)。目标设计不覆盖现行实现与契约。
+- **S2 模型包 / 独立运行端（实施中；获批范围最终独立验收 PASS（task-71，reviewer-6，2027-01-01；0 P0/P1/P2；3 项 P3 由 lead 记录处置）；切片 1 分类/检索已实现并自测、补充审查 task-61 PASS（仅切片 1）；切片 2 检测/分割/多任务实现与执行者自测证据已交付（运行端 **351 passed**（task-68 后；历史 330/343）；构包器 **192 passed**（task-67 后；历史 142）+ 主打包 **7 passed**，构包链测试用 stub verify），切片 2 提前独立审查 task-65 **NEEDS_CHANGES**（1 P1 + 3 P3）→ task-66/67/68 修复 → task-69 差异复审 **PASS（仅 task-66/67 修复范围）**，P3-3 由 task-70 修复；独立 PT 参考 task-63 已完成校验；真实五类干净环境 task-59 已完成（未验证项见报告）；**最终独立验收 task-71 已完成（reviewer-6，2027-01-01，PASS；0 P0/P1/P2；3 项 P3 由 lead 记录处置；未验证项见报告）**；未授权发布、未发布）**：[S2 契约](contracts/11-model-package-runtime.md) → [ADR-0021](decisions/0021-model-package-runtime.md) → [部署指南](guides/13-export-deployment.md) → [status §3.7](todo/status.md) → `delivery-evidence/S2/`（仓外证据）。[S2 契约](contracts/11-model-package-runtime.md) 是仓库内规范性文本；仓外 `S2-CONTRACT-REVIEW.md` v2 为 2026-12-31 已批准基线（批准记录见 `DELIVERY-PLAN.md`）；模型包/结果 schema 为 v1。
 - **Agent（改代码前）**：根 [AGENTS.md](../AGENTS.md) → 本索引 → `contracts/00-conventions.md` → `domain/README.md` → `todo/status.md` → 按第 3 节「改代码同步矩阵」读对应文档。
 - **新维护者**：`architecture/00-overview.md` → `01-module-map.md` → `02-data-flow.md` → `03-training-runtime.md` → `04-quality-gates.md` → 本索引。
 - **使用者**：`guides/01-installation.md` → `guides/02-quickstart.md` → 按任务读 `guides/04-datasets.md` / `05-training.md` / `08-10` / `12-inference.md` / `13-export-deployment.md`。
@@ -69,6 +70,7 @@
 | `08-export.md` | agent | `BaseExporter`/`EXPORTERS`/`ExportResult`/`VerifyReport`/metadata/sidecar | 导出 API 变化时 | 生效 |
 | `09-tools-cli.md` | agent | CLI（含 S1-T `evaluate` 与 S1-R `retrieval`）的参数、退出码、产物、错误契约、`--plugin`/`--trusted` | CLI 变化时 | 生效 |
 | [10-retrieval.md](contracts/10-retrieval.md) | agent / 维护者 | S1-R：`embedding_model`、内置 retrieval 任务/配置、三套评价与校准、四函数/精确索引/CLI、向量 ONNX 导出与 provenance/兼容规则；R2 `identity_batch`、`metric`/`joint` 与训练 ignore | 检索 API/行为/索引/导出变化时 | 生效（R1、R2 已按获批范围独立通过；仅 AC-04、AC-07 向量子集、AC-08 与 REQ-R01–03/T04/X01/X04 获批范围） |
+| [11-model-package-runtime.md](contracts/11-model-package-runtime.md) | agent / 维护者 | S2：只读模型包 v1（字段/校验/路径安全/资源/依赖/样例）、独立 `dvx_runtime` API/CLI/退出码/结果 schema v1、构包器参数/权重信任/`input_names=["image"]`/五类路线、支持矩阵/平台/干净环境、许可与固定 seed 新权重边界、符号输出维运行时语义与已知限制 | 模型包 v1 字段/校验、运行端 API/CLI/结果、构包器路线或权重信任、支持矩阵/干净环境/许可口径变化时 | 生效（S2 契约 v2 已批准：2026-12-31 负责人确认；模型包/结果 schema v1；切片 1（分类/检索）已实现并自测、补充审查 task-61 PASS（仅切片 1，不替代最终验收）；切片 2（检测/分割/多任务）实现与执行者自测已交付（运行端 **351 passed**；构包器 **192 passed** + 主打包 **7 passed**，构包链测试用 stub verify），task-65 NEEDS_CHANGES → task-66/67/68 修复 → task-69 差异复审 PASS（仅 task-66/67 范围），P3-3 由 task-70 修复；真实五类干净环境 task-59 已完成；最终独立验收 task-71 已完成（reviewer-6，2027-01-01，PASS；0 P0/P1/P2；3 项 P3 由 lead 记录处置；未验证项见报告）；未授权发布、未发布） |
 | `_inventory.md` | agent | **自动生成**：注册表键、公开导出、CLI、异常、配置键、测试口径（`python tools/gen_docs_inventory.py`） | 代码变化后重新生成；CI 用 `--check` 校验漂移 | 生效（自动生成） |
 
 ### 2.4 `docs/domain/` — 领域规则与隐性契约（`DR-xxx`）
@@ -109,6 +111,7 @@
 | [0018-single-dvx-v2-switch.md](decisions/0018-single-dvx-v2-switch.md) | maintainer/实现团队/agent | S1-D 单一 DVX v2 读取、v1 规格/reader/下标 `SplitResult` 退场、公开投影与 manifest/转换语义、回退方式（2026-12-29 按 S1-D 选择 A 与 lead 切换授权实施；S1-D 获批 A 范围已独立通过：AC-03 身份/划分/三路子集与 AC-08 例外，证据包 `delivery-evidence/S1/D/review/S1-D-r7-task19-final-review.md`；不表示完整 AC-03/AC-08、S1-T/R、真实数据 baseline 或发布） | 决策状态、关联契约或回滚条件变化时 | 生效 |
 | [0019-s1t-explicit-task-extensions.md](decisions/0019-s1t-explicit-task-extensions.md) | maintainer/实现团队/agent | S1-T 显式任务扩展、共享装配、`extensions.json` 来源/恢复绑定、安全权重复评与范围边界（2026-12-29 按 S1-T 批准方案实施；S1-T / AC-01 已批准范围已通过 task-22 最终独立审查（r2，证据包 `delivery-evidence/S1/T/review/S1-T-r2-task23-final-review.md`；r1 两项 P2 关闭），不表示完整 AC、S1-R、真实数据/工业效果或发布通过） | 决策状态、关联契约或回滚条件变化时 | 生效 |
 | [0020-s1r-retrieval.md](decisions/0020-s1r-retrieval.md) | maintainer/实现团队/agent | S1-R 图像检索：内置受信 retrieval 任务、`embedding_model`、v2 身份/协议、候选/三套指标/独立校准、精确索引与受信内置向量导出；R2 `identity_batch`/`metric`/`joint`（R1、R2 已按获批范围独立通过（task-29 最终报告 `delivery-evidence/S1/R/review/S1-R-r2-final-review.md`）；不表示完整 AC-07、C++/DAG/向量数据库/S2、GPU/DDP、训练内自动导出、真实数据效果或发布） | 决策状态、检索范围/契约或回滚条件变化时 | 生效 |
+| [0021-model-package-runtime.md](decisions/0021-model-package-runtime.md) | maintainer/实现团队/agent | S2 模型包 v1 与独立 Python ORT 运行端：独立 `dvx-runtime`/只读包 v1/结果 schema v1、五类路线与图外解码、构包器/权重信任、干净环境与哈希锁、OpenCV headless 选型偏差、许可与固定 seed 新权重边界（2026-12-31 负责人确认四项；切片 1（分类/检索）已实现并自测、补充审查 task-61 PASS（仅切片 1）；切片 2（检测/分割/多任务）实现与执行者自测已交付（运行端 **351 passed**（task-68 后；历史 330/343）；构包器 **192 passed**（task-67 后；历史 142）+ 主打包 **7 passed**，构包链测试用 stub verify），task-65 NEEDS_CHANGES → task-66/67/68 修复 → task-69 差异复审 PASS（仅 task-66/67 范围），P3-3 由 task-70 修复；真实五类干净环境 task-59 已完成；最终独立验收 task-71 已完成（reviewer-6，2027-01-01，PASS；0 P0/P1/P2；3 项 P3 由 lead 记录处置）；未授权发布、未发布） | 决策状态、S2 范围/契约或回滚条件变化时 | 生效 |
 
 ### 2.6 `docs/guides/` — 用户使用文档
 
@@ -126,7 +129,7 @@
 | `10-task-classification-multitask.md` | user | 分类 + margin 头 + 多任务 + SimCLR/线性评估 | 对应任务变化时 | 生效 |
 | `11-model-zoo.md` | user | 骨干/颈部/头/检测器清单、选型建议、lite 标注 | 组件增删时 | 生效 |
 | `12-inference.md` | user | Preprocess/Results/Predictor/CLI/已知限制 | 推理链路变化时 | 生效 |
-| `13-export-deployment.md` | user | 导出体系、CLI、ONNX 校验、部署现状与缺口 | 导出/部署变化时 | 生效 |
+| `13-export-deployment.md` | user | 导出体系、CLI、ONNX 校验、部署现状与缺口；S2 独立 `dvx-runtime`/模型包 v1 用法与边界（实施中：五类已实现并执行者自测；task-65 NEEDS_CHANGES → task-66/67/68 修复 → task-69 差异复审 PASS（仅 task-66/67 范围），P3-3 由 task-70 修复；真实五类干净环境 task-59 已完成；最终独立验收 task-71 已完成（reviewer-6，2027-01-01，PASS；0 P0/P1/P2；3 项 P3 由 lead 记录处置）；未授权发布） | 导出/部署变化时 | 生效 |
 | `14-metrics-and-logging.md` | user | 指标/组合/预设 + 日志/JSONL/TensorBoard/history | 指标或日志变化时 | 生效 |
 | `15-troubleshooting.md` | user | 常见错误表、FAQ、口径陷阱（整合各文档「已知限制」） | 新问题沉淀时 | 生效 |
 | [16-retrieval.md](guides/16-retrieval.md) | user | R1/R2 图像检索链路：配置、训练/恢复/三套复评、提取/比对/精确索引/查询、向量 ONNX/ORT 对照与限制 | 检索入口/配置/产物变化时 | 生效（R1/R2 已按获批范围独立通过） |
@@ -186,6 +189,8 @@
 | `dvisionix/utils/AGENTS.md` | 设备与日志工具 | 工具 API 变化时 | 生效 |
 | `tools/AGENTS.md` | CLI 与仓库检查脚本 | 新增/修改 CLI 时 | 生效 |
 | `tests/AGENTS.md` | 测试组织与 markers | 测试规范变化时 | 生效 |
+| `runtime/python/AGENTS.md` | 独立 `dvx-runtime` 运行端 | 运行端 API/CLI/结果或边界变化时 | 生效 |
+| `runtime/python/tests/AGENTS.md` | 运行端测试套件 | 运行端夹具/门禁变化时 | 生效 |
 | `configs/AGENTS.md` | 官方配置与模板 | 配置结构变化时 | 生效 |
 
 ## 3. 维护规则
@@ -199,6 +204,7 @@
 | 注册组件增删 / 改名 | `architecture/01-module-map.md` + `contracts/_inventory.md`（重生成）+ `guides/11-model-zoo.md` + `todo` |
 | 行为 / 指标 / loss / 标签语义 | 一条 ADR + `CHANGELOG` + `contracts/*` + `domain/*` + `todo/bugs.md`（若为修复） |
 | CLI 参数 / 退出码 / 产物 | `contracts/09-tools-cli.md` + `domain/artifact-contract.md` + `guides/*` + `CHANGELOG` |
+| 模型包 v1 / 独立 `dvx-runtime` / 结果 schema / 运行依赖锁 | `contracts/11-model-package-runtime.md` + `guides/13-export-deployment.md` + `CHANGELOG` + `todo/status.md` + `ADR-0021`（不隐式改 CI/发布） |
 | 目录结构 / 分层 / 门禁 | `architecture/01|04` + `AGENTS.md` + `architecture/layers.yaml` + 根 `README.md` |
 | 修复缺陷 | `todo/bugs.md` 状态；若行为变化追加 ADR/CHANGELOG |
 | 发布 | `todo/status.md` + `todo/roadmap.md` + `CHANGELOG` + `README.md` 版本说明 |

@@ -1,0 +1,18 @@
+# dvx-runtime 运行端实测锁定（Linux x86-64, CPython 3.11, CPU FP32）
+#
+# 版本与 wheel SHA-256 来源：delivery-evidence/S2/clean-env/（task-53 实测下载并
+# 离线安装的 wheelhouse；本文件只列运行端所需发行物，不含 GUI 版 opencv-python）。
+# 安装（完全离线，先准备同摘要 wheel）：
+#   python -m pip install --no-index --find-links <wheelhouse> --only-binary=:all: \
+#       --require-hashes -r locks/linux-x86_64-cp311.txt
+# 再用该解释器安装本地 dvx-runtime wheel（单独提供摘要）。本文件不是模型资源。
+# 运行端清单 dependencies.distributions 声明 numpy/opencv-python-headless/onnxruntime/
+# flatbuffers/protobuf/packaging；sympy/mpmath 为 ORT symbolic 路径的锁闭包（未声明为必需）。
+numpy==2.4.6 --hash=sha256:89cd468399cfd2504718f0ba50e410dca55a170b61a02ad92bb18c8a65186e93
+opencv-python-headless==5.0.0.93 --hash=sha256:ed709fdf9aa0bd1f2ed8549e71d19449b03a675bb581eb292285f6861953be37
+onnxruntime==1.31.0 --hash=sha256:d4092b78fc5bab77ce6522393098cdb2535423045ecdcff15cc0d022162d6b66
+flatbuffers==25.12.19 --hash=sha256:7634f50c427838bb021c2d66a3d1168e9d199b0607e6329399f04846d42e20b4
+protobuf==7.36.2 --hash=sha256:89f23aa53c24553a2416fd4fd1ec06f74fa42b14b546d8883128813f775bbfd2
+packaging==26.3 --hash=sha256:d7193f7c8e4e93f444fde0262bf90af30e16fa0ad0ad44cb553c87339b23cd1c
+sympy==1.14.0 --hash=sha256:e091cc3e99d2141a0ba2847328f5479b05d94a6635cb96148ccb3f34671bd8f5
+mpmath==1.3.0 --hash=sha256:a0b2b9fe80bbcd81a6647ff13108738cfb482d481d826cc0e02f5b35e5c88d2c

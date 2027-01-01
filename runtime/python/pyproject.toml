@@ -1,0 +1,65 @@
+# dvx-runtime：DVisionix 独立本地推理运行端（模型包 v1）。
+#
+# 独立发行物：名称 dvx-runtime，导入名 dvx_runtime；不属于 dvisionix* 命名空间，
+# 不改变主包依赖、默认安装、wheel/sdist 与发布流程。
+# 版本唯一来源：本文件 [project].version；运行端通过 importlib.metadata 读取，
+# 不导入主库取版本。
+# 依赖边界：只用标准库、NumPy、OpenCV 的 cv2（headless 发行物）、onnxruntime CPU
+# 及声明传递依赖；不用 Pillow、torch、torchvision、dvisionix、onnx Python 或训练配置。
+# 版本为本机 Linux x86-64 / CPython 3.11 实测锁（见 locks/linux-x86_64-cp311.txt）；
+# 不把开发环境版本当作已实测支持范围。
+
+[build-system]
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dvx-runtime"
+version = "0.1.0"
+description = "Read-only model package v1 runtime for DVisionix (NumPy + OpenCV + onnxruntime CPU)"
+readme = "README.md"
+requires-python = ">=3.11,<3.12"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Zhaoyang Li" }]
+keywords = ["onnx", "onnxruntime", "inference", "model-package"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = [
+    "numpy==2.4.6",
+    "opencv-python-headless==5.0.0.93",
+    "onnxruntime==1.31.0",
+]
+
+[tool.setuptools]
+include-package-data = false
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["dvx_runtime*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+addopts = "--strict-markers"
+
+[tool.black]
+line-length = 100
+target-version = ["py311"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I"]
+ignore = ["E501"]
+
+[tool.ruff.lint.per-file-ignores]
+"**/__init__.py" = ["E402"]
+"tests/**" = ["E402", "E702", "E741"]

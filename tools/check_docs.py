@@ -86,7 +86,7 @@ ID_PATTERNS = {
     "BUG": re.compile(r"\bBUG-\d{3}\b"),
     "TD": re.compile(r"\bTD-\d{3}\b"),
     "LIM": re.compile(r"\bLIM-\d{3}\b"),
-    "C": re.compile(r"\bC-[A-Z]+-\d{2}\b"),
+    "C": re.compile(r"\bC-[A-Z][A-Z0-9]*-\d{2}\b"),
 }
 
 LINK_RE = re.compile(r"!?\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
@@ -457,7 +457,7 @@ class Checker:
         # 表格行/标题行中的定义
         definition_re = re.compile(
             r"^\s*(?:\|\s*|#{2,4}\s+)`?"
-            r"(DR-[A-Z]+-\d{2}|BUG-\d{3}|TD-\d{3}|LIM-\d{3}|C-[A-Z]+-\d{2})`?\b"
+            r"(DR-[A-Z]+-\d{2}|BUG-\d{3}|TD-\d{3}|LIM-\d{3}|C-[A-Z][A-Z0-9]*-\d{2})`?\b"
         )
         scan_roots = {
             "DR": REPO_ROOT / "docs" / "domain",
@@ -500,7 +500,7 @@ class Checker:
             for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
                 match = re.match(
                     r"^\s*(?:\|\s*|#{2,4}\s+)`?"
-                    r"(DR-[A-Z]+-\d{2}|BUG-\d{3}|TD-\d{3}|LIM-\d{3}|C-[A-Z]+-\d{2})`?\b",
+                    r"(DR-[A-Z]+-\d{2}|BUG-\d{3}|TD-\d{3}|LIM-\d{3}|C-[A-Z][A-Z0-9]*-\d{2})`?\b",
                     line,
                 )
                 if not match:

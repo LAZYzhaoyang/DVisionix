@@ -20,6 +20,7 @@ sdist 部分（ADR-0014）在 v2.0.2 补齐：此前 sdist 会带入顶层 `test
 """
 
 import os
+import re
 import subprocess
 import sys
 import tarfile
@@ -288,3 +289,97 @@ def test_artifact_versions_match_package(built_wheel, built_sdist):
     assert (
         version_lines[0].split(":", 1)[1].strip() == __version__
     ), f"wheel METADATA {version_lines[0]!r} 与 dvisionix.__version__ {__version__} 不一致"
+
+
+def _normalized_distribution_name(requirement):
+    match = re.match(r"\s*([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)", requirement)
+    name = match.group(1) if match else requirement.strip()
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def _metadata_requirement_names(metadata):
+    """只解析 METADATA 头（首个空行前）中 Requires-Dist/Provides-Dist 的发行物名。
+
+    长描述正文（README 等）可以提及 ``dvx-runtime``；反向契约约束的是主发行物的
+    载荷与依赖/提供关系，不是文档措辞。名称按 PEP 503 规范化（``-``/``_``/大小写等价）。
+    """
+    header = metadata.split("\n\n", 1)[0]
+    unfolded = []
+    for line in header.splitlines():
+        if line[:1] in (" ", "\t") and unfolded:
+            unfolded[-1] += " " + line.strip()
+        else:
+            unfolded.append(line)
+    names = set()
+    for line in unfolded:
+        key, separator, value = line.partition(":")
+        if not separator or key.strip().lower() not in ("requires-dist", "provides-dist"):
+            continue
+        for requirement in value.split(","):
+            if requirement.strip():
+                names.add(_normalized_distribution_name(requirement))
+    return names
+
+
+@pytest.mark.integration
+@pytest.mark.slow
+def test_distributions_exclude_runtime_project_and_model_packages(built_wheel, built_sdist):
+    """S2 反向契约：主发行物不携带 dvx-runtime 项目、构包器、锁、模型包或合成样例。
+
+    运行端是独立发行物（``runtime/python``，名称 ``dvx-runtime``）；主 wheel 仍只含
+    ``dvisionix*``，主 sdist 由 ``MANIFEST.in`` 的 ``prune runtime`` 排除。任何模型包
+    标识文件（manifest/checksums/graph/cases/PNG 样例）或 golden ``.f32le`` 都不应出现。
+    """
+    with zipfile.ZipFile(built_wheel) as archive:
+        wheel_names = archive.namelist()
+        metadata_name = next(n for n in archive.namelist() if n.endswith(".dist-info/METADATA"))
+        metadata = archive.read(metadata_name).decode("utf-8")
+    assert not [n for n in wheel_names if n.startswith(("runtime/", "dvx_runtime/"))]
+    assert not [n for n in wheel_names if n.startswith("tools/")]
+    assert not [n for n in wheel_names if n.endswith((".f32le", "graphs/model.onnx"))]
+    assert not [
+        n
+        for n in wheel_names
+        if n.endswith(("manifest.json", "checksums.json", "verification/cases.json"))
+    ]
+    # 反向契约针对“载荷/依赖/提供关系”：主发行物不得依赖或提供 dvx-runtime；
+    # README/文档正文可提及运行端名称（METADATA 长描述来自 README），不属载荷。
+    runtime_name = "dvx-runtime"
+    requirement_names = _metadata_requirement_names(metadata)
+    assert runtime_name not in requirement_names, sorted(requirement_names)
+    # 名称规范化自检：-/_/大小写等价；正文中的 Require-Dist 行不参与解析。
+    assert runtime_name in _metadata_requirement_names(
+        "Metadata-Version: 2.1\nRequires-Dist: DVX_Runtime>=0.1\n\nbody"
+    )
+    assert runtime_name in _metadata_requirement_names(
+        "Metadata-Version: 2.1\nProvides-Dist: dvx-runtime (0.1.0)\n\nbody"
+    )
+    assert runtime_name not in _metadata_requirement_names(
+        "Metadata-Version: 2.1\n\nRequires-Dist: dvx-runtime\n"
+    )
+
+    from dvisionix import __version__
+
+    root = f"dvisionix-{__version__}"
+    with tarfile.open(built_sdist) as archive:
+        names = archive.getnames()
+    rel = [
+        name.split("/", 1)[1]
+        for name in names
+        if name.startswith(root + "/") and len(name) > len(root) + 1
+    ]
+    assert not [
+        path
+        for path in rel
+        if path.startswith(("runtime/", "tools/_s2_package/", "tools/build_model_package.py"))
+    ]
+    assert not [path for path in rel if path.startswith("delivery-evidence/")]
+    assert not [path for path in rel if path.startswith("locks/") or "/locks/" in path]
+    assert not [path for path in rel if path.endswith((".f32le", "graphs/model.onnx"))]
+    assert not [
+        path
+        for path in rel
+        if path.endswith(("manifest.json", "checksums.json", "verification/cases.json"))
+    ]
+    assert not [path for path in rel if "_seed" in path.rsplit("/", 1)[-1] and path.endswith(".pt")]
+    assert not [path for path in rel if "dvx_runtime" in path]

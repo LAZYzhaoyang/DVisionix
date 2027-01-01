@@ -7,7 +7,7 @@
 
 ## 0. 使用说明
 
-> **v2.0.3 本地发布（2026-12-29）**：S0、S1-M/D/T/R 与原 v2.1 候选的 P2 18 条已提前随 v2.0.3 本地发布（2026-12-29；annotated tag `v2.0.3`；未 push、未上传 PyPI/GitHub）。**v2.1 的真实数据治理与 `RM-v2.1-09` 评估方法学/baseline 仍暂缓、未完成，v2.1 未发布**；S2–S5 后续工作包与暂缓决定不变，详见 [status.md](status.md) 与 [CHANGELOG.md](../../CHANGELOG.md)。
+> **v2.0.3 本地发布（2026-12-29）**：S0、S1-M/D/T/R 与原 v2.1 候选的 P2 18 条已提前随 v2.0.3 本地发布（2026-12-29；annotated tag `v2.0.3`；未 push、未上传 PyPI/GitHub）。**v2.1 的真实数据治理与 `RM-v2.1-09` 评估方法学/baseline 仍暂缓、未完成，v2.1 未发布**；**S2（模型包/独立 Python ORT）自 2026-12-31 起实施中**：切片 1（分类/检索）已实现并自测、补充审查 task-61 PASS（仅切片 1，不替代最终验收）；切片 2（检测/分割/多任务）实现与执行者自测已交付（运行端 **351 passed**（task-68 后；历史 task-55 330、task-66 343）；构包器 **192 passed**（task-67 后；历史 task-64 142）+ 主打包 **7 passed**，构包链测试用 stub verify），切片 2 提前独立审查 task-65 **NEEDS_CHANGES**（1 P1 + 3 P3）→ task-66/67/68 修复 → task-69 差异复审 **PASS（仅 task-66/67 范围）**，P3-3 由 task-70 修复；独立 PT 参考 task-63 已完成校验（校验 passed、11 边界用例 passed；旧 PT 一处 FP32 同分顺序差异按契约记录）；真实五类干净环境集成 task-59 **已完成**（最终 wheel `05f12035…3692`、7 个真实包、PT↔ORT 7/7、CLI 7/7、拒绝矩阵运行端 78/78 + 构包器 14/14、性能仅观测；未验证项见报告）；最终独立验收 task-71 已完成（reviewer-6，2027-01-01，PASS；获批范围；0 P0/P1/P2；3 项 P3 由 lead 记录处置）（**未授权发布、未发布**）；S3–S5 未启动、暂缓决定不变。详见 [status.md](status.md) §3.7、[ADR-0021](../decisions/0021-model-package-runtime.md) 与 [CHANGELOG.md](../../CHANGELOG.md)。
 
 > **交接入口（2026-12-28）**：[需求基线](../requirements.md) → [目标架构、工作包与退出证据](../architecture/05-next-stage.md)。从 S0 和 S1 检索闭环开始规划，S2 先验证独立 Python ORT，S3/S4 不受原生端阻塞，S5 C++ 暂缓实施。下文的条件项和排除项反映原排期；工作包不是发布版本，不改变既有里程碑、暂缓决定或完成状态。
 
@@ -24,7 +24,7 @@
 |---|---|---|---|---|---|
 | v2.0.2 正确性收口 | `RM-v2.0.2-xx` | 2–3 周 | P0 | P0 全修 + 高优 P1；**不加新功能** | **done/released（2026-12-14）** — P0 10 + P1 17 全 fixed（另有 10 条 v2.1 P1 提前纳入）；版本号/CHANGELOG/发布门禁（release `verify` job）已完成 |
 | v2.1 真实数据可信度 | `RM-v2.1-xx` | 6–8 周 | P1 | 泄漏/伪标签/指标口径/模型正确性/评估方法学 | in_progress/**暂缓（用户 2026-12-15）**：**代码修复范围完成**（19 条 P1 已随 v2.0.2 发布 + 18 条 P2 已 fixed 并提前随 v2.0.3 本地发布；`RM-v2.1-01`…`RM-v2.1-08` done）；**评估方法学 `RM-v2.1-09`、真实数据治理与 baseline 暂缓（用户 2026-12-15）→ v2.1 未发布、不满足发布门禁；见 [real-data-audit.md](real-data-audit.md)**；新问题批次 `RM-v2.1-10`（`BUG-056`…`BUG-082`）暂缓排期 |
-| v2.2 部署闭环 | `RM-v2.2-xx` | 6–8 周 | P1 | ORT 运行时、导出契约、批处理与基准 | planned |
+| v2.2 部署闭环 | `RM-v2.2-xx` | 6–8 周 | P1 | ORT 运行时、导出契约、批处理与基准 | **in_progress（S2 分片自 2026-12-31 起）**：切片 1 分类/检索已实现并自测、补充审查 task-61 PASS（仅切片 1）；切片 2 检测/分割/多任务实现与执行者自测已交付（运行端 351 passed（task-68 后；历史 330/343）；构包器 192 passed（task-67 后；历史 142）+ 主打包 7 passed，构包链测试用 stub verify），task-65 NEEDS_CHANGES → task-66/67/68 修复 → task-69 差异复审 PASS（仅 task-66/67 范围），P3-3 由 task-70 修复；独立 PT 参考 task-63 已完成校验；真实五类干净环境 task-59 已完成（未验证项见报告）；最终独立验收 task-71 已完成（reviewer-6，2027-01-01，PASS；获批范围）；TRT/量化、批处理基准与三路一致性报告未开始；v2.2 未发布 |
 | v3 领域能力与工程门禁 | `RM-v3-xx` | 按需 | P2 | 领域联合任务、主动学习、模型库瘦身、CI/发布门禁 | planned |
 
 ## 2. v2.0.2 — 正确性收口（2–3 周）
@@ -75,7 +75,7 @@
 
 | ID | 目标 | 范围 | 验收标准 | 依赖 BUG | 优先级 | 预估 |
 |---|---|---|---|---|---|---|
-| RM-v2.2-01 | ONNX Runtime 运行时 predictor | ORT Session 封装、预处理/后处理对齐、批量输入 | PyTorch 与 ORT 预测在真实图/合成图上一致（容差报告） | LIM-004 | P1 | 6–8 人日 |
+| RM-v2.2-01 | **in_progress（S2 分片；task-71 最终独立验收已完成（reviewer-6，2027-01-01，PASS；获批范围；0 P0/P1/P2；3 项 P3 由 lead 记录处置）；未授权发布、未发布）** — ONNX Runtime 运行时 predictor | 按 2026-12-31 负责人确认的 S2 契约 v2（模型包/结果 schema v1）以独立 `dvx-runtime` + 只读模型包 v1 实现本机 Python ORT CPU：分类/检索（切片 1，task-54）已实现并自测、补充审查 task-61 PASS（仅切片 1）；检测/分割/多任务（切片 2）实现与执行者自测已交付（运行端 351 passed（task-68 后；历史 330/343）；构包器 192 passed（task-67 后；历史 142）+ 主打包 7 passed，构包链测试用 stub verify），task-65 NEEDS_CHANGES → task-66/67/68 修复 → task-69 差异复审 PASS（仅 task-66/67 范围）；独立 PT 参考 task-63 已完成校验（校验 passed、11 边界用例 passed；旧 PT 一处 FP32 同分顺序差异按契约记录）；真实五类干净环境 task-59 已完成（最终 wheel `05f12035…3692`、7 个真实包、PT↔ORT 7/7、CLI 7/7、拒绝矩阵运行端 78/78 + 构包器 14/14、性能仅观测；未验证项见报告）；最终独立验收 task-71 已完成（reviewer-6，2027-01-01，PASS；获批范围；0 P0/P1/P2；3 项 P3 由 lead 记录处置） | PyTorch 与 ORT 预测在真实图/合成图上一致（容差报告）；五类代表路线、图外解码、动态批 1–4、固定 seed 新权重、干净无 torch venv、拒绝用例与同分重放按 S2 契约验收；性能只报告 | LIM-004 | P1 | 6–8 人日 |
 | RM-v2.2-02 | TensorRT / 量化决策（实现或明确移除） | TRT 扩展点决策、FP16/INT8 导出与校准（若做）、ADR 记录 | 有 ADR：实现路线或移除理由；若实现则给出引擎构建与前向验收 | LIM-003、LIM-018 | P1 | 8–10 人日 |
 | RM-v2.2-03 | **in_progress（代码范围完成，待 v2.2 复验）** — 导出契约修复 | letterbox/pad 反变换（`BUG-043` fixed@b73e63f）、sidecar preprocess 一致性（`BUG-045` fixed@61fc886）、verify 假通过/output 映射（`BUG-046` fixed@61e00df）、infer CLI 覆盖/阈值/schema（`BUG-047` fixed@bea8bc3）；复验 dynamo eval（`BUG-042` fixed@6abb074） | 每条 BUG 有回归测试；导出 sidecar 与训练实际归一化一致；CLI 输出不覆盖；v2.2 需在 `RM-v2.2-06` 三路一致性报告中复验 dynamo eval 与导出产物 | BUG-043、BUG-045、BUG-046、BUG-047（复验 BUG-042） | P0 | 8–10 人日 |
 | RM-v2.2-04 | 批处理与延迟/吞吐基准 | 批量推理（变尺寸策略）、`tools/benchmark.py` 推理场景、延迟/吞吐表 | 单图/批量延迟与吞吐数字进 `status.md`；可复现命令 | LIM-017 | P1 | 5–7 人日 |
@@ -83,6 +83,8 @@
 | RM-v2.2-06 | 三路一致性验收报告 | PyTorch / ONNX(/TRT) 输出一致性 + 延迟/吞吐表 + 已知差异说明 | 报告入库：逐任务容差（如 atol/rtol）、失败样例解释、部署现状说明 | RM-v2.2-01 至 RM-v2.2-05 | P1 | 3–4 人日 |
 
 > **v2.2 提前完成项（P1 修复批次 + 2026-12-15 P2 修复批次）**：`BUG-043`（letterbox/padding 反变换）已 `fixed@b73e63f`（随 v2.0.2 发布）；`BUG-042`（dynamo eval）已 `fixed@6abb074`（待 v2.2 复验）；`BUG-045`/`BUG-046`/`BUG-047` 已随 v2.1 P2 批次提前 `fixed`（`61fc886`/`61e00df`/`bea8bc3`，已随 v2.0.3 本地发布，2026-12-29）→ `RM-v2.2-03` 代码范围完成，剩余 v2.2 复验项（dynamo eval、`RM-v2.2-06` 三路一致性报告）。
+>
+> **S2 分片状态（2027-01-01 更新）**：按 [ADR-0021](../decisions/0021-model-package-runtime.md) 与 [S2 契约](../contracts/11-model-package-runtime.md) 实施；切片 1（分类/检索）已实现并自测、补充审查 task-61 PASS（仅切片 1，不替代最终验收）；切片 2（检测/分割/多任务）实现与执行者自测已交付（运行端 **351 passed**（task-68 后；历史 task-55 330、task-66 343）；构包器 **192 passed**（task-67 后；历史 task-64 142）+ 主打包 **7 passed**，构包链测试用 stub verify），切片 2 提前独立审查 task-65 **NEEDS_CHANGES**（1 P1 + 3 P3）→ task-66/67/68 修复 → task-69 差异复审 **PASS（仅 task-66/67 修复范围）**，P3-3 由 task-70 修复；独立 PT 参考 task-63 已完成校验；task-60 与 task-70 文档/清单/门禁收尾完成（执行者）；真实五类干净环境 task-59 已完成并留证（未验证项见报告）；**最终独立验收 task-71 已完成（reviewer-6，2027-01-01，PASS；0 P0/P1/P2；3 项 P3 由 lead 记录处置；未验证项见报告）**；未授权发布、未发布、全部改动仍在工作树（未 commit/push/publish/tag）。S2 不改变旧导出/sidecar/Results/infer/检索/训练/数据/授权语义；不承诺 Windows/C++/GPU/TensorRT/低精度/动态 H/W/完整 AC-07/发布；详见 [status.md](status.md) §3.7 与 `LIM-024`。
 
 **发布门禁**：三路一致（无 TRT 则两路）容差报告 + 延迟/吞吐表 + `docs/guides/13-export-deployment.md` 与实现一致。
 
