@@ -1,6 +1,6 @@
 # dvx-runtime 干净运行端联测（integration）
 
-> 状态: 生效（S2 五类实现/自测与 task-59 五类干净环境证据已完成；最终独立验收 task-71 已完成（reviewer-6，2027-01-01，PASS；获批范围；0 P0/P1/P2；3 项 P3 由 lead 记录处置）；未授权发布、未发布）
+> 状态: 生效（S2 五类实现/自测与 task-59 五类干净环境证据已完成；最终独立验收 task-71 已完成（reviewer-6，2027-01-01，PASS；获批范围；0 P0/P1/P2；3 项 P3 由 lead 记录处置）；已随 v2.1.0 本地发布（2027-01-01；annotated tag `v2.1.0`；未 push、未上传 PyPI/GitHub；对外发布另行授权））
 > 受众: 维护者 / 交付验收
 > 更新触发: 锁文件、wheel 安装方式、`clean_check.py` 检查项或构包器运行绑定变化时
 > 相关: [运行端 README](../README.md)、[S2 切片 1 报告](../../../../delivery-evidence/S2/implementation/slice1/REPORT.md)、[task-59 五类集成证据报告](../../../../delivery-evidence/S2/implementation/integration/task-59/REPORT.md)、[S2 契约](../../../docs/contracts/11-model-package-runtime.md)
@@ -25,7 +25,7 @@
 > 公开导出、detection tie 完整候选重放沿用 task-63 reference、性能仅一次本机观测）。
 > **该证据不构成最终验收**；切片 2 提前审查 task-65 NEEDS_CHANGES 的 P1/P3-1/P3-2 已由
 > task-66/67/68 修复，task-69 差异复审 PASS（仅 task-66/67 范围），P3-3 文档命令由
-> task-70 修复；最终独立验收 task-71 已完成（reviewer-6，2027-01-01，PASS；获批范围；3 项 P3 由 lead 记录处置；未验证项见报告）；未授权发布、未发布。
+> task-70 修复；最终独立验收 task-71 已完成（reviewer-6，2027-01-01，PASS；获批范围；3 项 P3 由 lead 记录处置；未验证项见报告）；已随 v2.1.0 本地发布（2027-01-01；annotated tag `v2.1.0`；未 push、未上传 PyPI/GitHub；对外发布另行授权）。
 
 `clean_check.py` 不是发行物：它只被本目录 README/仓外证据脚本调用，不进入
 `dvx-runtime` wheel 或主包 wheel/sdist。

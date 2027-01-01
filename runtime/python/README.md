@@ -27,7 +27,7 @@
   CLI 7/7、拒绝矩阵运行端 78/78 + 构包器 14/14；未验证项见 `task-59/REPORT.md`）。
   切片 2 提前审查 task-65 NEEDS_CHANGES 的 P1/P3-1/P3-2 已由 task-66/67/68 修复，
   task-69 差异复审 **PASS（仅 task-66/67 修复范围）**，P3-3 文档门禁命令由
-  task-70 修复；**最终独立验收 task-71 已完成（reviewer-6，2027-01-01，PASS；获批范围；0 P0/P1/P2；3 项 P3 由 lead 记录处置；未验证项见报告 `delivery-evidence/S2/review/final/task-71-s2-final-review.md`）；未授权发布、未发布。**
+  task-70 修复；**最终独立验收 task-71 已完成（reviewer-6，2027-01-01，PASS；获批范围；0 P0/P1/P2；3 项 P3 由 lead 记录处置；未验证项见报告 `delivery-evidence/S2/review/final/task-71-s2-final-review.md`）；已随 v2.1.0 本地发布（2027-01-01；annotated tag `v2.1.0`；未 push、未上传 PyPI/GitHub；对外发布另行授权）。**
 - 本机实测范围：Linux x86-64、CPython 3.11、CPU FP32。
 
 ## 1. 安装与构建（离线锁定）
